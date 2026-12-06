@@ -320,6 +320,7 @@ pub fn build_router() -> Router {
         .route("/api/docker/prune", post(api_docker_prune))
         // AI Chat
         .route("/api/ai/chat", post(api_ai_chat))
+        .route("/api/ai/chat/stream", post(api_ai_chat_stream))
         .route("/api/ai/models", post(api_ai_list_models))
         .route("/api/ai/search", post(api_ai_search))
         .route("/api/ai/fetch-page", post(api_ai_fetch_page))
@@ -416,6 +417,79 @@ pub fn build_router() -> Router {
             get(api_inspect_migration_source),
         )
         .route("/api/migration/execute", post(api_execute_migration))
+        // P2.1 TLS Trust Store
+        .route(
+            "/api/tls/trust-status",
+            get(crate::routes::p2::api_tls_status),
+        )
+        // P2.2 OS Keychain Secret Storage
+        .route(
+            "/api/secrets/status",
+            get(crate::routes::p2::api_secrets_status),
+        )
+        .route(
+            "/api/secrets/save",
+            post(crate::routes::p2::api_secrets_save),
+        )
+        .route(
+            "/api/secrets/delete",
+            post(crate::routes::p2::api_secrets_delete),
+        )
+        .route(
+            "/api/secrets/migrate",
+            post(crate::routes::p2::api_secrets_migrate),
+        )
+        // P2.3 Public Share Tunnels
+        .route(
+            "/api/share-tunnels/providers",
+            get(crate::routes::p2::api_share_providers),
+        )
+        .route(
+            "/api/share-tunnels",
+            get(crate::routes::p2::api_share_list),
+        )
+        .route(
+            "/api/share-tunnels/start",
+            post(crate::routes::p2::api_share_start),
+        )
+        .route(
+            "/api/share-tunnels/stop",
+            post(crate::routes::p2::api_share_stop),
+        )
+        // P2.4 Host File Watch Bridge
+        .route(
+            "/api/watch-bridges/mounts",
+            get(crate::routes::p2::api_watch_detect_mounts),
+        )
+        .route(
+            "/api/watch-bridges",
+            get(crate::routes::p2::api_watch_list),
+        )
+        .route(
+            "/api/watch-bridges/start",
+            post(crate::routes::p2::api_watch_start),
+        )
+        .route(
+            "/api/watch-bridges/stop",
+            post(crate::routes::p2::api_watch_stop),
+        )
+        // P2.4 Read-Only Container Filesystem Explorer
+        .route(
+            "/api/container-fs/browse",
+            get(crate::routes::p2::api_container_fs_browse),
+        )
+        .route(
+            "/api/container-fs/preview",
+            get(crate::routes::p2::api_container_fs_preview),
+        )
+        .route(
+            "/api/container-fs/open",
+            post(crate::routes::p2::api_container_fs_open),
+        )
+        .route(
+            "/api/container-fs/cleanup",
+            post(crate::routes::p2::api_container_fs_cleanup),
+        )
         // Native A2A v0.2.1 Protocol
         .route("/.well-known/agent.json", get(crate::routes::a2a::api_a2a_agent_card))
         .route("/a2a", post(crate::routes::a2a::api_a2a_rpc))
@@ -521,7 +595,9 @@ pub fn start_api_server() {
                     if let Err(e) = axum::serve(listener, app).await {
                         eprintln!("[API Server] Server error: {}", e);
                     }
-                    // Server stopped — kill all tracked port-forwards
+                    // Server stopped — kill all tracked port-forwards, tunnels & watch bridges
+                    crate::commands::share_tunnel::reap_all_tunnels();
+                    crate::commands::file_watch_bridge::reap_all_watch_bridges();
                     if let Ok(fwds) = PORT_FORWARDS.lock() {
                         for pid in fwds.values() {
                             #[cfg(unix)]
@@ -1036,5 +1112,133 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(intel_res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn kiri_p2_routes_require_bearer_auth_and_respond() {
+        use axum::body::to_bytes;
+
+        for path in [
+            "/api/tls/trust-status",
+            "/api/secrets/status",
+            "/api/share-tunnels/providers",
+            "/api/share-tunnels",
+            "/api/watch-bridges/mounts?containerId=missing",
+            "/api/watch-bridges",
+            "/api/container-fs/browse?containerId=missing&path=/",
+            "/api/container-fs/preview?containerId=missing&path=/etc/hosts",
+        ] {
+            assert_eq!(
+                status_of(path, None).await,
+                StatusCode::UNAUTHORIZED,
+                "unauthenticated GET {path} must fail"
+            );
+            assert_eq!(
+                status_of(path, Some("Bearer wrong-token")).await,
+                StatusCode::UNAUTHORIZED,
+                "wrong token GET {path} must fail"
+            );
+        }
+
+        for (path, body) in [
+            (
+                "/api/ai/chat/stream",
+                r#"{"provider":"ollama-local","model":"llama3","api_key":"","messages":[],"endpoint":""}"#,
+            ),
+            ("/api/secrets/save", r#"{"provider":"openai","api_key":"sk-test"}"#),
+            ("/api/secrets/delete", r#"{"provider":"openai"}"#),
+            ("/api/secrets/migrate", "{}"),
+            (
+                "/api/share-tunnels/start",
+                r#"{"provider":"cloudflared","containerId":"abc123def456","containerName":"web","targetPort":8080}"#,
+            ),
+            ("/api/share-tunnels/stop", r#"{"tunnelId":"missing"}"#),
+            (
+                "/api/watch-bridges/start",
+                r#"{"containerId":"abc123def456","hostPath":"/tmp","guestPath":"/app"}"#,
+            ),
+            ("/api/watch-bridges/stop", r#"{"bridgeId":"missing"}"#),
+            (
+                "/api/container-fs/open",
+                r#"{"containerId":"abc123def456","subpath":"/etc"}"#,
+            ),
+            ("/api/container-fs/cleanup", "{}"),
+        ] {
+            let res = build_router()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(path)
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::UNAUTHORIZED,
+                "unauthenticated POST {path} must fail"
+            );
+        }
+
+        let bearer = format!("Bearer {}", get_api_token());
+
+        // TLS trust status must return real Mozilla + OS root counts under auth.
+        let tls_res = build_router()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/tls/trust-status")
+                    .header("authorization", &bearer)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tls_res.status(), StatusCode::OK);
+        let tls_json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(tls_res.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert!(tls_json["data"]["mozillaRootsLoaded"].as_u64().unwrap_or(0) > 100);
+
+        // Secret status, share providers/list, watch list, and fs cleanup respond cleanly under auth.
+        for path in [
+            "/api/secrets/status",
+            "/api/share-tunnels/providers",
+            "/api/share-tunnels",
+            "/api/watch-bridges",
+        ] {
+            assert_eq!(
+                status_of(path, Some(&bearer)).await,
+                StatusCode::OK,
+                "authenticated GET {path} must succeed"
+            );
+        }
+
+        // SSE AI chat stream accepts Bearer auth and streams an SSE error/done frame for unknown provider.
+        let stream_res = build_router()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/ai/chat/stream")
+                    .header("authorization", &bearer)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"provider":"unknown-provider","model":"x","api_key":"","messages":[{"role":"user","content":"hi"}],"endpoint":""}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stream_res.status(), StatusCode::OK);
+        let ct = stream_res
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            ct.contains("text/event-stream"),
+            "expected text/event-stream content-type, got {ct}"
+        );
     }
 }

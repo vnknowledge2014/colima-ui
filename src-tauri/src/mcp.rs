@@ -22,10 +22,12 @@ use crate::cli_engine::handlers_ops::{fresh_scan_id, parse_sbom_format, run_sbom
 use crate::commands::{
     agent_loop::{self, HeadlessChatRequest},
     ai_chat, colima, colima_config, compose, compose_autofix, compose_autofix_apply,
-    compose_diagnose, compose_intel, container_diagnose, containers, engine_migration,
-    image_needs, k8s_cluster, knowledge_bank, kubernetes, lima, local_domains, networks,
-    resolution, security_catalog, security_history, security_rules, security_scan, volumes,
+    compose_diagnose, compose_intel, container_diagnose, container_fs, containers,
+    engine_migration, file_watch_bridge, image_needs, k8s_cluster, knowledge_bank, kubernetes,
+    lima, local_domains, networks, resolution, security_catalog, security_history,
+    security_rules, security_scan, share_tunnel, volumes,
 };
+use crate::tls_roots;
 
 const DEFAULT_PROTOCOL_VERSION: &str = "2024-11-05";
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[
@@ -849,6 +851,111 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
                     }
                 },
                 "required": ["action"]
+            }
+        }),
+        // 28
+        json!({
+            "name": "colima_share_port",
+            "description": "Detect public share providers (cloudflared / tailscale funnel), list active tunnels with traffic counters, or start/stop a metered HTTPS share tunnel.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["providers", "list", "start", "stop"],
+                        "description": "Share tunnel action to execute."
+                    },
+                    "provider": {
+                        "type": "string",
+                        "enum": ["cloudflared", "tailscaleFunnel"],
+                        "default": "cloudflared",
+                        "description": "Tunnel provider when starting a share tunnel."
+                    },
+                    "container_id": {
+                        "type": "string",
+                        "description": "Target container ID or name (required for start)."
+                    },
+                    "container_name": {
+                        "type": "string",
+                        "description": "Optional display label for the shared container."
+                    },
+                    "target_port": {
+                        "type": "integer",
+                        "description": "Localhost TCP port exposed by the container (required for start)."
+                    },
+                    "tunnel_id": {
+                        "type": "string",
+                        "description": "Active share tunnel ID (required for stop)."
+                    }
+                },
+                "required": ["action"]
+            }
+        }),
+        // 29
+        json!({
+            "name": "colima_watch_bridge",
+            "description": "Detect container bind mounts and list, start, or stop debounced host-to-guest inotify file watch bridges.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["mounts", "list", "start", "stop"],
+                        "description": "Watch bridge action to execute."
+                    },
+                    "container_id": {
+                        "type": "string",
+                        "description": "Container ID or name (required for mounts and start)."
+                    },
+                    "host_path": {
+                        "type": "string",
+                        "description": "Validated host bind-mount directory path (required for start)."
+                    },
+                    "guest_path": {
+                        "type": "string",
+                        "description": "Guest container mount directory path (required for start)."
+                    },
+                    "bridge_id": {
+                        "type": "string",
+                        "description": "Running watch bridge ID (required for stop)."
+                    }
+                },
+                "required": ["action"]
+            }
+        }),
+        // 30
+        json!({
+            "name": "colima_container_fs",
+            "description": "Browse container directories, preview redacted text files read-only (256 KiB cap), open read-only host snapshots in Finder, or clean up cached views.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["ls", "cat", "open", "cleanup"],
+                        "description": "Read-only container filesystem operation."
+                    },
+                    "container_id": {
+                        "type": "string",
+                        "description": "Container ID or name (required for ls, cat, and open)."
+                    },
+                    "path": {
+                        "type": "string",
+                        "default": "/",
+                        "description": "Anchored container path (required for cat; defaults to '/' for ls and open)."
+                    }
+                },
+                "required": ["action"]
+            }
+        }),
+        // 31
+        json!({
+            "name": "colima_tls_trust_status",
+            "description": "Inspect the merged TLS trust store counts (OS Keychain roots, Mozilla WebPKI roots, and SSL_CERT_FILE/REQUESTS_CA_BUNDLE custom CA certificates).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "required": []
             }
         }),
     ]
@@ -1709,6 +1816,159 @@ async fn try_proxy_tool(target: &DesktopApiTarget, name: &str, args: &Value) -> 
                 _ => ProxyOutcome::Unavailable,
             }
         }
+        "colima_share_port" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+            match action {
+                "providers" => {
+                    let req = target
+                        .client
+                        .get(format!("{base}/api/share-tunnels/providers"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(10)).await
+                }
+                "list" => {
+                    let req = target
+                        .client
+                        .get(format!("{base}/api/share-tunnels"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(10)).await
+                }
+                "start" => {
+                    let raw_provider = optional_str(args, "provider").unwrap_or("cloudflared");
+                    let Ok(provider) =
+                        crate::cli_engine::handlers_kiri::parse_share_provider_kind(raw_provider)
+                    else {
+                        return ProxyOutcome::Unavailable;
+                    };
+                    let container_id = optional_str(args, "container_id").unwrap_or("");
+                    let container_name = optional_str(args, "container_name").unwrap_or("");
+                    let target_port = args.get("target_port").and_then(Value::as_u64).unwrap_or(0);
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/share-tunnels/start"))
+                        .header("Authorization", auth)
+                        .json(&json!({
+                            "provider": provider,
+                            "containerId": container_id,
+                            "containerName": container_name,
+                            "targetPort": target_port,
+                        }));
+                    send_proxy_request(req, Duration::from_secs(20)).await
+                }
+                "stop" => {
+                    let tunnel_id = optional_str(args, "tunnel_id").unwrap_or("");
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/share-tunnels/stop"))
+                        .header("Authorization", auth)
+                        .json(&json!({ "tunnelId": tunnel_id }));
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                _ => ProxyOutcome::Unavailable,
+            }
+        }
+        "colima_watch_bridge" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+            match action {
+                "mounts" => {
+                    let container_id = optional_str(args, "container_id").unwrap_or("");
+                    let url = build_query_url(
+                        base,
+                        "/api/watch-bridges/mounts",
+                        &[("containerId", container_id)],
+                    );
+                    let req = target.client.get(url).header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                "list" => {
+                    let req = target
+                        .client
+                        .get(format!("{base}/api/watch-bridges"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(10)).await
+                }
+                "start" => {
+                    let container_id = optional_str(args, "container_id").unwrap_or("");
+                    let host_path = optional_str(args, "host_path").unwrap_or("");
+                    let guest_path = optional_str(args, "guest_path").unwrap_or("");
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/watch-bridges/start"))
+                        .header("Authorization", auth)
+                        .json(&json!({
+                            "containerId": container_id,
+                            "hostPath": host_path,
+                            "guestPath": guest_path,
+                        }));
+                    send_proxy_request(req, Duration::from_secs(20)).await
+                }
+                "stop" => {
+                    let bridge_id = optional_str(args, "bridge_id").unwrap_or("");
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/watch-bridges/stop"))
+                        .header("Authorization", auth)
+                        .json(&json!({ "bridgeId": bridge_id }));
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                _ => ProxyOutcome::Unavailable,
+            }
+        }
+        "colima_container_fs" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+            match action {
+                "ls" => {
+                    let container_id = optional_str(args, "container_id").unwrap_or("");
+                    let path = optional_str(args, "path").unwrap_or("/");
+                    let url = build_query_url(
+                        base,
+                        "/api/container-fs/browse",
+                        &[("containerId", container_id), ("path", path)],
+                    );
+                    let req = target.client.get(url).header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                "cat" => {
+                    let container_id = optional_str(args, "container_id").unwrap_or("");
+                    let path = optional_str(args, "path").unwrap_or("");
+                    let url = build_query_url(
+                        base,
+                        "/api/container-fs/preview",
+                        &[("containerId", container_id), ("path", path)],
+                    );
+                    let req = target.client.get(url).header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(20)).await
+                }
+                "open" => {
+                    let container_id = optional_str(args, "container_id").unwrap_or("");
+                    let subpath = optional_str(args, "path").unwrap_or("/");
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/container-fs/open"))
+                        .header("Authorization", auth)
+                        .json(&json!({
+                            "containerId": container_id,
+                            "subpath": subpath,
+                        }));
+                    send_proxy_request(req, Duration::from_secs(60)).await
+                }
+                "cleanup" => {
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/container-fs/cleanup"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                _ => ProxyOutcome::Unavailable,
+            }
+        }
+        "colima_tls_trust_status" => {
+            let req = target
+                .client
+                .get(format!("{base}/api/tls/trust-status"))
+                .header("Authorization", auth);
+            send_proxy_request(req, Duration::from_secs(10)).await
+        }
         _ => ProxyOutcome::Unavailable,
     }
 }
@@ -1726,7 +1986,8 @@ pub async fn execute_mcp_tool(name: &str, args: &Value) -> (String, bool) {
         | "k8s_list_pods"
         | "k8s_cluster_status"
         | "environment_resolutions"
-        | "system_diagnostics" => {}
+        | "system_diagnostics"
+        | "colima_tls_trust_status" => {}
         "colima_instance_action" => {
             let action = match required_str(args, "action") {
                 Ok(a) => a,
@@ -1947,6 +2208,97 @@ pub async fn execute_mcp_tool(name: &str, args: &Value) -> (String, bool) {
             }
             if action == "migrate" {
                 if let Err(e) = required_str(args, "source_engine") {
+                    return (e, true);
+                }
+            }
+        }
+        "colima_share_port" => {
+            let action = match required_str(args, "action") {
+                Ok(a) => a,
+                Err(e) => return (e, true),
+            };
+            if !matches!(action, "providers" | "list" | "start" | "stop") {
+                return (
+                    format!("Invalid action '{action}'. Expected one of: providers, list, start, stop."),
+                    true,
+                );
+            }
+            if action == "start" {
+                if let Err(e) = required_str(args, "container_id") {
+                    return (e, true);
+                }
+                let raw_provider = optional_str(args, "provider").unwrap_or("cloudflared");
+                if let Err(e) =
+                    crate::cli_engine::handlers_kiri::parse_share_provider_kind(raw_provider)
+                {
+                    return (e, true);
+                }
+                let valid_port = args
+                    .get("target_port")
+                    .and_then(Value::as_u64)
+                    .and_then(|p| u16::try_from(p).ok())
+                    .is_some_and(|p| p > 0);
+                if !valid_port {
+                    return (
+                        "Missing or invalid 'target_port' (must be 1..=65535)".to_string(),
+                        true,
+                    );
+                }
+            }
+            if action == "stop" {
+                if let Err(e) = required_str(args, "tunnel_id") {
+                    return (e, true);
+                }
+            }
+        }
+        "colima_watch_bridge" => {
+            let action = match required_str(args, "action") {
+                Ok(a) => a,
+                Err(e) => return (e, true),
+            };
+            if !matches!(action, "mounts" | "list" | "start" | "stop") {
+                return (
+                    format!("Invalid action '{action}'. Expected one of: mounts, list, start, stop."),
+                    true,
+                );
+            }
+            if matches!(action, "mounts" | "start") {
+                if let Err(e) = required_str(args, "container_id") {
+                    return (e, true);
+                }
+            }
+            if action == "start" {
+                if let Err(e) = required_str(args, "host_path") {
+                    return (e, true);
+                }
+                if let Err(e) = required_str(args, "guest_path") {
+                    return (e, true);
+                }
+            }
+            if action == "stop" {
+                if let Err(e) = required_str(args, "bridge_id") {
+                    return (e, true);
+                }
+            }
+        }
+        "colima_container_fs" => {
+            let action = match required_str(args, "action") {
+                Ok(a) => a,
+                Err(e) => return (e, true),
+            };
+            if !matches!(action, "ls" | "cat" | "open" | "cleanup") {
+                return (
+                    format!("Invalid action '{action}'. Expected one of: ls, cat, open, cleanup."),
+                    true,
+                );
+            }
+            if matches!(action, "ls" | "cat" | "open") {
+                if let Err(e) = required_str(args, "container_id") {
+                    return (e, true);
+                }
+            }
+            if action == "cat" {
+                if let Err(e) = required_str(args, "path") {
                     return (e, true);
                 }
             }
@@ -2451,6 +2803,118 @@ async fn execute_direct_fallback(name: &str, args: &Value) -> Result<String, Str
                 _ => Err(format!("Unsupported engine_migration action: {action}")),
             }
         }
+        "colima_share_port" => {
+            let action = required_str(args, "action")?;
+            match action {
+                "providers" => {
+                    let list = share_tunnel::detect_share_providers().await?;
+                    serde_json::to_string_pretty(&list).map_err(|e| e.to_string())
+                }
+                "list" => {
+                    let list = share_tunnel::list_share_tunnels().await?;
+                    serde_json::to_string_pretty(&list).map_err(|e| e.to_string())
+                }
+                "start" => {
+                    let provider = crate::cli_engine::handlers_kiri::parse_share_provider_kind(
+                        optional_str(args, "provider").unwrap_or("cloudflared"),
+                    )?;
+                    let container_id = required_str(args, "container_id")?.to_string();
+                    let container_name = optional_str(args, "container_name")
+                        .unwrap_or("")
+                        .to_string();
+                    let target_port = args
+                        .get("target_port")
+                        .and_then(Value::as_u64)
+                        .and_then(|p| u16::try_from(p).ok())
+                        .filter(|&p| p > 0)
+                        .ok_or_else(|| {
+                            "Missing or invalid 'target_port' (must be 1..=65535)".to_string()
+                        })?;
+                    let info = share_tunnel::start_share_tunnel(
+                        provider,
+                        container_id,
+                        container_name,
+                        target_port,
+                    )
+                    .await?;
+                    serde_json::to_string_pretty(&info).map_err(|e| e.to_string())
+                }
+                "stop" => {
+                    let tunnel_id = required_str(args, "tunnel_id")?.to_string();
+                    let info = share_tunnel::stop_share_tunnel(tunnel_id).await?;
+                    serde_json::to_string_pretty(&info).map_err(|e| e.to_string())
+                }
+                _ => Err(format!("Unsupported colima_share_port action: {action}")),
+            }
+        }
+        "colima_watch_bridge" => {
+            let action = required_str(args, "action")?;
+            match action {
+                "mounts" => {
+                    let container_id = required_str(args, "container_id")?.to_string();
+                    let mounts =
+                        file_watch_bridge::detect_container_bind_mounts(container_id).await?;
+                    serde_json::to_string_pretty(&mounts).map_err(|e| e.to_string())
+                }
+                "list" => {
+                    let list = file_watch_bridge::list_file_watch_bridges().await?;
+                    serde_json::to_string_pretty(&list).map_err(|e| e.to_string())
+                }
+                "start" => {
+                    let container_id = required_str(args, "container_id")?.to_string();
+                    let host_path = required_str(args, "host_path")?.to_string();
+                    let guest_path = required_str(args, "guest_path")?.to_string();
+                    let st = file_watch_bridge::start_file_watch_bridge(
+                        container_id,
+                        host_path,
+                        guest_path,
+                    )
+                    .await?;
+                    serde_json::to_string_pretty(&st).map_err(|e| e.to_string())
+                }
+                "stop" => {
+                    let bridge_id = required_str(args, "bridge_id")?.to_string();
+                    let st = file_watch_bridge::stop_file_watch_bridge(bridge_id).await?;
+                    serde_json::to_string_pretty(&st).map_err(|e| e.to_string())
+                }
+                _ => Err(format!("Unsupported colima_watch_bridge action: {action}")),
+            }
+        }
+        "colima_container_fs" => {
+            let action = required_str(args, "action")?;
+            match action {
+                "ls" => {
+                    let container_id = required_str(args, "container_id")?.to_string();
+                    let path = optional_str(args, "path").unwrap_or("/").to_string();
+                    let entries = container_fs::browse_container_fs(container_id, path).await?;
+                    serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())
+                }
+                "cat" => {
+                    let container_id = required_str(args, "container_id")?.to_string();
+                    let path = required_str(args, "path")?.to_string();
+                    let preview =
+                        container_fs::preview_container_file(container_id, path).await?;
+                    serde_json::to_string_pretty(&preview).map_err(|e| e.to_string())
+                }
+                "open" => {
+                    let container_id = required_str(args, "container_id")?.to_string();
+                    let subpath = optional_str(args, "path").unwrap_or("/").to_string();
+                    let view =
+                        container_fs::open_container_fs_readonly(container_id, subpath).await?;
+                    serde_json::to_string_pretty(&view).map_err(|e| e.to_string())
+                }
+                "cleanup" => {
+                    let removed = container_fs::cleanup_container_fs_views().await?;
+                    serde_json::to_string_pretty(&json!({ "removed": removed }))
+                        .map_err(|e| e.to_string())
+                }
+                _ => Err(format!("Unsupported colima_container_fs action: {action}")),
+            }
+        }
+        "colima_tls_trust_status" => {
+            let status = tls_roots::get_tls_trust_status().await?;
+            serde_json::to_string_pretty(&status).map_err(|e| e.to_string())
+        }
         _ => Err(format!("Unknown tool: {name}")),
     }
 }
@@ -2562,9 +3026,13 @@ mod tests {
             "local_domains_manage",
             "compose_stack_intel",
             "engine_migration",
+            "colima_share_port",
+            "colima_watch_bridge",
+            "colima_container_fs",
+            "colima_tls_trust_status",
         ];
 
-        assert_eq!(tools.len(), 27);
+        assert_eq!(tools.len(), 31);
         let actual_names: Vec<&str> = tools
             .iter()
             .map(|t| t["name"].as_str().expect("tool name string"))
@@ -2655,6 +3123,45 @@ mod tests {
         let (_, mig_missing) =
             execute_mcp_tool("engine_migration", &json!({ "action": "inspect" })).await;
         assert!(mig_missing);
+
+        // P2 MCP tools validation & safe read-only execution checks
+        let (_, share_missing_port) = execute_mcp_tool(
+            "colima_share_port",
+            &json!({ "action": "start", "container_id": "web-1", "target_port": 0 }),
+        )
+        .await;
+        assert!(share_missing_port);
+
+        let (share_prov_text, share_prov_err) =
+            execute_mcp_tool("colima_share_port", &json!({ "action": "providers" })).await;
+        assert!(!share_prov_err, "unexpected error: {share_prov_text}");
+        let share_provs: Value = serde_json::from_str(&share_prov_text).expect("valid JSON");
+        assert!(share_provs.is_array());
+
+        let (_, watch_missing_paths) = execute_mcp_tool(
+            "colima_watch_bridge",
+            &json!({ "action": "start", "container_id": "web-1" }),
+        )
+        .await;
+        assert!(watch_missing_paths);
+
+        let (watch_list_text, watch_list_err) =
+            execute_mcp_tool("colima_watch_bridge", &json!({ "action": "list" })).await;
+        assert!(!watch_list_err, "unexpected error: {watch_list_text}");
+        assert!(serde_json::from_str::<Value>(&watch_list_text).is_ok());
+
+        let (_, fs_missing_path) = execute_mcp_tool(
+            "colima_container_fs",
+            &json!({ "action": "cat", "container_id": "web-1" }),
+        )
+        .await;
+        assert!(fs_missing_path);
+
+        let (tls_text, tls_err) =
+            execute_mcp_tool("colima_tls_trust_status", &json!({})).await;
+        assert!(!tls_err, "unexpected error: {tls_text}");
+        let tls_val: Value = serde_json::from_str(&tls_text).expect("valid TLS trust JSON");
+        assert!(tls_val["mozillaRootsLoaded"].as_u64().unwrap_or(0) > 100);
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { call, getApiToken, resolveApiBase } from "./client";
 
 // ===== AI Chat API =====
 
@@ -66,6 +66,75 @@ export const aiApi = {
     call<void>("ai_chat_delete_conversation", { id }, "POST", "/api/ai/conversations/delete", undefined, { id }),
   readReference: (path: string) =>
     call<string>("read_reference", { path }, "GET", "/api/system/reference", { path }),
+  /**
+   * Stream AI chat completions via the authenticated Rust SSE endpoint (`/api/ai/chat/stream`).
+   */
+  chatStreamHttp: async (
+    provider: string,
+    model: string,
+    apiKey: string,
+    messages: ChatMessage[],
+    endpoint: string,
+    onChunk: (text: string) => void,
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    const [base, token] = await Promise.all([resolveApiBase(), getApiToken()]);
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    const res = await fetch(`${base}/api/ai/chat/stream`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ provider, model, api_key: apiKey, messages, endpoint }),
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} on /api/ai/chat/stream`);
+    }
+    if (!res.body) throw new Error("No SSE response body");
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let currentEvent = "message";
+
+    const handleFrame = (eventName: string, dataLine: string) => {
+      if (!dataLine) return;
+      let parsed: { text?: string; message?: string } | null;
+      try {
+        parsed = JSON.parse(dataLine) as { text?: string; message?: string };
+      } catch {
+        parsed = null;
+      }
+      if (eventName === "chunk" && parsed?.text) {
+        onChunk(parsed.text);
+      } else if (eventName === "error") {
+        throw new Error(parsed?.message || "AI stream error");
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const raw of lines) {
+        const line = raw.trimEnd();
+        if (!line) {
+          currentEvent = "message";
+          continue;
+        }
+        if (line.startsWith("event:")) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          const dataStr = line.slice(5).trim();
+          handleFrame(currentEvent, dataStr);
+          if (currentEvent === "done") return;
+        }
+      }
+    }
+  },
 };
 
 export interface SearchResult {

@@ -1,11 +1,22 @@
+<script lang="ts" module>
+  export interface SecretStorageStatus {
+    backend: string;
+    storedProviders: string[];
+    migratedCount: number;
+    plaintextRemaining: number;
+  }
+</script>
+
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { uiState } from "../../store.svelte";
   import { aiApi, knowledgeBankApi } from "../../lib/api";
+  import { call } from "../../lib/api/client";
   import { globalToast } from "../../lib/globalToast";
   import { confirm } from "../../store/confirm.svelte";
   import Icon from "../Icon.svelte";
-  import { setAppSetting, getAppSetting } from "../../lib/settingsStore.svelte";
+  import { t } from "../../lib/i18n.svelte";
+  import { setAppSetting, getAppSetting, settingsState } from "../../lib/settingsStore.svelte";
   import { normalizeError } from "../../lib/errors";
   import SettingsSection from "./SettingsSection.svelte";
   import ModelPicker from "./ModelPicker.svelte";
@@ -15,19 +26,63 @@
     DEFAULT_PROVIDER,
     activateProvider,
     findProvider,
+    getActiveProvider,
     getProviderField,
     setProviderField,
   } from "../../lib/aiProviderConfig";
 
+  const KEYCHAIN_SENTINEL = "__keychain__";
+
+  function isSecretSentinel(val: string): boolean {
+    const trimmed = val.trim();
+    return trimmed === KEYCHAIN_SENTINEL || trimmed === "[REDACTED]";
+  }
+
   // The fields seed from the stored provider and are edited independently
   // afterwards, so they read the saved provider rather than the live one.
   const savedProvider = getAppSetting("ai_provider", DEFAULT_PROVIDER);
+  const initialStoredKey = getProviderField(savedProvider, "api_key");
   let aiProvider = $state(savedProvider);
   let aiModel = $state(getProviderField(savedProvider, "model"));
-  let aiApiKey = $state(getProviderField(savedProvider, "api_key"));
+  let keyStoredViaSentinel = $state(isSecretSentinel(initialStoredKey));
+  let aiApiKey = $state(isSecretSentinel(initialStoredKey) ? "" : initialStoredKey);
+  let apiKeyDirty = $state(false);
   let aiEndpoint = $state(getProviderField(savedProvider, "endpoint"));
 
+  let secretStatus = $state<SecretStorageStatus | null>(null);
+  let secretBusy = $state(false);
+
   let providerSpec = $derived(findProvider(aiProvider));
+  let isProviderInKeychain = $derived(
+    Boolean(secretStatus?.storedProviders?.includes(aiProvider)) || keyStoredViaSentinel,
+  );
+  let hasEffectiveKey = $derived(Boolean(aiApiKey.trim()) || isProviderInKeychain);
+  let plaintextCount = $derived(secretStatus?.plaintextRemaining ?? 0);
+
+  function formatBackendLabel(backend: string | undefined): string {
+    switch (backend) {
+      case "macos-keychain":
+        return t("ai_settings.keychain_backend_macos", { default: "macOS Keychain" });
+      case "macos-keychain+private-file":
+        return t("ai_settings.keychain_backend_macos_fallback", {
+          default: "macOS Keychain + 0600 file",
+        });
+      case "linux-secret-service":
+        return t("ai_settings.keychain_backend_linux", { default: "Linux Secret Service" });
+      case "private-file":
+      case "test-file":
+        return t("ai_settings.keychain_backend_file", { default: "Private 0600 store" });
+      default:
+        return t("ai_settings.keychain_backend_default", { default: "OS Keychain" });
+    }
+  }
+
+  function mirrorKeySentinelInState(provider: string, sentinelOrEmpty: string) {
+    settingsState[`ai_api_key.${provider}`] = sentinelOrEmpty;
+    if (getActiveProvider() === provider) {
+      settingsState["ai_api_key"] = sentinelOrEmpty;
+    }
+  }
 
   /**
    * Swap the whole credential set, not just the model.
@@ -39,7 +94,10 @@
   function onProviderChange() {
     activateProvider(aiProvider);
     aiModel = getProviderField(aiProvider, "model");
-    aiApiKey = getProviderField(aiProvider, "api_key");
+    const storedKey = getProviderField(aiProvider, "api_key");
+    keyStoredViaSentinel = isSecretSentinel(storedKey);
+    aiApiKey = keyStoredViaSentinel ? "" : storedKey;
+    apiKeyDirty = false;
     aiEndpoint = getProviderField(aiProvider, "endpoint");
     availableModels = [];
     modelsError = "";
@@ -87,9 +145,9 @@
     });
   });
 
-  // Persist AI settings, each under the provider it belongs to
+  // Persist non-secret AI settings automatically; API keys persist on blur or
+  // explicit Keychain save so mounting never overwrites a stored sentinel with "".
   $effect(() => { setProviderField(aiProvider, "model", aiModel); });
-  $effect(() => { setProviderField(aiProvider, "api_key", aiApiKey); });
   $effect(() => { setProviderField(aiProvider, "endpoint", aiEndpoint); });
   $effect(() => {
     const arr = searxngInstances.split("\n").map((s: string) => s.trim()).filter(Boolean);
@@ -99,17 +157,137 @@
   $effect(() => { setAppSetting("ai_diag_max_page_size", maxPageSize); });
   $effect(() => { setAppSetting("ai_diag_auto_trigger", String(autoTrigger)); });
 
+  async function refreshSecretStatus() {
+    try {
+      secretStatus = await call<SecretStorageStatus>(
+        "get_secret_storage_status",
+        undefined,
+        "GET",
+        "/api/secrets/status",
+      );
+    } catch {
+      // Best-effort status fetch; backend may be unavailable in pure static tests.
+    }
+  }
+
+  async function handleApiKeyBlur() {
+    if (!apiKeyDirty) return;
+    const trimmed = aiApiKey.trim();
+    if (!trimmed) {
+      if (!isProviderInKeychain) {
+        setProviderField(aiProvider, "api_key", "");
+      }
+      apiKeyDirty = false;
+      return;
+    }
+    if (isSecretSentinel(trimmed)) {
+      apiKeyDirty = false;
+      return;
+    }
+    setProviderField(aiProvider, "api_key", trimmed);
+    apiKeyDirty = false;
+    await refreshSecretStatus();
+  }
+
+  async function handleSaveToKeychain() {
+    const trimmed = aiApiKey.trim();
+    if (!trimmed || isSecretSentinel(trimmed)) return;
+    secretBusy = true;
+    try {
+      const next = await call<SecretStorageStatus>(
+        "save_ai_secret",
+        { provider: aiProvider, apiKey: trimmed },
+        "POST",
+        "/api/secrets/save",
+        undefined,
+        { provider: aiProvider, api_key: trimmed },
+      );
+      secretStatus = next;
+      mirrorKeySentinelInState(aiProvider, KEYCHAIN_SENTINEL);
+      keyStoredViaSentinel = true;
+      aiApiKey = "";
+      apiKeyDirty = false;
+      globalToast(
+        "success",
+        t("ai_settings.keychain_saved_toast", { default: "API key saved to OS Keychain" }),
+      );
+    } catch (e) {
+      globalToast("error", normalizeError(e).detail);
+    } finally {
+      secretBusy = false;
+    }
+  }
+
+  async function handleClearKeychainKey() {
+    secretBusy = true;
+    try {
+      const next = await call<SecretStorageStatus>(
+        "delete_ai_secret",
+        { provider: aiProvider },
+        "POST",
+        "/api/secrets/delete",
+        undefined,
+        { provider: aiProvider },
+      );
+      secretStatus = next;
+      mirrorKeySentinelInState(aiProvider, "");
+      keyStoredViaSentinel = false;
+      aiApiKey = "";
+      apiKeyDirty = false;
+      globalToast(
+        "success",
+        t("ai_settings.keychain_cleared_toast", {
+          default: "Keychain key cleared for {provider}",
+          provider: providerSpec?.label ?? aiProvider,
+        }),
+      );
+    } catch (e) {
+      globalToast("error", normalizeError(e).detail);
+    } finally {
+      secretBusy = false;
+    }
+  }
+
+  async function handleMigrateKeys() {
+    secretBusy = true;
+    try {
+      const next = await call<SecretStorageStatus>(
+        "migrate_ai_secrets_to_keychain",
+        undefined,
+        "POST",
+        "/api/secrets/migrate",
+      );
+      secretStatus = next;
+      if (next.storedProviders.includes(aiProvider)) {
+        mirrorKeySentinelInState(aiProvider, KEYCHAIN_SENTINEL);
+        keyStoredViaSentinel = true;
+        if (!apiKeyDirty) aiApiKey = "";
+      }
+      globalToast(
+        "success",
+        t("ai_settings.keychain_migrated_toast", {
+          default: "Migrated API keys to OS Keychain",
+        }),
+      );
+    } catch (e) {
+      globalToast("error", normalizeError(e).detail);
+    } finally {
+      secretBusy = false;
+    }
+  }
+
   async function fetchModels() {
     modelsFetching = true;
     modelsError = "";
     try {
-      const raw = await aiApi.listModels(aiProvider, aiApiKey, aiEndpoint);
+      const effectiveKey = aiApiKey.trim() || (isProviderInKeychain ? KEYCHAIN_SENTINEL : "");
+      const raw = await aiApi.listModels(aiProvider, effectiveKey, aiEndpoint);
       const parsed: string[] = JSON.parse(typeof raw === "string" ? raw : "[]");
       availableModels = [...new Set(parsed)];
       // An empty list is the shape a rejected credential arrives in, so say so
       // rather than leaving the user staring at a dropdown that never opens.
       if (availableModels.length === 0) {
-        modelsError = providerSpec?.needsKey && !aiApiKey
+        modelsError = providerSpec?.needsKey && !hasEffectiveKey
           ? "No models — enter an API key first"
           : "No models returned — check the API key and endpoint";
       }
@@ -196,6 +374,7 @@
 
   onMount(() => {
     fetchMemories();
+    void refreshSecretStatus();
   });
 </script>
 
@@ -212,6 +391,39 @@
 >
   <!-- Ordered by dependency: the credential has to exist before the model list
        can be fetched, so the key comes before the model field it unlocks. -->
+  <div class="keychain-banner">
+    <div class="keychain-banner-info">
+      <span
+        class="keychain-badge"
+        class:stored={isProviderInKeychain}
+        class:plaintext={!isProviderInKeychain && plaintextCount > 0}
+      >
+        <Icon name={isProviderInKeychain ? "Check" : "Shield"} size={12} />
+        {#if isProviderInKeychain}
+          {t("ai_settings.keychain_badge_stored", { default: "Stored in OS Keychain" })}
+        {:else if plaintextCount > 0}
+          {t("ai_settings.keychain_plaintext_warning", {
+            default: "{count} plaintext key(s) in database",
+            count: plaintextCount,
+          })}
+        {:else}
+          {t("ai_settings.keychain_badge_unset", { default: "Keychain ready" })}
+        {/if}
+      </span>
+      <span class="field-note">
+        {formatBackendLabel(secretStatus?.backend)}
+      </span>
+    </div>
+    <button
+      type="button"
+      class="btn btn-ghost keychain-migrate-btn"
+      disabled={secretBusy || (secretStatus !== null && plaintextCount === 0)}
+      onclick={handleMigrateKeys}
+    >
+      {t("ai_settings.keychain_migrate_btn", { default: "Migrate Keys to Keychain" })}
+    </button>
+  </div>
+
   <div class="form-group">
     <label class="form-label" for="aiProvider">Provider</label>
     <select id="aiProvider" bind:value={aiProvider} onchange={onProviderChange} class="input select">
@@ -224,7 +436,46 @@
   {#if providerSpec?.needsKey}
     <div class="form-group">
       <label class="form-label" for="aiApiKey">API Key</label>
-      <input id="aiApiKey" bind:this={apiKeyInput} type="password" bind:value={aiApiKey} placeholder="Enter API key…" class="input mono" />
+      <input
+        id="aiApiKey"
+        bind:this={apiKeyInput}
+        type="password"
+        bind:value={aiApiKey}
+        oninput={() => { apiKeyDirty = true; }}
+        onblur={handleApiKeyBlur}
+        placeholder={isProviderInKeychain
+          ? t("ai_settings.keychain_placeholder_stored", {
+              default: "Stored in OS Keychain — enter new key to replace",
+            })
+          : t("ai_settings.api_key_placeholder", { default: "Enter API key…" })}
+        class="input mono"
+      />
+      <div class="keychain-actions">
+        <button
+          type="button"
+          class="btn btn-primary keychain-action-btn"
+          disabled={secretBusy || !aiApiKey.trim() || isSecretSentinel(aiApiKey)}
+          onclick={handleSaveToKeychain}
+        >
+          {t("ai_settings.keychain_save_btn", { default: "Save to Keychain" })}
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost keychain-action-btn"
+          disabled={secretBusy || !isProviderInKeychain}
+          onclick={handleClearKeychainKey}
+        >
+          {t("ai_settings.keychain_clear_btn", { default: "Clear Keychain Key" })}
+        </button>
+      </div>
+      {#if isProviderInKeychain}
+        <p class="field-note">
+          {t("ai_settings.keychain_protected_note", {
+            default: "Protected in {backend} — SQLite stores only a sentinel reference.",
+            backend: formatBackendLabel(secretStatus?.backend),
+          })}
+        </p>
+      {/if}
     </div>
   {/if}
 
@@ -477,5 +728,64 @@
     width: 12px;
     height: 12px;
     border-width: 1.5px;
+  }
+
+  .keychain-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    background: var(--surface-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+
+  .keychain-banner-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .keychain-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    font-size: var(--text-xs);
+    font-weight: 500;
+    border-radius: var(--radius-full);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .keychain-badge.stored {
+    color: var(--accent-green);
+    background: color-mix(in srgb, var(--accent-green) 12%, transparent);
+    border-color: color-mix(in srgb, var(--accent-green) 30%, transparent);
+  }
+
+  .keychain-badge.plaintext {
+    color: var(--accent-yellow);
+    background: color-mix(in srgb, var(--accent-yellow) 12%, transparent);
+    border-color: color-mix(in srgb, var(--accent-yellow) 30%, transparent);
+  }
+
+  .keychain-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 6px;
+  }
+
+  .keychain-action-btn,
+  .keychain-migrate-btn {
+    padding: 5px 10px;
+    font-size: var(--text-xs);
   }
 </style>

@@ -25,6 +25,7 @@ pub mod auth;
 pub mod sse;
 pub mod validation;
 pub mod redact;
+pub mod tls_roots;
 pub mod tray;
 pub mod platform;
 pub mod helpers;
@@ -141,6 +142,10 @@ pub fn run() {
         .setup(|app| {
             // Initialize Knowledge Bank (SQLite) idempotently
             let _ = ai_chat::ensure_knowledge_bank_initialized();
+            // Best-effort background migration of legacy plaintext API keys into OS Keychain.
+            tauri::async_runtime::spawn_blocking(|| {
+                let _ = commands::secret_store::migrate_plaintext_settings_to_keychain();
+            });
 
             // Record app startup (consent-gated; no-ops unless telemetry is on).
             // After DB init so the consent read has a table to read from.
@@ -353,6 +358,7 @@ pub fn run() {
             commands::system_capabilities::get_system_capabilities,
             system::get_app_context,
             system::read_reference,
+            tls_roots::get_tls_trust_status,
             // Compose commands
             compose::list_compose_projects,
             compose::compose_up,
@@ -432,6 +438,7 @@ pub fn run() {
             lima::lima_templates,
             // AI Chat
             ai_chat::ai_chat,
+            ai_chat::ai_chat_stream,
             ai_chat::ai_list_models,
             ai_chat::ai_chat_load_history,
             ai_chat::ai_chat_save_message,
@@ -485,6 +492,25 @@ pub fn run() {
             api_server::api_token,
             system::set_resource_saver,
             commands::agent_loop::run_headless_agent,
+            // P2.2 Keychain Secret Storage
+            commands::secret_store::get_secret_storage_status,
+            commands::secret_store::save_ai_secret,
+            commands::secret_store::delete_ai_secret,
+            commands::secret_store::migrate_ai_secrets_to_keychain,
+            // P2.3 Public Share Tunnels
+            commands::share_tunnel::detect_share_providers,
+            commands::share_tunnel::list_share_tunnels,
+            commands::share_tunnel::start_share_tunnel,
+            commands::share_tunnel::stop_share_tunnel,
+            // P2.4 Host File Watch Bridge & Read-Only Container FS
+            commands::file_watch_bridge::detect_container_bind_mounts,
+            commands::file_watch_bridge::list_file_watch_bridges,
+            commands::file_watch_bridge::start_file_watch_bridge,
+            commands::file_watch_bridge::stop_file_watch_bridge,
+            commands::container_fs::browse_container_fs,
+            commands::container_fs::preview_container_file,
+            commands::container_fs::open_container_fs_readonly,
+            commands::container_fs::cleanup_container_fs_views,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
@@ -494,6 +520,8 @@ pub fn run() {
             // owned them and there is no longer any UI to close them from.
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 reap_terminal_sessions(app);
+                commands::share_tunnel::reap_all_tunnels();
+                commands::file_watch_bridge::reap_all_watch_bridges();
                 // Same reasoning for streamed commands: a `docker save` started
                 // from a window that is going away has nothing left to report to,
                 // and would otherwise keep writing a file nobody is waiting for.

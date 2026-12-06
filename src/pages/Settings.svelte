@@ -1,6 +1,9 @@
 <script lang="ts">
   /* global __APP_VERSION__:readonly */
+  import { onMount } from "svelte";
+  import * as api from "../lib/api";
   import { type SystemInfo } from "../lib/api";
+  import type { TlsTrustSummary, tlsTrustApi as tlsTrustApiType } from "../lib/api/secrets";
   import { setLanguage, getLanguage, t } from "../lib/i18n.svelte";
   import { dashboardState, uiState } from "../store.svelte";
   import AIPanelSettings from "../components/settings/AIPanelSettings.svelte";
@@ -16,6 +19,38 @@
 
   let { systemInfo }: { systemInfo: SystemInfo | null } = $props();
   let showMigrationModal = $state(false);
+  let tlsSummary = $state<TlsTrustSummary | null>(null);
+  let tlsLoading = $state(false);
+  let tlsError = $state<string | null>(null);
+
+  function getTlsTrustApi(): typeof tlsTrustApiType | undefined {
+    try {
+      return (api as { tlsTrustApi?: typeof tlsTrustApiType }).tlsTrustApi;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function refreshTlsTrustSummary() {
+    const tlsApi = getTlsTrustApi();
+    if (typeof tlsApi?.getStatus !== "function") return;
+    tlsLoading = true;
+    tlsError = null;
+    try {
+      const res = await tlsApi.getStatus();
+      if (res && typeof res.totalRoots === "number") {
+        tlsSummary = res;
+      }
+    } catch (e) {
+      tlsError = String(e);
+    } finally {
+      tlsLoading = false;
+    }
+  }
+
+  onMount(() => {
+    void refreshTlsTrustSummary();
+  });
 
   // Fix: use version string presence as fallback for installed status in case backend boolean is unreliable
   const deps = $derived([
@@ -115,6 +150,54 @@
   <SelfHealing />
   <ResourceSaverSettings />
   <AIPanelSettings />
+  <SettingsSection title={t('settings.tls_trust_title', { default: 'TLS Trust Store' })}>
+    <div style="display: flex; flex-direction: column; gap: 12px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+        <div style="flex: 1; min-width: 220px;">
+          <div style="font-size: var(--text-sm); color: var(--text-secondary);">
+            {t('settings.tls_trust_desc', { default: 'Merged OS Keychain roots, compiled Mozilla WebPKI roots, and optional SSL_CERT_FILE / REQUESTS_CA_BUNDLE PEM certificates.' })}
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost" onclick={refreshTlsTrustSummary} disabled={tlsLoading}>
+          {tlsLoading ? t('settings.tls_trust_refreshing', { default: 'Refreshing…' }) : t('settings.tls_trust_refresh', { default: 'Refresh' })}
+        </button>
+      </div>
+      {#if tlsError}
+        <div style="font-size: var(--text-xs); color: var(--accent-red);">{tlsError}</div>
+      {:else if tlsSummary}
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;">
+          <div style="padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-primary); border: 1px solid var(--border-subtle);">
+            <div style="font-size: var(--text-xs); color: var(--text-muted);">{t('settings.tls_total_roots', { default: 'Total Trusted Roots' })}</div>
+            <div style="font-size: var(--text-lg); font-weight: 600; font-family: var(--font-mono); color: var(--text-primary);">{tlsSummary.totalRoots}</div>
+          </div>
+          <div style="padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-primary); border: 1px solid var(--border-subtle);">
+            <div style="font-size: var(--text-xs); color: var(--text-muted);">{t('settings.tls_os_roots', { default: 'OS Keychain Roots' })}</div>
+            <div style="font-size: var(--text-lg); font-weight: 600; font-family: var(--font-mono); color: var(--accent-green);">{tlsSummary.osRootsLoaded}</div>
+          </div>
+          <div style="padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-primary); border: 1px solid var(--border-subtle);">
+            <div style="font-size: var(--text-xs); color: var(--text-muted);">{t('settings.tls_mozilla_roots', { default: 'Mozilla WebPKI Roots' })}</div>
+            <div style="font-size: var(--text-lg); font-weight: 600; font-family: var(--font-mono); color: var(--accent-blue);">{tlsSummary.mozillaRootsLoaded}</div>
+          </div>
+          <div style="padding: 10px 12px; border-radius: var(--radius-md); background: var(--bg-primary); border: 1px solid var(--border-subtle);">
+            <div style="font-size: var(--text-xs); color: var(--text-muted);">{t('settings.tls_custom_roots', { default: 'Custom Env CA Roots' })}</div>
+            <div style="font-size: var(--text-lg); font-weight: 600; font-family: var(--font-mono); color: var(--text-primary);">{tlsSummary.customEnvRootsLoaded}</div>
+            {#if tlsSummary.customCaEnvVar}
+              <div style="font-size: var(--text-xs); color: var(--text-muted); font-family: var(--font-mono);">{tlsSummary.customCaEnvVar}</div>
+            {/if}
+          </div>
+        </div>
+        {#if tlsSummary.osErrors.length > 0}
+          <div style="font-size: var(--text-xs); color: var(--accent-yellow);">
+            {t('settings.tls_os_warnings', { default: 'OS store warnings:' })} {tlsSummary.osErrors.join('; ')}
+          </div>
+        {/if}
+      {:else}
+        <div style="font-size: var(--text-xs); color: var(--text-muted);">
+          {t('settings.tls_trust_unavailable', { default: 'TLS trust store summary unavailable.' })}
+        </div>
+      {/if}
+    </div>
+  </SettingsSection>
   <PrivacySettings />
   <UpdateSettings />
 

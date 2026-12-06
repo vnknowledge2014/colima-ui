@@ -14,6 +14,7 @@ pub mod compose_diagnose;
 pub mod compose_intel;
 pub mod compose_services;
 pub mod container_diagnose;
+pub mod container_fs;
 pub mod containers;
 pub mod diagnostics;
 pub mod dockerfile_parse;
@@ -21,6 +22,7 @@ pub mod embedded_resources;
 pub mod engine_migration;
 pub mod engine_resources;
 pub mod file_transfer;
+pub mod file_watch_bridge;
 pub mod image_needs;
 pub mod k8s_cluster;
 pub mod k8s_resources;
@@ -50,8 +52,10 @@ pub mod models;
 pub mod networks;
 pub mod runtime;
 pub mod searxng;
+pub mod secret_store;
 /// Image vulnerability scanning. Drives Trivy; never bundles it.
 pub mod security_scan;
+pub mod share_tunnel;
 /// Turns a failing security rule into a concrete Dockerfile edit.
 pub mod security_autofix;
 /// Configuration rules for images, and the score built from them.

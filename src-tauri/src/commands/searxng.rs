@@ -33,19 +33,26 @@ async fn read_response_text_bounded(
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
+const SEARXNG_USER_AGENT: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36";
+
+fn build_searxng_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+    crate::tls_roots::client_builder()
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .redirect(safe_redirect_policy())
+        .cookie_store(true)
+        .user_agent(SEARXNG_USER_AGENT)
+        .build()
+        .map_err(|e| format!("Cannot build HTTP client: {e}"))
+}
+
 // Shared HTTP client — maintains connection pooling, cookies, and SSRF-safe redirect checks.
 fn http_client() -> reqwest::Client {
     use std::sync::OnceLock;
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
-                .redirect(safe_redirect_policy())
-                .cookie_store(true)
-                .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
-                .build()
-                .unwrap_or_default()
+            build_searxng_client(30).expect("SearXNG HTTP client configuration must be valid")
         })
         .clone()
 }
@@ -85,13 +92,7 @@ pub async fn searxng_search(     query: String,     instances: Option<Vec<String
     // Use shared client (session) with SSRF-safe redirect policy
     let client = if let Some(secs) = timeout_secs {
         let clamped_secs = secs.clamp(1, 30);
-        reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(clamped_secs))
-            .redirect(safe_redirect_policy())
-            .cookie_store(true)
-            .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
-            .build()
-            .unwrap_or_default()
+        build_searxng_client(clamped_secs)?
     } else {
         http_client() // shared session with cookies
     };
@@ -176,14 +177,18 @@ pub async fn searxng_search(     query: String,     instances: Option<Vec<String
     .await.map_err(|e: String| crate::error::ColimaError::from(e))
 }
 
+fn build_ddg_client() -> Result<reqwest::Client, String> {
+    crate::tls_roots::client_builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .redirect(safe_redirect_policy())
+        .build()
+        .map_err(|e| format!("Cannot build DuckDuckGo HTTP client: {e}"))
+}
+
 /// DuckDuckGo Lite HTML scraping fallback
 /// Uses POST to lite.duckduckgo.com (same as the HTML form submission)
 async fn duckduckgo_fallback(query: &str, max_results: usize) -> Result<Vec<SearchResult>, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .unwrap_or_default();
+    let client = build_ddg_client()?;
 
     // DDG Lite requires POST with form-encoded body (just like their HTML form)
     let resp = client
@@ -806,5 +811,43 @@ mod tests {
         let map = generate_page_map(&md, "Test");
         assert!(map.contains("Section 0"));
         assert!(map.contains("Leaf 31"));
+    }
+
+    #[test]
+    fn searxng_and_ddg_clients_build_with_merged_tls_roots() {
+        let _shared = http_client();
+        assert!(build_searxng_client(10).is_ok());
+        assert!(build_ddg_client().is_ok());
+    }
+
+    #[test]
+    fn ssrf_protections_preserve_private_ip_and_port_blocks() {
+        for bad in [
+            "http://10.0.0.1/internal",
+            "http://172.16.0.1/internal",
+            "http://192.168.1.1/router",
+            "http://0.0.0.0/",
+            "http://[::]/",
+            "http://[fc00::1]/",
+            "http://[fd12:3456::1]/",
+            "http://[fe80::1]/",
+            "https://metadata.internal/latest",
+            "https://sub.localhost/secret",
+        ] {
+            assert!(
+                validate_public_fetch_url(bad).is_err(),
+                "must block SSRF URL: {bad}"
+            );
+        }
+        for port in 11420..=11429 {
+            let url = format!("http://127.0.0.1:{port}/api/settings");
+            assert!(
+                validate_searxng_instance_url(&url).is_err(),
+                "must block ColimaUI API port {port}"
+            );
+        }
+        assert!(is_non_public_ip("10.1.2.3".parse().unwrap()));
+        assert!(is_non_public_ip("100.127.255.254".parse().unwrap()));
+        assert!(!is_non_public_ip("8.8.8.8".parse().unwrap()));
     }
 }

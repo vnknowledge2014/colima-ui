@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import * as api from "../lib/api";
   import {
     dockerApi,
     sysMethods,
@@ -8,6 +9,15 @@
     type QuickFixAction,
     type ImageNeedsReport,
   } from "../lib/api";
+  import type {
+    BindMountInfo,
+    WatchBridgeStatus,
+    ContainerFsEntry,
+    ContainerFilePreview,
+    ReadOnlyFsView,
+    watchBridgeApi as watchBridgeApiType,
+    containerFsApi as containerFsApiType,
+  } from "../lib/api/watchFs";
   import { globalToast } from "../lib/globalToast";
   import { reportError } from "../lib/errorReporter";
   import { t } from "../lib/i18n.svelte";
@@ -26,6 +36,8 @@
   import { newId } from "../lib/ids";
   import WhyStoppedCard from "../components/containers/WhyStoppedCard.svelte";
   import ImageNeedsFields from "../components/containers/ImageNeedsFields.svelte";
+  import ContainerFsDrawer from "../components/containers/ContainerFsDrawer.svelte";
+  import FileWatchBridgeCard from "../components/containers/FileWatchBridgeCard.svelte";
   import { getCurrentPresetForInstance, getContainerPresetMap, PRESET_LABELS, PRESET_COLORS } from "../lib/presetStateManager";
   import { refreshManual } from "../lib/dataPoller";
   import { blockingCapability, capabilityNotice } from "../store/capabilities.svelte";
@@ -87,6 +99,12 @@
         icon: Icons.CopyOut,
         disabled: busy,
         action: () => { transfer = { mode: 'copy-out', containerId: c.Id, label: c.Names }; },
+      },
+      {
+        label: t('containers.browse_fs', { default: 'Browse files (Read-Only)' }),
+        icon: Icons.Search,
+        disabled: busy,
+        action: () => { void openFsDrawer(c); },
       },
       {
         label: t('common.view_in_topology', { default: 'View in topology' }),
@@ -640,6 +658,207 @@
   let logRef: HTMLDivElement | undefined = $state();
   let execRef: HTMLDivElement | undefined = $state();
 
+  // --- P2.4 Host Watch Bridge & Read-Only Container FS State ---
+  let watchMounts = $state<BindMountInfo[]>([]);
+  let watchBridges = $state<WatchBridgeStatus[]>([]);
+  let watchLoading = $state(false);
+  let watchBusyKey = $state<string | null>(null);
+  let watchError = $state<string | null>(null);
+  let lastWatchContainerId = $state("");
+
+  function getWatchBridgeApi(): typeof watchBridgeApiType | undefined {
+    try {
+      return (api as { watchBridgeApi?: typeof watchBridgeApiType }).watchBridgeApi;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function getContainerFsApi(): typeof containerFsApiType | undefined {
+    try {
+      return (api as { containerFsApi?: typeof containerFsApiType }).containerFsApi;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function refreshWatchBridgeState(containerId: string) {
+    const watchApi = getWatchBridgeApi();
+    if (
+      typeof watchApi?.detectMounts !== "function" ||
+      typeof watchApi?.list !== "function"
+    ) {
+      return;
+    }
+    watchLoading = true;
+    watchError = null;
+    try {
+      const [mounts, bridges] = await Promise.all([
+        watchApi.detectMounts(containerId),
+        watchApi.list(),
+      ]);
+      if (selectedContainer?.Id === containerId) {
+        watchMounts = Array.isArray(mounts) ? mounts : [];
+        watchBridges = Array.isArray(bridges) ? bridges : [];
+      }
+    } catch (e) {
+      if (selectedContainer?.Id === containerId) {
+        watchError = errorMessage(normalizeError(e));
+      }
+    } finally {
+      if (selectedContainer?.Id === containerId) {
+        watchLoading = false;
+      }
+    }
+  }
+
+  $effect(() => {
+    const current = selectedContainer;
+    if (!current) {
+      watchMounts = [];
+      watchBridges = [];
+      watchError = null;
+      watchLoading = false;
+      lastWatchContainerId = "";
+      return;
+    }
+    if (lastWatchContainerId === current.Id) return;
+    lastWatchContainerId = current.Id;
+    void refreshWatchBridgeState(current.Id);
+  });
+
+  async function handleStartWatchBridge(mount: BindMountInfo) {
+    const watchApi = getWatchBridgeApi();
+    if (typeof watchApi?.start !== "function") return;
+    const key = `${mount.hostPath}:${mount.guestPath}`;
+    watchBusyKey = key;
+    watchError = null;
+    try {
+      await watchApi.start(mount.containerId, mount.hostPath, mount.guestPath);
+      await refreshWatchBridgeState(mount.containerId);
+      globalToast(
+        "success",
+        t("containers.watch_bridge.started_toast", { default: "Watch bridge started" }),
+      );
+    } catch (e) {
+      watchError = errorMessage(normalizeError(e));
+      globalToast("error", watchError);
+    } finally {
+      watchBusyKey = null;
+    }
+  }
+
+  async function handleStopWatchBridge(bridge: WatchBridgeStatus) {
+    const watchApi = getWatchBridgeApi();
+    if (typeof watchApi?.stop !== "function") return;
+    watchBusyKey = bridge.id;
+    watchError = null;
+    try {
+      await watchApi.stop(bridge.id);
+      await refreshWatchBridgeState(bridge.containerId);
+      globalToast(
+        "success",
+        t("containers.watch_bridge.stopped_toast", { default: "Watch bridge stopped" }),
+      );
+    } catch (e) {
+      watchError = errorMessage(normalizeError(e));
+      globalToast("error", watchError);
+    } finally {
+      watchBusyKey = null;
+    }
+  }
+
+  let fsDrawerOpen = $state(false);
+  let fsDrawerContainer = $state<{ id: string; name: string } | null>(null);
+  let fsCurrentPath = $state("/");
+  let fsEntries = $state<ContainerFsEntry[]>([]);
+  let fsPreview = $state<ContainerFilePreview | null>(null);
+  let fsLastView = $state<ReadOnlyFsView | null>(null);
+  let fsLoading = $state(false);
+  let fsPreviewLoading = $state(false);
+  let fsOpeningFinder = $state(false);
+  let fsError = $state<string | null>(null);
+
+  async function navigateContainerFs(path: string) {
+    const target = fsDrawerContainer;
+    const fsApi = getContainerFsApi();
+    if (!target || typeof fsApi?.browse !== "function") return;
+    fsLoading = true;
+    fsError = null;
+    try {
+      const list = await fsApi.browse(target.id, path);
+      if (fsDrawerContainer?.id === target.id) {
+        fsCurrentPath = path || "/";
+        fsEntries = Array.isArray(list) ? list : [];
+        fsPreview = null;
+      }
+    } catch (e) {
+      if (fsDrawerContainer?.id === target.id) {
+        fsError = errorMessage(normalizeError(e));
+      }
+    } finally {
+      if (fsDrawerContainer?.id === target.id) {
+        fsLoading = false;
+      }
+    }
+  }
+
+  async function openFsDrawer(c: DockerContainer) {
+    fsDrawerContainer = { id: c.Id, name: c.Names };
+    fsCurrentPath = "/";
+    fsEntries = [];
+    fsPreview = null;
+    fsLastView = null;
+    fsError = null;
+    fsDrawerOpen = true;
+    await navigateContainerFs("/");
+  }
+
+  async function handleSelectContainerFile(entry: ContainerFsEntry) {
+    const target = fsDrawerContainer;
+    const fsApi = getContainerFsApi();
+    if (!target || typeof fsApi?.preview !== "function") return;
+    fsPreviewLoading = true;
+    fsError = null;
+    try {
+      const prev = await fsApi.preview(target.id, entry.path);
+      if (fsDrawerContainer?.id === target.id) {
+        fsPreview = prev;
+      }
+    } catch (e) {
+      if (fsDrawerContainer?.id === target.id) {
+        fsError = errorMessage(normalizeError(e));
+      }
+    } finally {
+      if (fsDrawerContainer?.id === target.id) {
+        fsPreviewLoading = false;
+      }
+    }
+  }
+
+  async function handleOpenContainerFsFinder(subpath: string) {
+    const target = fsDrawerContainer;
+    const fsApi = getContainerFsApi();
+    if (!target || typeof fsApi?.openReadOnly !== "function") return;
+    fsOpeningFinder = true;
+    fsError = null;
+    try {
+      const view = await fsApi.openReadOnly(target.id, subpath || "/");
+      if (fsDrawerContainer?.id === target.id) {
+        fsLastView = view;
+      }
+    } catch (e) {
+      if (fsDrawerContainer?.id === target.id) {
+        fsError = errorMessage(normalizeError(e));
+        globalToast("error", fsError);
+      }
+    } finally {
+      if (fsDrawerContainer?.id === target.id) {
+        fsOpeningFinder = false;
+      }
+    }
+  }
+
   async function fetchLogs() {
     if (!selectedContainer) return;
     detailLogLoading = true;
@@ -973,6 +1192,11 @@
           {:else}
             <button class="btn btn-primary" style="font-size: var(--text-xs);" onclick={() => handleAction(selectedContainer!.Id, selectedContainer!.Names, "start")}>Start</button>
           {/if}
+          <button
+            class="btn btn-ghost"
+            style="font-size: var(--text-xs);"
+            onclick={() => void openFsDrawer(selectedContainer!)}
+          >{t('containers.browse_fs_short', { default: 'Files' })}</button>
           <button class="btn btn-icon btn-ghost" onclick={() => selectedContainerId = null}>X</button>
         </div>
       </div>
@@ -999,6 +1223,19 @@
           <div><span style="font-size: var(--text-xs); color: var(--text-muted);">Command</span><div style="font-size: var(--text-sm); font-family: var(--font-mono); word-break: break-all;">{selectedContainer.Command}</div></div>
           <div><span style="font-size: var(--text-xs); color: var(--text-muted);">Ports</span><div style="font-size: var(--text-sm); font-family: var(--font-mono); word-break: break-all;">{selectedContainer.Ports || "None"}</div></div>
           <div><span style="font-size: var(--text-xs); color: var(--text-muted);">Size</span><div style="font-size: var(--text-sm);">{selectedContainer.Size || "N/A"}</div></div>
+        </div>
+        <div style="margin-top: 16px;">
+          <FileWatchBridgeCard
+            containerId={selectedContainer.Id}
+            mounts={watchMounts}
+            bridges={watchBridges}
+            loading={watchLoading}
+            busyKey={watchBusyKey}
+            error={watchError}
+            onStartBridge={handleStartWatchBridge}
+            onStopBridge={handleStopWatchBridge}
+            onRefresh={() => void refreshWatchBridgeState(selectedContainer!.Id)}
+          />
         </div>
       {:else if detailTab === "logs"}
         <div style="display: flex; gap: 8px; margin-bottom: 12px; align-items: center;">
@@ -1114,6 +1351,26 @@
     y={rowMenu.y}
     items={rowMenuItems(rowMenu.container)}
     onClose={() => (rowMenu = null)}
+  />
+{/if}
+
+{#if fsDrawerContainer}
+  <ContainerFsDrawer
+    open={fsDrawerOpen}
+    containerId={fsDrawerContainer.id}
+    containerName={fsDrawerContainer.name}
+    currentPath={fsCurrentPath}
+    entries={fsEntries}
+    preview={fsPreview}
+    lastView={fsLastView}
+    loading={fsLoading}
+    previewLoading={fsPreviewLoading}
+    openingFinder={fsOpeningFinder}
+    error={fsError}
+    onNavigate={(p) => void navigateContainerFs(p)}
+    onSelectFile={(entry) => void handleSelectContainerFile(entry)}
+    onOpenFinder={(subpath) => void handleOpenContainerFsFinder(subpath)}
+    onClose={() => { fsDrawerOpen = false; }}
   />
 {/if}
 

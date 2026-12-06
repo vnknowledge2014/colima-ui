@@ -177,9 +177,14 @@ pub fn resolve_ai_config(
         .unwrap_or_else(|| default_model_for_provider(&provider).to_string());
 
     let scoped_key_name = format!("ai_api_key.{provider}");
-    let api_key = non_empty_trimmed(settings.get(&scoped_key_name))
+    let raw_api_key = non_empty_trimmed(settings.get(&scoped_key_name))
         .or_else(|| non_empty_trimmed(settings.get("ai_api_key")))
         .unwrap_or_default();
+    let api_key = if crate::commands::secret_store::is_secret_sentinel(&raw_api_key) {
+        crate::commands::secret_store::resolve_api_key(&provider, &raw_api_key)
+    } else {
+        raw_api_key
+    };
 
     let scoped_endpoint_name = format!("ai_endpoint.{provider}");
     let endpoint = non_empty_trimmed(settings.get(&scoped_endpoint_name))
@@ -230,7 +235,7 @@ async fn load_ai_settings() -> HashMap<String, String> {
     }
 
     // Standalone fallback when `init_knowledge_bank()` was not called in this process.
-    let db_path = crate::path_util::app_data_dir().join("knowledge.db");
+    let db_path = crate::commands::knowledge_bank::db_path();
     if !db_path.exists() {
         return HashMap::new();
     }
@@ -3043,6 +3048,35 @@ mod tests {
         let resolved_gemini = resolve_ai_config(&override_req, &HashMap::new());
         assert_eq!(resolved_gemini.provider, "gemini");
         assert_eq!(resolved_gemini.model, "gemini-2.5-flash");
+    }
+
+    #[test]
+    fn resolves_keychain_and_redacted_sentinels_via_secret_store() {
+        let _guard = crate::commands::secret_store::TEST_SECRET_STORE_GUARD.blocking_lock();
+        crate::commands::secret_store::store_secret("anthropic", "sk-ant-keychain-resolved")
+            .unwrap();
+
+        let req = HeadlessChatRequest {
+            prompt: "status".to_string(),
+            provider: Some("anthropic".to_string()),
+            model: None,
+            allow_actions: false,
+            ..Default::default()
+        };
+
+        for sentinel in [
+            crate::commands::secret_store::KEYCHAIN_SENTINEL,
+            "[REDACTED]",
+        ] {
+            let mut settings = HashMap::new();
+            settings.insert("ai_provider".to_string(), "anthropic".to_string());
+            settings.insert("ai_api_key.anthropic".to_string(), sentinel.to_string());
+
+            let resolved = resolve_ai_config(&req, &settings);
+            assert_eq!(resolved.api_key, "sk-ant-keychain-resolved");
+        }
+
+        let _ = crate::commands::secret_store::delete_secret("anthropic");
     }
 
     #[test]

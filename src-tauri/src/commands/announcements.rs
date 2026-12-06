@@ -97,13 +97,18 @@ pub async fn announcements_fetch() -> Result<AnnouncementFeed, ColimaError> {
     Ok(fetch_feed().await?)
 }
 
-pub async fn fetch_feed() -> Result<AnnouncementFeed, String> {
-    let client = reqwest::Client::builder()
+fn build_client() -> Result<reqwest::Client, String> {
+    crate::tls_roots::client_builder()
         .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         // No cookie store: this request carries nothing that identifies anyone, and
         // a jar is the easiest way for that to stop being true.
         .build()
-        .map_err(|e| format!("Cannot build HTTP client: {}", e))?;
+        .map_err(|e| format!("Cannot build HTTP client: {}", e))
+}
+
+pub async fn fetch_feed() -> Result<AnnouncementFeed, String> {
+    let client = build_client()?;
 
     let response = client
         .get(FEED_URL)
@@ -235,5 +240,11 @@ mod tests {
         }"#;
         let feed = parse_feed(json).unwrap();
         assert_eq!(feed.announcements[0].severity, "catastrophic");
+    }
+
+    #[test]
+    fn announcements_client_builds_with_merged_tls_roots() {
+        let client = build_client();
+        assert!(client.is_ok(), "announcements client must build: {:?}", client.err());
     }
 }

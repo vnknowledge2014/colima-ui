@@ -15,11 +15,20 @@ pub fn get_db() -> &'static Mutex<Connection> {
     db()
 }
 
+/// Path to `knowledge.db`, automatically isolated into `std::env::temp_dir()` during tests.
+pub fn db_path() -> std::path::PathBuf {
+    if crate::path_util::is_test_environment() {
+        return std::env::temp_dir().join(format!("cui_test_knowledge_{}.db", std::process::id()));
+    }
+    crate::path_util::app_data_dir().join("knowledge.db")
+}
+
 /// Initialize the knowledge bank — called once from lib.rs setup()
 pub fn init_knowledge_bank() {
-    let dir = crate::path_util::app_data_dir();
-    let _ = crate::path_util::ensure_private_dir(&dir);
-    let db_path = dir.join("knowledge.db");
+    let db_path = db_path();
+    if let Some(dir) = db_path.parent() {
+        let _ = crate::path_util::ensure_private_dir(dir);
+    }
 
     let conn = Connection::open(&db_path).expect("Failed to open knowledge.db");
     crate::path_util::set_private_file_permissions(&db_path);
@@ -927,22 +936,86 @@ pub fn is_secret_setting_key(key: &str) -> bool {
     key == "ai_api_key" || key.starts_with("ai_api_key.")
 }
 
-#[tauri::command]
-pub async fn set_setting(key: String, value: String) -> Result<String, crate::error::ColimaError> {
-    async move {
-    if is_secret_setting_key(&key) && value == "[REDACTED]" {
-        return Ok("Setting unchanged".to_string());
+pub(crate) fn set_setting_on_conn(
+    conn: &Connection,
+    key: &str,
+    value: &str,
+) -> Result<String, String> {
+    if is_secret_setting_key(key) {
+        let trimmed = value.trim();
+        if trimmed == "[REDACTED]" {
+            return Ok("Setting unchanged".to_string());
+        }
+        if trimmed == crate::commands::secret_store::KEYCHAIN_SENTINEL {
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT setting_value FROM app_settings WHERE setting_key = ?1",
+                    params![key],
+                    |r| r.get(0),
+                )
+                .ok();
+            let can_sync_active_mirror = key == "ai_api_key"
+                && existing.as_deref().is_none_or(|s| s.trim().is_empty())
+                && {
+                    let active_prov: Option<String> = conn
+                        .query_row(
+                            "SELECT setting_value FROM app_settings WHERE setting_key = 'ai_provider'",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .ok();
+                    active_prov
+                        .as_deref()
+                        .is_some_and(crate::commands::secret_store::has_secret)
+                };
+            if !can_sync_active_mirror {
+                return Ok("Setting unchanged".to_string());
+            }
+            conn.execute(
+                "INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?1, ?2, datetime('now'))
+                 ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = datetime('now')",
+                params![key, crate::commands::secret_store::KEYCHAIN_SENTINEL],
+            )
+            .map_err(|e| format!("DB execute: {e}"))?;
+            return Ok("Setting saved".to_string());
+        }
+        if trimmed.is_empty() {
+            crate::commands::secret_store::delete_secret(key)?;
+            conn.execute(
+                "INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?1, '', datetime('now'))
+                 ON CONFLICT(setting_key) DO UPDATE SET setting_value = '', updated_at = datetime('now')",
+                params![key],
+            )
+            .map_err(|e| format!("DB execute: {e}"))?;
+            return Ok("Setting saved".to_string());
+        }
+        crate::commands::secret_store::store_secret(key, trimmed)?;
+        conn.execute(
+            "INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?1, ?2, datetime('now'))
+             ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = datetime('now')",
+            params![key, crate::commands::secret_store::KEYCHAIN_SENTINEL],
+        )
+        .map_err(|e| format!("DB execute: {e}"))?;
+        return Ok("Setting saved".to_string());
     }
-    let conn = db().lock().map_err(|e| format!("DB lock: {}", e))?;
+
     conn.execute(
         "INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?1, ?2, datetime('now'))
          ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = datetime('now')",
         params![key, value],
     )
-    .map_err(|e| format!("DB execute: {}", e))?;
+    .map_err(|e| format!("DB execute: {e}"))?;
     Ok("Setting saved".to_string())
+}
+
+#[tauri::command]
+pub async fn set_setting(key: String, value: String) -> Result<String, crate::error::ColimaError> {
+    async move {
+        let conn = db().lock().map_err(|e| format!("DB lock: {}", e))?;
+        set_setting_on_conn(&conn, &key, &value)
     }
-    .await.map_err(|e: String| crate::error::ColimaError::from(e))
+    .await
+    .map_err(crate::error::ColimaError::from)
 }
 
 #[tauri::command]
@@ -1064,5 +1137,72 @@ mod tests {
 
         let near_only = search_agent_memory(&conn, "NEAR", 10).expect("NEAR keyword safe");
         assert_eq!(near_only.len(), 1);
+    }
+
+    #[test]
+    fn set_setting_stores_secret_in_store_and_writes_sentinel_in_sqlite() {
+        let _guard = crate::commands::secret_store::TEST_SECRET_STORE_GUARD.blocking_lock();
+        let _ = crate::commands::secret_store::delete_secret("anthropic");
+
+        let conn = Connection::open_in_memory().expect("in-memory sqlite");
+        conn.execute_batch(
+            "CREATE TABLE app_settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NOT NULL,
+                updated_at TEXT DEFAULT (datetime('now'))
+            );",
+        )
+        .unwrap();
+
+        set_setting_on_conn(&conn, "ai_api_key.anthropic", "sk-ant-real-secret-1").unwrap();
+        let stored_row: String = conn
+            .query_row(
+                "SELECT setting_value FROM app_settings WHERE setting_key = 'ai_api_key.anthropic'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            stored_row,
+            crate::commands::secret_store::KEYCHAIN_SENTINEL
+        );
+        assert_eq!(
+            crate::commands::secret_store::load_secret("anthropic").unwrap(),
+            Some("sk-ant-real-secret-1".to_string())
+        );
+
+        // Overwrite with [REDACTED] or __keychain__ must preserve the real secret
+        assert_eq!(
+            set_setting_on_conn(&conn, "ai_api_key.anthropic", "[REDACTED]").unwrap(),
+            "Setting unchanged"
+        );
+        assert_eq!(
+            set_setting_on_conn(
+                &conn,
+                "ai_api_key.anthropic",
+                crate::commands::secret_store::KEYCHAIN_SENTINEL
+            )
+            .unwrap(),
+            "Setting unchanged"
+        );
+        assert_eq!(
+            crate::commands::secret_store::load_secret("anthropic").unwrap(),
+            Some("sk-ant-real-secret-1".to_string())
+        );
+
+        // Clearing with empty string deletes the secret and clears SQLite
+        set_setting_on_conn(&conn, "ai_api_key.anthropic", "").unwrap();
+        assert_eq!(
+            crate::commands::secret_store::load_secret("anthropic").unwrap(),
+            None
+        );
+        let cleared_row: String = conn
+            .query_row(
+                "SELECT setting_value FROM app_settings WHERE setting_key = 'ai_api_key.anthropic'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cleared_row, "");
     }
 }

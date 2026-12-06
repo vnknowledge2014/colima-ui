@@ -103,9 +103,10 @@ where
         return f(&conn);
     }
 
-    let dir = crate::path_util::app_data_dir();
-    let _ = crate::path_util::ensure_private_dir(&dir);
-    let db_path = dir.join("knowledge.db");
+    let db_path = crate::commands::knowledge_bank::db_path();
+    if let Some(dir) = db_path.parent() {
+        let _ = crate::path_util::ensure_private_dir(dir);
+    }
     let conn = rusqlite::Connection::open(&db_path).map_err(|e| e.to_string())?;
     crate::path_util::set_private_file_permissions(&db_path);
     ensure_chat_schema(&conn)?;
@@ -336,15 +337,31 @@ pub async fn ai_chat_clear_history(
     .map_err(crate::error::ColimaError::from)
 }
 
-/// Shared HTTP client — connection pooling across requests.
+/// Shared HTTP client — connection pooling across requests with merged OS + Mozilla TLS roots.
 /// Redirects are disabled so provider API keys are never forwarded across redirects.
 fn http_client() -> reqwest::Client {
     use std::sync::OnceLock;
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
+            crate::tls_roots::client_builder()
                 .timeout(std::time::Duration::from_secs(120))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
+}
+
+/// Streaming HTTP client with merged OS + Mozilla TLS roots and longer overall timeout.
+fn stream_http_client() -> reqwest::Client {
+    use std::sync::OnceLock;
+    static STREAM_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    STREAM_CLIENT
+        .get_or_init(|| {
+            crate::tls_roots::client_builder()
+                .connect_timeout(std::time::Duration::from_secs(30))
+                .timeout(std::time::Duration::from_secs(300))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap_or_default()
@@ -422,10 +439,12 @@ fn validate_model_identifier(provider: &str, model: &str) -> Result<(), String> 
 
 /// Proxy AI chat requests to various LLM providers via reqwest (no subprocess overhead)
 #[tauri::command]
-pub async fn ai_chat(request: AiChatRequest) -> Result<String, crate::error::ColimaError> {
+pub async fn ai_chat(mut request: AiChatRequest) -> Result<String, crate::error::ColimaError> {
     async move {
     validate_ai_endpoint(&request.endpoint)?;
     validate_model_identifier(&request.provider, &request.model)?;
+    request.api_key =
+        crate::commands::secret_store::resolve_api_key(&request.provider, &request.api_key);
     match request.provider.as_str() {
         "anthropic" => call_anthropic(&request).await,
         // A compatible gateway differs from OpenAI only in its base URL, which
@@ -446,22 +465,27 @@ pub async fn ai_chat(request: AiChatRequest) -> Result<String, crate::error::Col
 
 /// List available models for a provider dynamically
 #[tauri::command]
-pub async fn ai_list_models(     provider: String,     api_key: String,     endpoint: String, ) -> Result<String, crate::error::ColimaError> {
+pub async fn ai_list_models(
+    provider: String,
+    api_key: String,
+    endpoint: String,
+) -> Result<String, crate::error::ColimaError> {
     async move {
     validate_ai_endpoint(&endpoint)?;
+    let resolved_key = crate::commands::secret_store::resolve_api_key(&provider, &api_key);
     match provider.as_str() {
         "ollama-local" => list_ollama_models("http://localhost:11434", "").await,
         "ollama-cloud" => {
             let ep = ollama_cloud_base(&endpoint)?;
             validate_ai_endpoint(&ep)?;
-            list_ollama_models(&ep, &api_key).await
+            list_ollama_models(&ep, &resolved_key).await
         }
-        "gemini" => list_gemini_models(&api_key, &endpoint).await,
-        "anthropic" => list_anthropic_models(&api_key, &endpoint).await,
-        "openai" => list_openai_models(&api_key, &endpoint, true).await,
+        "gemini" => list_gemini_models(&resolved_key, &endpoint).await,
+        "anthropic" => list_anthropic_models(&resolved_key, &endpoint).await,
+        "openai" => list_openai_models(&resolved_key, &endpoint, true).await,
         // A gateway's catalogue is its own — Llama, Mistral, DeepSeek and the
         // rest would all be dropped by the OpenAI-only name filter.
-        "openai-compatible" => list_openai_models(&api_key, &endpoint, false).await,
+        "openai-compatible" => list_openai_models(&resolved_key, &endpoint, false).await,
         _ => Ok("[]".to_string()),
     }
     }
@@ -1001,6 +1025,643 @@ async fn call_ollama(req: &AiChatRequest, base_url: &str) -> Result<String, Stri
         })
 }
 
+// ===== Streaming Chat Proxy (Tauri IPC + HTTP SSE) =====
+
+/// Stream event produced by [`stream_chat_to_channel`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiStreamEvent {
+    Chunk { text: String },
+    Done,
+    Error { message: String },
+}
+
+fn default_stream_model(provider: &str) -> &'static str {
+    match provider {
+        "anthropic" => "claude-3-5-sonnet-latest",
+        "openai" | "openai-compatible" => "gpt-4o-mini",
+        "gemini" => "gemini-2.0-flash",
+        "ollama-local" | "ollama-cloud" => "llama3",
+        _ => "",
+    }
+}
+
+fn scrub_secret_and_redact(text: &str, api_key: &str) -> String {
+    let scrubbed = if api_key.trim().len() >= 4 {
+        text.replace(api_key.trim(), "<redacted>")
+    } else {
+        text.to_string()
+    };
+    crate::redact::redact(&scrubbed)
+}
+
+fn strip_think_tags_ci(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = rest.find('<') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        let lower_prefix: String = after.chars().take(8).collect::<String>().to_ascii_lowercase();
+        if lower_prefix.starts_with("<think>") {
+            rest = &after["<think>".len()..];
+        } else if lower_prefix.starts_with("</think>") {
+            rest = &after["</think>".len()..];
+        } else {
+            out.push('<');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn extract_stream_error_detail(data: &serde_json::Value) -> Option<String> {
+    let obj = data.as_object()?;
+    let has_error = obj.get("error").is_some_and(|v| !v.is_null() && v != false);
+    let is_error_type = obj.get("type").and_then(|v| v.as_str()) == Some("error");
+    if !has_error && !is_error_type {
+        return None;
+    }
+
+    let detail = if let Some(err_val) = obj.get("error") {
+        if let Some(s) = err_val.as_str() {
+            s.to_string()
+        } else if let Some(msg) = err_val.get("message").and_then(|m| m.as_str()) {
+            msg.to_string()
+        } else {
+            err_val.to_string()
+        }
+    } else if let Some(msg) = obj.get("message").and_then(|m| m.as_str()) {
+        msg.to_string()
+    } else {
+        data.to_string()
+    };
+
+    Some(format!("LLM stream error: {detail}"))
+}
+
+struct StreamEmitter<'a> {
+    tx: &'a tokio::sync::mpsc::Sender<AiStreamEvent>,
+    in_thinking: bool,
+    api_key: &'a str,
+}
+
+impl<'a> StreamEmitter<'a> {
+    async fn emit_thinking(&mut self, text: &str) -> bool {
+        if text.is_empty() {
+            return true;
+        }
+        let clean = strip_think_tags_ci(text);
+        if clean.is_empty() {
+            return true;
+        }
+        if !self.in_thinking {
+            if self
+                .tx
+                .send(AiStreamEvent::Chunk {
+                    text: "<think>".to_string(),
+                })
+                .await
+                .is_err()
+            {
+                return false;
+            }
+            self.in_thinking = true;
+        }
+        self.tx
+            .send(AiStreamEvent::Chunk { text: clean })
+            .await
+            .is_ok()
+    }
+
+    async fn emit_content(&mut self, text: &str) -> bool {
+        if text.is_empty() {
+            return true;
+        }
+        if self.in_thinking {
+            if self
+                .tx
+                .send(AiStreamEvent::Chunk {
+                    text: "</think>\n\n".to_string(),
+                })
+                .await
+                .is_err()
+            {
+                return false;
+            }
+            self.in_thinking = false;
+        }
+        self.tx
+            .send(AiStreamEvent::Chunk {
+                text: text.to_string(),
+            })
+            .await
+            .is_ok()
+    }
+
+    async fn finish_thinking(&mut self) -> bool {
+        if self.in_thinking {
+            self.in_thinking = false;
+            return self
+                .tx
+                .send(AiStreamEvent::Chunk {
+                    text: "</think>\n\n".to_string(),
+                })
+                .await
+                .is_ok();
+        }
+        true
+    }
+
+    async fn emit_error(&mut self, raw: &str) {
+        let message = scrub_secret_and_redact(raw, self.api_key);
+        let _ = self.tx.send(AiStreamEvent::Error { message }).await;
+    }
+}
+
+enum LineAction {
+    Continue,
+    StopDone,
+    StopError,
+}
+
+async fn process_stream_line(
+    provider: &str,
+    trimmed: &str,
+    emitter: &mut StreamEmitter<'_>,
+) -> LineAction {
+    if trimmed.is_empty() {
+        return LineAction::Continue;
+    }
+
+    let is_ollama = provider == "ollama-local" || provider == "ollama-cloud";
+    let is_gemini = provider == "gemini";
+    let is_openai = provider == "openai" || provider == "openai-compatible";
+    let is_anthropic = provider == "anthropic";
+
+    if is_ollama {
+        let data_str = trimmed.strip_prefix("data: ").unwrap_or(trimmed).trim();
+        if data_str == "[DONE]" {
+            return LineAction::Continue;
+        }
+        let Ok(data) = serde_json::from_str::<serde_json::Value>(data_str) else {
+            return LineAction::Continue;
+        };
+        if let Some(err_msg) = extract_stream_error_detail(&data) {
+            emitter.emit_error(&err_msg).await;
+            return LineAction::StopError;
+        }
+        if let Some(thinking) = data["message"]["thinking"].as_str() {
+            if !emitter.emit_thinking(thinking).await {
+                return LineAction::StopDone;
+            }
+        }
+        if let Some(content) = data["message"]["content"].as_str() {
+            if !emitter.emit_content(content).await {
+                return LineAction::StopDone;
+            }
+        }
+        return LineAction::Continue;
+    }
+
+    if let Some(raw_data) = trimmed.strip_prefix("data: ") {
+        let data_str = raw_data.trim();
+        if data_str == "[DONE]" {
+            return LineAction::Continue;
+        }
+        let Ok(data) = serde_json::from_str::<serde_json::Value>(data_str) else {
+            return LineAction::Continue;
+        };
+        if let Some(err_msg) = extract_stream_error_detail(&data) {
+            emitter.emit_error(&err_msg).await;
+            return LineAction::StopError;
+        }
+
+        if is_gemini {
+            if let Some(parts) = data["candidates"][0]["content"]["parts"].as_array() {
+                for part in parts {
+                    let is_thought = part["thought"].as_bool() == Some(true);
+                    if let Some(text) = part["text"].as_str() {
+                        let ok = if is_thought {
+                            emitter.emit_thinking(text).await
+                        } else {
+                            emitter.emit_content(text).await
+                        };
+                        if !ok {
+                            return LineAction::StopDone;
+                        }
+                    }
+                }
+            }
+        } else if is_openai {
+            let delta = &data["choices"][0]["delta"];
+            if !delta.is_null() {
+                if let Some(reasoning) = delta["reasoning_content"]
+                    .as_str()
+                    .or_else(|| delta["reasoning"].as_str())
+                {
+                    if !emitter.emit_thinking(reasoning).await {
+                        return LineAction::StopDone;
+                    }
+                }
+                if let Some(content) = delta["content"].as_str() {
+                    if !emitter.emit_content(content).await {
+                        return LineAction::StopDone;
+                    }
+                }
+            }
+        } else if is_anthropic && data["type"].as_str() == Some("content_block_delta") {
+            let delta = &data["delta"];
+            let thinking = if delta["type"].as_str() == Some("thinking_delta") {
+                delta["thinking"].as_str()
+            } else {
+                delta["thinking"]
+                    .as_str()
+                    .or_else(|| delta["thinking_delta"].as_str())
+            };
+            if let Some(t) = thinking {
+                if !emitter.emit_thinking(t).await {
+                    return LineAction::StopDone;
+                }
+            }
+            if let Some(text) = delta["text"].as_str() {
+                if !emitter.emit_content(text).await {
+                    return LineAction::StopDone;
+                }
+            }
+        }
+        return LineAction::Continue;
+    }
+
+    if is_gemini {
+        let json_str = if trimmed.starts_with(", {") || trimmed.starts_with(",{") {
+            match trimmed.find('{') {
+                Some(idx) => &trimmed[idx..],
+                None => return LineAction::Continue,
+            }
+        } else {
+            trimmed
+        };
+        if json_str.starts_with('{') {
+            let Ok(data) = serde_json::from_str::<serde_json::Value>(json_str) else {
+                return LineAction::Continue;
+            };
+            if let Some(err_msg) = extract_stream_error_detail(&data) {
+                emitter.emit_error(&err_msg).await;
+                return LineAction::StopError;
+            }
+            if let Some(parts) = data["candidates"][0]["content"]["parts"].as_array() {
+                for part in parts {
+                    let is_thought = part["thought"].as_bool() == Some(true);
+                    if let Some(text) = part["text"].as_str() {
+                        let ok = if is_thought {
+                            emitter.emit_thinking(text).await
+                        } else {
+                            emitter.emit_content(text).await
+                        };
+                        if !ok {
+                            return LineAction::StopDone;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LineAction::Continue
+}
+
+fn build_streaming_request(
+    req: &AiChatRequest,
+) -> Result<(String, reqwest::RequestBuilder), String> {
+    let provider = req.provider.trim();
+    let model = if req.model.trim().is_empty() {
+        default_stream_model(provider).to_string()
+    } else {
+        req.model.trim().to_string()
+    };
+    validate_ai_endpoint(&req.endpoint)?;
+    validate_model_identifier(provider, &model)?;
+
+    let client = stream_http_client();
+
+    match provider {
+        "anthropic" => {
+            let base = if req.endpoint.trim().is_empty() {
+                "https://api.anthropic.com/v1"
+            } else {
+                req.endpoint.trim().trim_end_matches('/')
+            };
+            let url = format!("{base}/messages");
+            let messages: Vec<serde_json::Value> = req
+                .messages
+                .iter()
+                .filter(|m| m.role != "system")
+                .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+                .collect();
+            let system_msg = collect_system_messages(&req.messages);
+            let body = serde_json::json!({
+                "model": model,
+                "max_tokens": 4096,
+                "system": system_msg,
+                "messages": messages,
+                "stream": true
+            });
+            let builder = client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .header("x-api-key", &req.api_key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&body);
+            Ok((url, builder))
+        }
+        "openai" | "openai-compatible" => {
+            let base = if req.endpoint.trim().is_empty() {
+                "https://api.openai.com/v1".to_string()
+            } else {
+                normalize_openai_base(&req.endpoint)
+            };
+            let url = format!("{base}/chat/completions");
+            let messages: Vec<serde_json::Value> = req
+                .messages
+                .iter()
+                .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+                .collect();
+            let body = serde_json::json!({
+                "model": model,
+                "messages": messages,
+                "stream": true
+            });
+            let mut builder = client
+                .post(&url)
+                .header("Content-Type", "application/json");
+            if !req.api_key.is_empty() {
+                builder = builder.header("Authorization", format!("Bearer {}", req.api_key));
+            }
+            Ok((url, builder.json(&body)))
+        }
+        "gemini" => {
+            let base = if req.endpoint.trim().is_empty() {
+                "https://generativelanguage.googleapis.com/v1beta"
+            } else {
+                req.endpoint.trim().trim_end_matches('/')
+            };
+            // Key stays in `x-goog-api-key` header, never the query string.
+            let url = format!("{base}/models/{model}:streamGenerateContent?alt=sse");
+            let system_instruction = collect_system_messages(&req.messages);
+            let mut contents: Vec<serde_json::Value> = Vec::new();
+            for msg in &req.messages {
+                match msg.role.as_str() {
+                    "system" => {}
+                    "assistant" => contents.push(serde_json::json!({
+                        "role": "model",
+                        "parts": [{"text": msg.content}]
+                    })),
+                    _ => contents.push(serde_json::json!({
+                        "role": "user",
+                        "parts": [{"text": msg.content}]
+                    })),
+                }
+            }
+            let mut body = serde_json::json!({ "contents": contents });
+            if !system_instruction.is_empty() {
+                body["systemInstruction"] = serde_json::json!({
+                    "parts": [{"text": system_instruction}]
+                });
+            }
+            let builder = client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .header("x-goog-api-key", &req.api_key)
+                .json(&body);
+            Ok((url, builder))
+        }
+        "ollama-local" => {
+            let base = if req.endpoint.trim().is_empty() {
+                "http://localhost:11434".to_string()
+            } else {
+                normalize_ollama_base(&req.endpoint)
+            };
+            validate_ai_endpoint(&base)?;
+            let url = format!("{base}/api/chat");
+            let messages: Vec<serde_json::Value> = req
+                .messages
+                .iter()
+                .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+                .collect();
+            let body = serde_json::json!({
+                "model": model,
+                "messages": messages,
+                "stream": true
+            });
+            let mut builder = client
+                .post(&url)
+                .header("Content-Type", "application/json");
+            if !req.api_key.is_empty() {
+                builder = builder.header("Authorization", format!("Bearer {}", req.api_key));
+            }
+            Ok((url, builder.json(&body)))
+        }
+        "ollama-cloud" => {
+            let base = ollama_cloud_base(&req.endpoint)?;
+            validate_ai_endpoint(&base)?;
+            let url = format!("{base}/api/chat");
+            let messages: Vec<serde_json::Value> = req
+                .messages
+                .iter()
+                .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+                .collect();
+            let body = serde_json::json!({
+                "model": model,
+                "messages": messages,
+                "stream": true
+            });
+            let mut builder = client
+                .post(&url)
+                .header("Content-Type", "application/json");
+            if !req.api_key.is_empty() {
+                builder = builder.header("Authorization", format!("Bearer {}", req.api_key));
+            }
+            Ok((url, builder.json(&body)))
+        }
+        other => Err(format!("Unknown provider: {other}")),
+    }
+}
+
+/// Stream LLM completion chunks (SSE or NDJSON) into `tx` via Rust's TLS-validated client.
+///
+/// Resolves empty/sentinel API keys via [`crate::commands::secret_store::resolve_api_key`]
+/// and redacts any credential occurrences from error paths.
+pub async fn stream_chat_to_channel(
+    mut req: AiChatRequest,
+    tx: tokio::sync::mpsc::Sender<AiStreamEvent>,
+) {
+    req.api_key =
+        crate::commands::secret_store::resolve_api_key(&req.provider, &req.api_key);
+
+    let (url, builder) = match build_streaming_request(&req) {
+        Ok(pair) => pair,
+        Err(msg) => {
+            let safe = scrub_secret_and_redact(&msg, &req.api_key);
+            let _ = tx.send(AiStreamEvent::Error { message: safe }).await;
+            return;
+        }
+    };
+
+    let safe_url = url.split('?').next().unwrap_or(&url);
+    let mut resp = match builder.send().await {
+        Ok(r) => r,
+        Err(err) => {
+            let detail = crate::redact::redact_err(
+                &format!(
+                    "Could not reach {} at {}. Check the Endpoint URL in Settings",
+                    req.provider, safe_url
+                ),
+                err,
+            );
+            let message = scrub_secret_and_redact(&detail, &req.api_key);
+            let _ = tx.send(AiStreamEvent::Error { message }).await;
+            return;
+        }
+    };
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let mut err_buf = Vec::new();
+        while let Ok(Some(chunk)) = resp.chunk().await {
+            let remaining = 64 * 1024 - err_buf.len();
+            if remaining == 0 {
+                break;
+            }
+            let take = chunk.len().min(remaining);
+            err_buf.extend_from_slice(&chunk[..take]);
+        }
+        let body_text = String::from_utf8_lossy(&err_buf);
+        let raw = format!("HTTP Error {}: {}", status.as_u16(), body_text);
+        let message = scrub_secret_and_redact(&raw, &req.api_key);
+        let _ = tx.send(AiStreamEvent::Error { message }).await;
+        return;
+    }
+
+    let mut emitter = StreamEmitter {
+        tx: &tx,
+        in_thinking: false,
+        api_key: &req.api_key,
+    };
+
+    // Buffer raw bytes until `\n` so multi-byte UTF-8 characters split across
+    // TCP packets decode intact.
+    let mut byte_buf: Vec<u8> = Vec::new();
+    let provider = req.provider.trim();
+
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                byte_buf.extend_from_slice(&chunk);
+                let mut start = 0usize;
+                while let Some(rel_nl) = byte_buf[start..].iter().position(|&b| b == b'\n') {
+                    let end = start + rel_nl;
+                    let line = String::from_utf8_lossy(&byte_buf[start..end]);
+                    let trimmed = line.trim();
+                    match process_stream_line(provider, trimmed, &mut emitter).await {
+                        LineAction::Continue => {}
+                        LineAction::StopDone => {
+                            let _ = emitter.finish_thinking().await;
+                            let _ = tx.send(AiStreamEvent::Done).await;
+                            return;
+                        }
+                        LineAction::StopError => return,
+                    }
+                    start = end + 1;
+                }
+                if start > 0 {
+                    byte_buf.drain(..start);
+                }
+            }
+            Ok(None) => break,
+            Err(err) => {
+                let msg = crate::redact::redact_err("LLM stream read error", err);
+                emitter.emit_error(&msg).await;
+                return;
+            }
+        }
+    }
+
+    if !byte_buf.is_empty() {
+        let tail = String::from_utf8_lossy(&byte_buf);
+        let trimmed = tail.trim();
+        if !trimmed.is_empty()
+            && matches!(
+                process_stream_line(provider, trimmed, &mut emitter).await,
+                LineAction::StopError
+            )
+        {
+            return;
+        }
+    }
+
+    let _ = emitter.finish_thinking().await;
+    let _ = tx.send(AiStreamEvent::Done).await;
+}
+
+/// Tauri command that proxies an AI streaming chat request via Rust TLS and emits
+/// `ai-chat-stream-chunk`, `ai-chat-stream-done`, and `ai-chat-stream-error` events.
+#[tauri::command]
+pub async fn ai_chat_stream(
+    app: tauri::AppHandle,
+    stream_id: String,
+    req: AiChatRequest,
+) -> Result<(), String> {
+    use tauri::Emitter;
+
+    if stream_id.trim().is_empty() {
+        return Err("streamId must not be empty".to_string());
+    }
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<AiStreamEvent>(64);
+    let driver = tokio::spawn(stream_chat_to_channel(req, tx));
+
+    let mut first_error: Option<String> = None;
+    while let Some(ev) = rx.recv().await {
+        match ev {
+            AiStreamEvent::Chunk { text } => {
+                let _ = app.emit(
+                    "ai-chat-stream-chunk",
+                    serde_json::json!({ "streamId": stream_id, "text": text }),
+                );
+            }
+            AiStreamEvent::Done => {
+                let _ = app.emit(
+                    "ai-chat-stream-done",
+                    serde_json::json!({ "streamId": stream_id }),
+                );
+            }
+            AiStreamEvent::Error { message } => {
+                let _ = app.emit(
+                    "ai-chat-stream-error",
+                    serde_json::json!({ "streamId": stream_id, "message": message }),
+                );
+                if first_error.is_none() {
+                    first_error = Some(message);
+                }
+            }
+        }
+    }
+
+    if let Err(join_err) = driver.await {
+        let msg = crate::redact::redact_err("AI stream task failed", join_err);
+        let _ = app.emit(
+            "ai-chat-stream-error",
+            serde_json::json!({ "streamId": stream_id, "message": msg }),
+        );
+        return Err(msg);
+    }
+
+    match first_error {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{normalize_ollama_base, ollama_cloud_base, normalize_openai_base};
@@ -1178,5 +1839,227 @@ mod tests {
                 .any(|c| c.id == super::A2A_DEFAULT_CONVERSATION_ID),
             "include_a2a=true must include A2A default session"
         );
+    }
+
+    async fn spawn_mock_sse_server(
+        status_line: &'static str,
+        chunks: Vec<Vec<u8>>,
+    ) -> (String, tokio::sync::oneshot::Receiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (req_tx, req_rx) = tokio::sync::oneshot::channel();
+
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let _ = req_tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let header = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                );
+                let _ = sock.write_all(header.as_bytes()).await;
+                for part in chunks {
+                    let frame = format!("{:X}\r\n", part.len());
+                    let _ = sock.write_all(frame.as_bytes()).await;
+                    let _ = sock.write_all(&part).await;
+                    let _ = sock.write_all(b"\r\n").await;
+                    let _ = sock.flush().await;
+                }
+                let _ = sock.write_all(b"0\r\n\r\n").await;
+            }
+        });
+
+        (format!("http://{addr}"), req_rx)
+    }
+
+    #[tokio::test]
+    async fn stream_chat_handles_openai_thinking_and_keychain_resolution() {
+        let _guard = crate::commands::secret_store::TEST_SECRET_STORE_GUARD
+            .lock()
+            .await;
+        crate::commands::secret_store::store_secret("openai", "sk-test-openai-keychain-999")
+            .unwrap();
+
+        let (base, req_rx) = spawn_mock_sse_server(
+            "200 OK",
+            vec![
+                b"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Step 1 \"}}]}\n\n".to_vec(),
+                b"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Step 2\"}}]}\n\n".to_vec(),
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"Final answer\"}}]}\n\n".to_vec(),
+                b"data: [DONE]\n\n".to_vec(),
+            ],
+        )
+        .await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        super::stream_chat_to_channel(
+            super::AiChatRequest {
+                provider: "openai".to_string(),
+                model: "gpt-4o-mini".to_string(),
+                api_key: crate::commands::secret_store::KEYCHAIN_SENTINEL.to_string(),
+                messages: vec![super::ChatMessage {
+                    role: "user".to_string(),
+                    content: "hi".to_string(),
+                }],
+                endpoint: base,
+            },
+            tx,
+        )
+        .await;
+
+        let raw_req = req_rx.await.unwrap();
+        assert!(
+            raw_req.contains("sk-test-openai-keychain-999"),
+            "resolved keychain secret must be sent to provider"
+        );
+
+        let mut text = String::new();
+        let mut saw_done = false;
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                super::AiStreamEvent::Chunk { text: c } => text.push_str(&c),
+                super::AiStreamEvent::Done => saw_done = true,
+                super::AiStreamEvent::Error { message } => panic!("unexpected error: {message}"),
+            }
+        }
+        assert!(saw_done);
+        assert_eq!(text, "<think>Step 1 Step 2</think>\n\nFinal answer");
+
+        let _ = crate::commands::secret_store::delete_secret("openai");
+    }
+
+    #[tokio::test]
+    async fn stream_chat_handles_anthropic_gemini_and_ollama_ndjson() {
+        // 1. Anthropic
+        let (ant_base, _) = spawn_mock_sse_server(
+            "200 OK",
+            vec![
+                b"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Deliberating...\"}}\n\n".to_vec(),
+                b"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Restart container.\"}}\n\n".to_vec(),
+            ],
+        )
+        .await;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        super::stream_chat_to_channel(
+            super::AiChatRequest {
+                provider: "anthropic".to_string(),
+                model: "claude-3-7-sonnet-latest".to_string(),
+                api_key: "sk-ant-test-key".to_string(),
+                messages: vec![super::ChatMessage {
+                    role: "user".into(),
+                    content: "help".into(),
+                }],
+                endpoint: ant_base,
+            },
+            tx,
+        )
+        .await;
+        let mut ant_text = String::new();
+        while let Some(ev) = rx.recv().await {
+            if let super::AiStreamEvent::Chunk { text } = ev {
+                ant_text.push_str(&text);
+            }
+        }
+        assert_eq!(ant_text, "<think>Deliberating...</think>\n\nRestart container.");
+
+        // 2. Gemini (?alt=sse + x-goog-api-key header, never query string)
+        let (gem_base, gem_req_rx) = spawn_mock_sse_server(
+            "200 OK",
+            vec![
+                b"data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"Checking\"}]}}]}\n\n".to_vec(),
+                b"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Healthy\"}]}}]}\n\n".to_vec(),
+            ],
+        )
+        .await;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        super::stream_chat_to_channel(
+            super::AiChatRequest {
+                provider: "gemini".to_string(),
+                model: "gemini-2.0-flash".to_string(),
+                api_key: "AIzaTestGeminiKey1234567890".to_string(),
+                messages: vec![super::ChatMessage {
+                    role: "user".into(),
+                    content: "status".into(),
+                }],
+                endpoint: gem_base,
+            },
+            tx,
+        )
+        .await;
+        let gem_req = gem_req_rx.await.unwrap();
+        assert!(gem_req.contains("streamGenerateContent?alt=sse"));
+        assert!(!gem_req.contains("?alt=sse&key="));
+        assert!(gem_req.to_ascii_lowercase().contains("x-goog-api-key: aizatestgeminikey1234567890"));
+        let mut gem_text = String::new();
+        while let Some(ev) = rx.recv().await {
+            if let super::AiStreamEvent::Chunk { text } = ev {
+                gem_text.push_str(&text);
+            }
+        }
+        assert_eq!(gem_text, "<think>Checking</think>\n\nHealthy");
+
+        // 3. Ollama NDJSON with split UTF-8 bytes
+        let split_utf8 = b"{\"message\":{\"content\":\"Xin ch\xC3".to_vec();
+        let split_utf8_rest = b"\xA0o\"}}\n".to_vec();
+        let (oll_base, _) = spawn_mock_sse_server("200 OK", vec![split_utf8, split_utf8_rest]).await;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        super::stream_chat_to_channel(
+            super::AiChatRequest {
+                provider: "ollama-local".to_string(),
+                model: "llama3".to_string(),
+                api_key: String::new(),
+                messages: vec![super::ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                }],
+                endpoint: oll_base,
+            },
+            tx,
+        )
+        .await;
+        let mut oll_text = String::new();
+        while let Some(ev) = rx.recv().await {
+            if let super::AiStreamEvent::Chunk { text } = ev {
+                oll_text.push_str(&text);
+            }
+        }
+        assert_eq!(oll_text, "Xin chào");
+    }
+
+    #[tokio::test]
+    async fn stream_chat_redacts_api_keys_in_http_and_stream_errors() {
+        let secret = "sk-ant-never-leak-this-secret-value-12345";
+        let (err_base, _) = spawn_mock_sse_server(
+            "401 Unauthorized",
+            vec![format!("{{\"error\":\"invalid key {secret}\"}}").into_bytes()],
+        )
+        .await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        super::stream_chat_to_channel(
+            super::AiChatRequest {
+                provider: "anthropic".to_string(),
+                model: "claude-3-5-sonnet-latest".to_string(),
+                api_key: secret.to_string(),
+                messages: vec![super::ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                }],
+                endpoint: err_base,
+            },
+            tx,
+        )
+        .await;
+
+        let mut got_error = None;
+        while let Some(ev) = rx.recv().await {
+            if let super::AiStreamEvent::Error { message } = ev {
+                got_error = Some(message);
+            }
+        }
+        let msg = got_error.expect("expected redacted error event");
+        assert!(msg.contains("HTTP Error 401"));
+        assert!(!msg.contains(secret), "raw API key leaked: {msg}");
     }
 }

@@ -23,3 +23,6 @@ export * from "./activity";
 export * from "./environment";
 export * from "./localDomains";
 export * from "./migration";
+export * from "./secrets";
+export * from "./shareTunnel";
+export * from "./watchFs";

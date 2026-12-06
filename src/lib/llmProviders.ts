@@ -2,19 +2,160 @@ import type { ChatMessage } from "./api";
 import { redact } from "./redact";
 import { normalizeOllamaBaseUrl, normalizeOpenAiBaseUrl } from "./aiProviderConfig";
 
-// Use Tauri's fetch (bypasses CORS) when available, fall back to native fetch in browser mode.
-// The lazy import avoids a crash when @tauri-apps/plugin-http is not available.
-let _fetchFn: typeof globalThis.fetch | null = null;
+function isTauriDesktop(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    "__TAURI_INTERNALS__" in window &&
+    Boolean((window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  );
+}
 
-async function getFetch(): Promise<typeof globalThis.fetch> {
-  if (_fetchFn) return _fetchFn;
-  try {
-    const mod = await import("@tauri-apps/plugin-http");
-    _fetchFn = mod.fetch as unknown as typeof globalThis.fetch;
-  } catch {
-    _fetchFn = globalThis.fetch.bind(globalThis);
+function makeAbortError(signal?: AbortSignal): Error {
+  if (signal?.reason instanceof Error) return signal.reason;
+  if (typeof DOMException !== "undefined") {
+    return new DOMException("Aborted", "AbortError");
   }
-  return _fetchFn;
+  const err = new Error("Aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+async function chatStreamViaTauri(
+  provider: string,
+  model: string,
+  apiKey: string,
+  messages: ChatMessage[],
+  endpoint: string,
+  onChunk: (text: string) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  if (signal?.aborted) {
+    throw makeAbortError(signal);
+  }
+
+  const [{ invoke }, { listen }] = await Promise.all([
+    import("@tauri-apps/api/core"),
+    import("@tauri-apps/api/event"),
+  ]);
+
+  if (signal?.aborted) {
+    throw makeAbortError(signal);
+  }
+
+  const streamId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `ai-stream-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+  let unlistenChunk: (() => void) | null = null;
+  let unlistenDone: (() => void) | null = null;
+  let unlistenError: (() => void) | null = null;
+  let abortHandler: (() => void) | null = null;
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let settled = false;
+
+  const cleanup = () => {
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+    if (abortHandler && signal) {
+      signal.removeEventListener("abort", abortHandler);
+      abortHandler = null;
+    }
+    unlistenChunk?.();
+    unlistenChunk = null;
+    unlistenDone?.();
+    unlistenDone = null;
+    unlistenError?.();
+    unlistenError = null;
+  };
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const finishResolve = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const finishReject = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+
+      if (signal) {
+        abortHandler = () => {
+          finishReject(makeAbortError(signal));
+        };
+        signal.addEventListener("abort", abortHandler, { once: true });
+      }
+
+      Promise.all([
+        listen<{ streamId?: string; text?: string }>("ai-chat-stream-chunk", (event) => {
+          if (settled || event.payload?.streamId !== streamId) return;
+          if (typeof event.payload?.text === "string" && event.payload.text.length > 0) {
+            onChunk(event.payload.text);
+          }
+        }),
+        listen<{ streamId?: string }>("ai-chat-stream-done", (event) => {
+          if (event.payload?.streamId !== streamId) return;
+          finishResolve();
+        }),
+        listen<{ streamId?: string; message?: string }>("ai-chat-stream-error", (event) => {
+          if (event.payload?.streamId !== streamId) return;
+          const msg = event.payload?.message || "AI stream error";
+          finishReject(new Error(redact(msg)));
+        }),
+      ])
+        .then(([uChunk, uDone, uError]) => {
+          unlistenChunk = uChunk;
+          unlistenDone = uDone;
+          unlistenError = uError;
+          if (settled || signal?.aborted) {
+            cleanup();
+            return;
+          }
+          return invoke("ai_chat_stream", {
+            streamId,
+            req: {
+              provider,
+              model,
+              api_key: apiKey,
+              messages,
+              endpoint,
+            },
+          });
+        })
+        .then(() => {
+          // Allow queued `ai-chat-stream-chunk` / `ai-chat-stream-done` IPC
+          // events to flush before falling back if `done` was not emitted.
+          if (!settled) {
+            fallbackTimer = setTimeout(() => {
+              finishResolve();
+            }, 30);
+          }
+        })
+        .catch((err) => {
+          if (settled) return;
+          if (signal?.aborted) {
+            finishReject(makeAbortError(signal));
+            return;
+          }
+          const msg =
+            err instanceof Error
+              ? err.message
+              : typeof err === "object" && err !== null && "message" in err
+                ? String((err as { message?: unknown }).message)
+                : String(err);
+          finishReject(new Error(redact(msg)));
+        });
+    });
+  } finally {
+    cleanup();
+  }
 }
 
 export const DEFAULT_MODELS = {
@@ -41,6 +182,11 @@ export async function chatStream(
   onChunk: (text: string) => void,
   signal?: AbortSignal
 ): Promise<void> {
+  if (isTauriDesktop()) {
+    await chatStreamViaTauri(provider, model, apiKey, messages, endpoint, onChunk, signal);
+    return;
+  }
+
   const isAnthropic = provider === "anthropic";
   const isGemini = provider === "gemini";
   const isOllama = provider === "ollama-local" || provider === "ollama-cloud";
@@ -98,7 +244,7 @@ export async function chatStream(
     throw new Error(`Unknown provider: ${provider}`);
   }
 
-  const fetchFn = await getFetch();
+  const fetchFn = globalThis.fetch.bind(globalThis);
 
   // A wrong Endpoint URL surfaces from fetch as a bare `TypeError: Failed to
   // fetch`, which names neither the provider nor the setting that produced it.

@@ -9,6 +9,7 @@
   import { blockingCapability, capabilityNotice } from "../store/capabilities.svelte";
   import { viewInTopology } from "../lib/topology-link";
   import LocalDomainsCard from "../components/networks/LocalDomainsCard.svelte";
+  import ShareTunnelCard from "../components/networks/ShareTunnelCard.svelte";
 
   let searchTerm = $state("");
   let showCreate = $state(false);
@@ -234,6 +235,7 @@
 
 <div class="content-body">
   <LocalDomainsCard />
+  <ShareTunnelCard />
 
   {#if showCreate}
     <div style="padding: 16px; background: var(--bg-secondary); border-radius: 12px; margin-bottom: 16px; border: 1px solid var(--border-primary);">

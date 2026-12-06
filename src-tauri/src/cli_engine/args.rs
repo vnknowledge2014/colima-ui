@@ -31,6 +31,12 @@ pub const KNOWN_TOP_SUBCOMMANDS: &[&str] = &[
     "domain",
     "import",
     "migrate",
+    "share",
+    "watch",
+    "fs",
+    "secrets",
+    "secret",
+    "tls",
     "compose",
     "k8s",
     "kind",
@@ -140,6 +146,37 @@ pub enum Commands {
     Import {
         #[command(subcommand)]
         action: ImportCommand,
+    },
+
+    /// Manage temporary public HTTPS share tunnels (cloudflared / tailscale funnel)
+    Share {
+        #[command(subcommand)]
+        action: ShareCommand,
+    },
+
+    /// Manage host-to-guest inotify file watch bridges for container bind mounts
+    Watch {
+        #[command(subcommand)]
+        action: WatchCommand,
+    },
+
+    /// Read-only container filesystem explorer and Finder snapshot viewer
+    Fs {
+        #[command(subcommand)]
+        action: FsCommand,
+    },
+
+    /// Inspect and migrate AI API keys stored in the OS Keychain
+    #[command(visible_alias = "secret")]
+    Secrets {
+        #[command(subcommand)]
+        action: SecretsCommand,
+    },
+
+    /// Inspect merged OS Keychain + Mozilla WebPKI + custom env TLS trust store
+    Tls {
+        #[command(subcommand)]
+        action: TlsCommand,
     },
 
     /// Manage Docker Compose stacks, diagnostics, and autofix patches
@@ -614,6 +651,95 @@ pub enum ImportCommand {
         #[arg(long = "dry-run")]
         dry_run: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ShareCommand {
+    /// Detect installed share tunnel providers (cloudflared, tailscale funnel)
+    Providers,
+
+    /// List active and recent share tunnels with live traffic metering
+    #[command(visible_alias = "ls")]
+    List,
+
+    /// Start a public HTTPS share tunnel routed through a localhost metering proxy
+    Start {
+        container_id: String,
+        port: u16,
+        #[arg(long, default_value = "cloudflared")]
+        provider: String,
+        #[arg(long = "name", default_value = "")]
+        container_name: String,
+    },
+
+    /// Stop an active share tunnel and its metering proxy
+    Stop {
+        tunnel_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WatchCommand {
+    /// Detect host bind mounts on a container
+    Mounts {
+        container_id: String,
+    },
+
+    /// List active and recent host-to-guest file watch bridges
+    #[command(visible_alias = "ls")]
+    List,
+
+    /// Start a debounced host-to-guest inotify file watch bridge
+    Start {
+        container_id: String,
+        host_path: String,
+        guest_path: String,
+    },
+
+    /// Stop a running file watch bridge
+    Stop {
+        bridge_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FsCommand {
+    /// List directory entries inside a container (read-only)
+    #[command(visible_alias = "list")]
+    Ls {
+        container_id: String,
+        #[arg(default_value = "/")]
+        path: String,
+    },
+
+    /// Preview a container file read-only with secret redaction (256 KiB cap)
+    #[command(visible_alias = "preview")]
+    Cat {
+        container_id: String,
+        path: String,
+    },
+
+    /// Extract a bounded read-only container subtree (0444/0555) and open in Finder
+    Open {
+        container_id: String,
+        #[arg(default_value = "/")]
+        subpath: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SecretsCommand {
+    /// Show OS Keychain / private secret storage backend and migration counts
+    Status,
+
+    /// Migrate any remaining plaintext SQLite ai_api_key* entries into the OS Keychain
+    Migrate,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TlsCommand {
+    /// Show merged OS Keychain + Mozilla WebPKI + custom CA trust store counts
+    Status,
 }
 
 // ============================================================================

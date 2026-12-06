@@ -503,6 +503,17 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
         Commands::Import { action } => {
             handlers_kiri::handle_import(action, client_ref, use_json).await
         }
+        Commands::Share { action } => {
+            handlers_kiri::handle_share(action, client_ref, use_json).await
+        }
+        Commands::Watch { action } => {
+            handlers_kiri::handle_watch(action, client_ref, use_json).await
+        }
+        Commands::Fs { action } => handlers_kiri::handle_fs(action, client_ref, use_json).await,
+        Commands::Secrets { action } => {
+            handlers_kiri::handle_secrets(action, client_ref, use_json).await
+        }
+        Commands::Tls { action } => handlers_kiri::handle_tls(action, client_ref, use_json).await,
         Commands::Compose { action } => {
             handlers_infra::handle_compose(action, client_ref, use_json).await
         }
@@ -756,6 +767,20 @@ mod tests {
             &["import", "detect"],
             &["import", "inspect", "/tmp/docker.sock"],
             &["import", "run", "--from", "docker_desktop", "--dry-run"],
+            &["share", "providers"],
+            &["share", "list"],
+            &["share", "start", "web-1", "8080", "--provider", "cloudflared"],
+            &["share", "stop", "tun-1"],
+            &["watch", "mounts", "web-1"],
+            &["watch", "list"],
+            &["watch", "start", "web-1", "/tmp/app", "/app"],
+            &["watch", "stop", "watch-1"],
+            &["fs", "ls", "web-1", "/etc"],
+            &["fs", "cat", "web-1", "/etc/hosts"],
+            &["fs", "open", "web-1", "/etc"],
+            &["secrets", "status"],
+            &["secrets", "migrate"],
+            &["tls", "status"],
             &["compose", "autofix-history"],
             &["k8s", "pods", "-n", "kube-system"],
             &["k8s", "exec", "my-pod", "-n", "default", "--", "sh", "-c", "id"],
