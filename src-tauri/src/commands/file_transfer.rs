@@ -103,18 +103,17 @@ fn require_plain(label: &str, value: &str) -> Result<(), String> {
     reject_flag_like(label, value)
 }
 
-/// Reject a container id that would be read as a flag.
+/// Reject a container id that would be read as a flag or contains illegal characters.
 ///
-/// `is_valid_container_id` permits `-` anywhere in the id, first position included,
-/// because that is a legal character in a container *name*. Positionally these ids
-/// are handed straight to the runtime, so one starting with `-` changes what the
-/// command means. The `--` terminator below is the real defence; this keeps the
-/// error message about the id rather than about argument parsing.
+/// Checking `reject_flag_like` before `is_valid_container_id` ensures inputs
+/// starting with `-` report a clear flag-rejection error rather than a generic
+/// invalid-id error, while `--` below provides defence in depth.
 fn require_container_ref(container_id: &str) -> Result<(), String> {
+    reject_flag_like("Container id", container_id)?;
     if !crate::validation::is_valid_container_id(container_id) {
         return Err(format!("Invalid container id: {:?}", container_id));
     }
-    reject_flag_like("Container id", container_id)
+    Ok(())
 }
 
 /// Require a name that describes what these commands actually produce.
@@ -639,6 +638,12 @@ pub fn start_copy_to_container(
 ) -> Result<TransferStarted, String> {
     require_container_ref(&container_id)?;
     let source = require_existing_file("Source file", &host_path)?;
+    if crate::validation::is_sensitive_host_path(&source) {
+        return Err(format!(
+            "Refusing to copy sensitive host path '{}' into a container",
+            source.display()
+        ));
+    }
     require_plain("Container path", &container_path)?;
 
     let job_id = next_job_id("cp-in");

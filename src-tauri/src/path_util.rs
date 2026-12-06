@@ -68,14 +68,165 @@ pub fn app_data_dir() -> PathBuf {
         .filter(|h| !h.is_empty())
         .unwrap_or_else(|| "/tmp".to_string());
     let dir = PathBuf::from(home).join(".colima-ui");
+    let _ = ensure_private_dir(&dir);
+    dir
+}
+
+/// Returns true if `dir` is a shared OS temp root (`/tmp`, `/var/tmp`, or
+/// `std::env::temp_dir()`) whose permissions must never be modified via `chmod`.
+#[cfg(unix)]
+fn is_shared_temp_dir(dir: &std::path::Path) -> bool {
+    let sys_tmp = std::env::temp_dir();
+    if dir == sys_tmp
+        || dir == std::path::Path::new("/tmp")
+        || dir == std::path::Path::new("/private/tmp")
+        || dir == std::path::Path::new("/var/tmp")
+        || dir == std::path::Path::new("/private/var/tmp")
+    {
+        return true;
+    }
+    matches!(
+        (std::fs::canonicalize(dir), std::fs::canonicalize(&sys_tmp)),
+        (Ok(canon_dir), Ok(canon_tmp)) if canon_dir == canon_tmp
+    )
+}
+
+/// Create `dir` (and parents) and restrict its permissions to `0700` on Unix.
+/// Shared OS temp roots (`/tmp`, `$TMPDIR`) are left untouched when they already exist.
+pub fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        if dir.is_dir() && is_shared_temp_dir(dir) {
+            return Ok(());
+        }
+        if !dir.exists() {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700);
+            builder.create(dir)?;
+        }
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
+    }
+}
+
+/// Restrict `path` (and SQLite `-wal`/`-shm` sidecars if present) to `0600` on Unix.
+pub fn set_private_file_permissions(path: &std::path::Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if dir.exists() {
-            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        let mode = std::fs::Permissions::from_mode(0o600);
+        if path.exists() {
+            let _ = std::fs::set_permissions(path, mode.clone());
+        }
+        let base = path.as_os_str().to_string_lossy();
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = PathBuf::from(format!("{base}{suffix}"));
+            if sidecar.exists() {
+                let _ = std::fs::set_permissions(&sidecar, mode.clone());
+            }
         }
     }
-    dir
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+/// Generate a 16-character cryptographically random lowercase hex nonce.
+pub fn random_hex_u64() -> String {
+    format!("{:016x}", rand::random::<u64>())
+}
+
+/// Atomically write `bytes` to `path` with owner-only (`0600`) permissions and
+/// `O_NOFOLLOW` / `create_new(true)` on the staging temp file.
+pub fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
+    })?;
+    ensure_private_dir(parent)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let tmp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        random_hex_u64()
+    ));
+
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Returns `true` if `exe` looks like a Cargo test runner binary under either:
+/// - Cargo <= 1.99: `.../target/.../deps/<bin>`
+/// - Cargo 1.100+:  `.../target/.../build/<pkg>/<hash>/out/<bin>` or `.../target/.../build/<pkg>-<hash>/out/<bin>`
+pub fn is_cargo_test_binary_path(exe: &std::path::Path) -> bool {
+    let comps: Vec<&str> = exe
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    let n = comps.len();
+    if n < 3 {
+        return false;
+    }
+    let has_target = comps[..n - 1].contains(&"target");
+    if !has_target {
+        return false;
+    }
+    // Cargo <= 1.99: .../target/<profile>/deps/<bin>
+    if comps[n - 2] == "deps" {
+        return true;
+    }
+    // Cargo 1.100+ build-dir layout: .../target/<profile>/build/<pkg>/<hash>/out/<bin>
+    // or .../target/<profile>/build/<pkg-hash>/out/<bin>
+    if comps[n - 2] == "out" {
+        if n >= 5 && comps[n - 5] == "build" {
+            return true;
+        }
+        if n >= 4 && comps[n - 4] == "build" {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when running inside unit tests or Cargo integration tests so
+/// persistent SQLite stores automatically isolate into temp DBs instead of live `~/.colima-ui/`.
+pub fn is_test_environment() -> bool {
+    cfg!(test)
+        || env::var_os("RUST_TEST_THREADS").is_some()
+        || env::var_os("CARGO_TARGET_TMPDIR").is_some()
+        || env::var_os("TEST_DB_PATH").is_some()
+        || env::var_os("NEXTEST").is_some()
+        || env::current_exe().is_ok_and(|p| is_cargo_test_binary_path(&p))
 }
 
 /// Ensure common binary paths are in the PATH environment variable.
@@ -696,5 +847,52 @@ mod tests {
         assert_eq!(profile_from_docker_context("colima-dev"), Some("dev".to_string()));
         assert_eq!(profile_from_docker_context("colima-"), None);
         assert_eq!(profile_from_docker_context("desktop-linux"), None);
+    }
+
+    #[test]
+    fn test_is_cargo_test_binary_path_matches_legacy_and_cargo_1_100() {
+        // Cargo <= 1.99 layout
+        assert!(is_cargo_test_binary_path(std::path::Path::new(
+            "/Users/dev/colima-ui/src-tauri/target/debug/deps/adversarial_m3-9a8b7c"
+        )));
+        // Cargo 1.100 build-dir layout (5-segment: build/<pkg>/<hash>/out/<bin>)
+        assert!(is_cargo_test_binary_path(std::path::Path::new(
+            "/Users/dev/colima-ui/src-tauri/target/debug/build/colima-ui/abc123def/out/adversarial_m3"
+        )));
+        // Cargo 1.100 build-dir layout (4-segment: build/<pkg-hash>/out/<bin>)
+        assert!(is_cargo_test_binary_path(std::path::Path::new(
+            "/Users/dev/colima-ui/src-tauri/target/release/build/colima-ui-abc123/out/test_bin"
+        )));
+        // Real installed app binaries must NOT match
+        assert!(!is_cargo_test_binary_path(std::path::Path::new(
+            "/Applications/ColimaUI.app/Contents/MacOS/colima-ui"
+        )));
+        assert!(!is_cargo_test_binary_path(std::path::Path::new(
+            "/Users/build/my/app/out/colima-ui"
+        )));
+        assert!(!is_cargo_test_binary_path(std::path::Path::new(
+            "/Users/dev/colima-ui/src-tauri/target/release/cui"
+        )));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_write_private_file_sets_0600_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("cui-priv-file-{}", random_hex_u64()));
+        let file = dir.join("secret.txt");
+        write_private_file(&file, b"hello-secret").expect("write_private_file");
+        let dir_mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        let file_mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello-secret");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_ensure_private_dir_allows_system_temp_dir() {
+        ensure_private_dir(&std::env::temp_dir())
+            .expect("ensure_private_dir must succeed without chmodding system temp_dir");
     }
 }

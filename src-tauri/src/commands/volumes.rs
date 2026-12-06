@@ -71,6 +71,9 @@ pub async fn create_volume(name: String, driver: String) -> Result<String, crate
     if !crate::validation::is_valid_resource_name(&name) {
         return Err(crate::error::ColimaError::validation(format!("Invalid name: {:?}", name)));
     }
+    if !driver.is_empty() && !crate::validation::is_valid_resource_name(&driver) {
+        return Err(crate::error::ColimaError::validation(format!("Invalid driver: {:?}", driver)));
+    }
     async move {
     let mut args = vec!["volume".to_string(), "create".to_string()];
 
@@ -78,6 +81,7 @@ pub async fn create_volume(name: String, driver: String) -> Result<String, crate
         args.push("--driver".to_string());
         args.push(driver);
     }
+    args.push("--".to_string());
     args.push(name.clone());
 
     let output = runtime::run(args, runtime::DEFAULT_TIMEOUT).await?;
@@ -107,6 +111,7 @@ pub async fn remove_volume(name: String, force: bool) -> Result<String, crate::e
     if force {
         args.push("-f".to_string());
     }
+    args.push("--".to_string());
     args.push(name.clone());
 
     let output = runtime::run(args, runtime::DEFAULT_TIMEOUT).await?;
@@ -149,7 +154,7 @@ pub async fn prune_volumes() -> Result<String, crate::error::ColimaError> {
 
     crate::commands::activity::record(
         activity::ActivityEntry::new(activity::ActivityKind::Destructive, "prune", "volume", "")
-            .detail(result.as_deref().map(activity::prune_summary).unwrap_or_default())
+            .detail(result.as_deref().ok().map_or_default(activity::prune_summary))
             .outcome_of(&result),
     );
 
@@ -163,7 +168,7 @@ pub async fn inspect_volume(name: String) -> Result<String, crate::error::Colima
         return Err(crate::error::ColimaError::validation(format!("Invalid name: {:?}", name)));
     }
     async move {
-    let output = runtime::run(vec!["volume".into(), "inspect".into(), name], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["volume".into(), "inspect".into(), "--".into(), name], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(

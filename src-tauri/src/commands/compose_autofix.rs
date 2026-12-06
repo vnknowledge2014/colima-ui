@@ -79,11 +79,17 @@ pub struct MissingKey {
 /// list item is still reachable. Values are deliberately ignored: this check
 /// exists to prove nothing was *dropped*, and comparing values would reject
 /// every fix that changes one.
-fn collect_key_paths(value: &serde_yml::Value, prefix: &str, out: &mut BTreeSet<String>) {
+fn collect_key_paths(value: &serde_norway::Value, prefix: &str, out: &mut BTreeSet<String>) {
     match value {
-        serde_yml::Value::Mapping(map) => {
+        serde_norway::Value::Mapping(map) => {
             for (k, v) in map {
-                let key = k.clone();
+                let key = match k {
+                    serde_norway::Value::String(s) => s.clone(),
+                    other => serde_norway::to_string(other)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string(),
+                };
                 let path = if prefix.is_empty() {
                     key
                 } else {
@@ -93,7 +99,7 @@ fn collect_key_paths(value: &serde_yml::Value, prefix: &str, out: &mut BTreeSet<
                 collect_key_paths(v, &path, out);
             }
         }
-        serde_yml::Value::Sequence(items) => {
+        serde_norway::Value::Sequence(items) => {
             for (i, item) in items.iter().enumerate() {
                 collect_key_paths(item, &format!("{}[{}]", prefix, i), out);
             }
@@ -119,13 +125,13 @@ pub fn key_diff_check(
     // An unparseable original means there are no keys to protect — a tab-indent
     // or unclosed-quote fix is exactly the case where the old file does not
     // parse, and refusing it here would block the fixes that work best.
-    let old: serde_yml::Value = match serde_yml::from_str(old_yaml) {
+    let old: serde_norway::Value = match serde_norway::from_str(old_yaml) {
         Ok(v) => v,
         Err(_) => return Ok(()),
     };
     // The new file failing to parse is a different matter: the patch produced
     // something worse than it was given.
-    let new: serde_yml::Value = match serde_yml::from_str(new_yaml) {
+    let new: serde_norway::Value = match serde_norway::from_str(new_yaml) {
         Ok(v) => v,
         Err(_) => {
             return Err(vec![MissingKey {

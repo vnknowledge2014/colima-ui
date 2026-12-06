@@ -21,6 +21,37 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::colima::ColimaInstance;
 
+/// Deserialize a YAML string without coercing numbers or booleans into strings.
+/// `serde_norway` coerces scalar numbers/bools when targeting `String` via
+/// `deserialize_str`, whereas `deserialize_any` preserves the YAML scalar type.
+fn deserialize_strict_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct StrictStringVisitor;
+    impl serde::de::Visitor<'_> for StrictStringVisitor {
+        type Value = String;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a YAML string")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            Ok(value.to_owned())
+        }
+
+        fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
+            Ok(value)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(String::new())
+        }
+    }
+
+    deserializer.deserialize_any(StrictStringVisitor)
+}
+
 /// Partial deserialize of colima.yaml — only the fields we need.
 #[derive(Deserialize, Default)]
 struct ColimaConfig {
@@ -32,7 +63,7 @@ struct ColimaConfig {
     disk: u32,
     #[serde(default)]
     arch: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_strict_string")]
     runtime: String,
     #[serde(default)]
     kubernetes: KubernetesConfig,
@@ -148,9 +179,12 @@ pub fn read_profile_runtime_in(colima_home: &Path, profile: &str) -> String {
         return "docker".to_string();
     }
     let config_path = colima_home.join(profile).join("colima.yaml");
-    if let Some(runtime) = std::fs::read_to_string(&config_path)
+    if crate::validation::assert_parent_within(colima_home, &config_path).is_err() {
+        return "docker".to_string();
+    }
+    if let Some(runtime) = read_bounded_file(&config_path, MAX_CONFIG_FILE_BYTES)
         .ok()
-        .and_then(|content| serde_yml::from_str::<ColimaConfig>(&content).ok())
+        .and_then(|content| serde_norway::from_str::<ColimaConfig>(&content).ok())
         .map(|cfg| cfg.runtime)
         .filter(|r| !r.is_empty())
     {
@@ -214,11 +248,47 @@ struct LimaResources {
     disk: String,
 }
 
+/// Maximum config file size (1 MiB) accepted when reading YAML configs.
+pub(crate) const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Read a regular file (following a symlink if present) up to `max_bytes` so a
+/// symlink pointing at a huge or special file (e.g. `/dev/zero`) cannot OOM.
+pub(crate) fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<String, String> {
+    use std::io::Read;
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("Cannot stat {}: {}", path.display(), e))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "{} exceeds maximum size of {} bytes",
+            path.display(),
+            max_bytes
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("Cannot open {}: {}", path.display(), e))?;
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Cannot read {}: {}", path.display(), e))?;
+    if buf.len() as u64 > max_bytes {
+        return Err(format!(
+            "{} exceeds maximum size of {} bytes",
+            path.display(),
+            max_bytes
+        ));
+    }
+    String::from_utf8(buf)
+        .map_err(|e| format!("{} is not valid UTF-8: {}", path.display(), e))
+}
+
 /// Read cpus / memory / disk from `_lima/<instance>/lima.yaml`.
 /// Returns `(cpus, memory_bytes, disk_bytes)`; any field lima omits comes back 0.
 fn read_lima_resources(lima_dir: &Path) -> Option<(u32, u64, u64)> {
-    let content = std::fs::read_to_string(lima_dir.join("lima.yaml")).ok()?;
-    let res: LimaResources = serde_yml::from_str(&content).ok()?;
+    let content = read_bounded_file(&lima_dir.join("lima.yaml"), MAX_CONFIG_FILE_BYTES).ok()?;
+    let res: LimaResources = serde_norway::from_str(&content).ok()?;
     Some((
         res.cpus,
         crate::commands::engine_resources::parse_size_to_bytes(&res.memory).unwrap_or(0),
@@ -244,25 +314,42 @@ fn read_instance(colima_home: &Path, profile: &str) -> Option<ColimaInstance> {
     }
     let config_path = colima_home.join(profile).join("colima.yaml");
 
-    // Defence in depth behind the name check: prove the resolved path really is
-    // inside ~/.colima before reading it.
-    if let Err(e) = crate::validation::assert_path_within(colima_home, &config_path) {
+    // Defence in depth behind the name check: prove the profile directory
+    // stays inside `colima_home`, while permitting `colima.yaml` itself to be
+    // a symlink (e.g., managed in a dotfiles repository — GitHub #107).
+    if let Err(e) = crate::validation::assert_parent_within(colima_home, &config_path) {
         eprintln!("[instance_reader] refusing to read {:?}: {}", profile, e);
         return None;
     }
     let lima_name = lima_instance_name(profile);
     let lima_dir = crate::path_util::lima_home().join(&lima_name);
 
-    // Read and parse the colima.yaml config
-    let config: ColimaConfig = if config_path.exists() {
-        let content = std::fs::read_to_string(&config_path).ok()?;
-        serde_yml::from_str(&content).unwrap_or_default()
-    } else {
-        // No config file — if lima dir also doesn't exist, this is a stale/deleted profile
-        if !lima_dir.exists() {
-            return None;
+    // Read and parse the colima.yaml config (bounded, regular-file checked).
+    let config: ColimaConfig = match std::fs::symlink_metadata(&config_path) {
+        Ok(sym_meta) => {
+            if sym_meta.file_type().is_symlink() && std::fs::metadata(&config_path).is_err() {
+                eprintln!(
+                    "[instance_reader] broken colima.yaml symlink at {:?}, skipping",
+                    config_path
+                );
+                return None;
+            }
+            let content = match read_bounded_file(&config_path, MAX_CONFIG_FILE_BYTES) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("[instance_reader] cannot read {:?}: {}", config_path, e);
+                    return None;
+                }
+            };
+            serde_norway::from_str(&content).unwrap_or_default()
         }
-        ColimaConfig::default()
+        Err(_) => {
+            // No config file — if lima dir also doesn't exist, this is a stale/deleted profile
+            if !lima_dir.exists() {
+                return None;
+            }
+            ColimaConfig::default()
+        }
     };
 
     let runtime = if config.runtime.is_empty() {
@@ -844,5 +931,48 @@ mod tests {
         });
         assert!(!third);
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_read_instance_follows_symlinked_colima_yaml() {
+        let home = temp_test_dir("symlink-home");
+        let dotfiles = temp_test_dir("symlink-dotfiles");
+        let _g1 = DirCleanup(home.clone());
+        let _g2 = DirCleanup(dotfiles.clone());
+
+        let profile_dir = home.join("default");
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        let target_yaml = dotfiles.join("colima.yaml");
+        std::fs::write(
+            &target_yaml,
+            "cpu: 6\nmemory: 8\ndisk: 80\nruntime: docker\narch: aarch64\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&target_yaml, profile_dir.join("colima.yaml")).unwrap();
+
+        let inst = read_instance(&home, "default")
+            .expect("profile with symlinked colima.yaml must be readable");
+        assert_eq!(inst.name, "default");
+        assert_eq!(inst.cpus, 6);
+        assert_eq!(inst.memory, 8 * 1024 * 1024 * 1024);
+        assert_eq!(inst.runtime, "docker");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_read_instance_rejects_symlinked_profile_dir() {
+        let home = temp_test_dir("symlink-dir-home");
+        let external = temp_test_dir("symlink-dir-ext");
+        let _g1 = DirCleanup(home.clone());
+        let _g2 = DirCleanup(external.clone());
+
+        std::fs::write(external.join("colima.yaml"), "cpu: 2\nmemory: 2\n").unwrap();
+        std::os::unix::fs::symlink(&external, home.join("escaped")).unwrap();
+
+        assert!(
+            read_instance(&home, "escaped").is_none(),
+            "profile directory symlinked outside colima_home must be refused"
+        );
     }
 }

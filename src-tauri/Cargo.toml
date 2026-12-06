@@ -28,7 +28,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 tower-http = { version = "0.7", features = ["cors"] }
-serde_yml = "0.0.13"
+serde_norway = "0.9"
 libc = "0.2"
 bollard = "0.21"
 futures-util = "0.3"
@@ -51,6 +51,10 @@ async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2.8"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 # `tower::ServiceExt::oneshot` drives the router in-process, so the tests in
 # `api_server` can assert which routes are reachable without a credential.
@@ -58,6 +62,13 @@ tauri-plugin-notification = "2.8"
 # it nameable from test code.
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
+
+[profile.fast]
+inherits = "dev"
+opt-level = 1
+debug = "line-tables-only"
+incremental = true
 
 [features]
 default = []

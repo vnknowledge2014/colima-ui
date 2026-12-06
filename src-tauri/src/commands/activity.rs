@@ -300,22 +300,10 @@ pub struct ActivityFilter {
 }
 
 pub fn db_path() -> PathBuf {
-    #[cfg(test)]
-    {
-        std::env::temp_dir().join(format!("cui_test_activity_{}.db", std::process::id()))
+    if crate::path_util::is_test_environment() {
+        return std::env::temp_dir().join(format!("cui_test_activity_{}.db", std::process::id()));
     }
-    #[cfg(not(test))]
-    {
-        if std::env::var_os("RUST_TEST_THREADS").is_some()
-            || std::env::var("CARGO_TARGET_TMPDIR").is_ok()
-            || std::env::var("TEST_DB_PATH").is_ok()
-            || std::env::current_exe()
-                .is_ok_and(|p| p.to_string_lossy().contains("deps/"))
-        {
-            return std::env::temp_dir().join(format!("cui_test_activity_{}.db", std::process::id()));
-        }
-        crate::path_util::app_data_dir().join("activity.db")
-    }
+    crate::path_util::app_data_dir().join("activity.db")
 }
 
 /// The one connection this store writes through.
@@ -329,15 +317,18 @@ static DB: LazyLock<Mutex<Option<Connection>>> = LazyLock::new(|| Mutex::new(Non
 
 fn open_at(path: &std::path::Path) -> Result<Connection, String> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create data dir: {e}"))?;
+        crate::path_util::ensure_private_dir(dir)
+            .map_err(|e| format!("Cannot create data dir: {e}"))?;
     }
     let conn = Connection::open(path).map_err(|e| format!("Cannot open activity.db: {e}"))?;
+    crate::path_util::set_private_file_permissions(path);
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
          PRAGMA busy_timeout=5000;",
     )
     .map_err(|e| format!("Cannot configure activity.db: {e}"))?;
+    crate::path_util::set_private_file_permissions(path);
     create_schema(&conn)?;
     Ok(conn)
 }
@@ -619,7 +610,7 @@ mod tests {
     fn a_computed_detail_never_erases_the_reason_a_command_failed() {
         let failed: Result<String, String> = Err("docker image prune failed: daemon gone".into());
         // What the call sites do: a summary derived from the success value.
-        let summary = failed.as_deref().map(prune_summary).unwrap_or_default();
+        let summary = failed.as_deref().ok().map_or_default(prune_summary);
         assert!(summary.is_empty(), "a failure has no summary to show");
 
         let entry = ActivityEntry::new(ActivityKind::Destructive, "prune", "image", "")
@@ -639,7 +630,7 @@ mod tests {
     fn a_successful_prune_reports_what_it_removed() {
         let ok: Result<String, String> =
             Ok("deleted: sha256:aaa\ndeleted: sha256:bbb\nTotal reclaimed space: 1.2GB".into());
-        let summary = ok.as_deref().map(prune_summary).unwrap_or_default();
+        let summary = ok.as_deref().ok().map_or_default(prune_summary);
 
         let entry = ActivityEntry::new(ActivityKind::Destructive, "prune", "image", "")
             .detail(summary)

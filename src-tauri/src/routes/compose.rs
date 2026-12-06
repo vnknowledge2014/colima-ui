@@ -142,3 +142,25 @@ pub async fn api_compose_ps(
         Err(e) => err(e.to_string()),
     }
 }
+
+#[derive(serde::Deserialize)]
+pub struct ComposeIntelBody {
+    #[serde(alias = "projectName")]
+    pub project_name: String,
+    #[serde(alias = "configFiles", default)]
+    pub config_files: Vec<String>,
+}
+
+pub async fn api_compose_intel(
+    Json(body): Json<ComposeIntelBody>,
+) -> (StatusCode, Json<ApiResponse<crate::commands::compose_intel::ComposeStackIntel>>) {
+    match crate::commands::compose_intel::inspect_compose_stack_intel(
+        body.project_name,
+        body.config_files,
+    )
+    .await
+    {
+        Ok(intel) => ok(intel),
+        Err(e) => err(e),
+    }
+}

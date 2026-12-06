@@ -9,6 +9,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags};
+use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::commands::{
@@ -78,18 +79,25 @@ pub(crate) async fn run_sbom_export(
             .to_string();
         (canonical_parent.to_string_lossy().to_string(), fname, false)
     } else {
-        let tmp_dir = std::env::temp_dir().to_string_lossy().to_string();
-        let fname = format!("{}.sbom.json", fresh_scan_id("cui-sbom"));
-        (tmp_dir, fname, true)
+        let tmp_root = crate::path_util::app_data_dir().join("tmp");
+        crate::path_util::ensure_private_dir(&tmp_root)
+            .map_err(|e| format!("Cannot prepare private SBOM temp dir: {e}"))?;
+        let fname = format!(
+            "cui-sbom-{}-{}.sbom.json",
+            std::process::id(),
+            crate::path_util::random_hex_u64()
+        );
+        (tmp_root.to_string_lossy().to_string(), fname, true)
     };
 
+    let allow_overwrite = !is_temp;
     let written_path = if let Some(c) = client {
         let body = json!({
             "imageRef": image,
             "destDir": dest_dir,
             "fileName": file_name,
             "format": format,
-            "overwrite": true,
+            "overwrite": allow_overwrite,
         });
         match c
             .post_json("/api/security/sbom", &[], &body, Duration::from_secs(300))
@@ -105,7 +113,7 @@ pub(crate) async fn run_sbom_export(
                 let dd = dest_dir.clone();
                 let fnm = file_name.clone();
                 crate::helpers::run_blocking(move || {
-                    security_scan::export_sbom_blocking(&img, &dd, &fnm, format, true)
+                    security_scan::export_sbom_blocking(&img, &dd, &fnm, format, allow_overwrite)
                 })
                 .await?
             }
@@ -115,7 +123,7 @@ pub(crate) async fn run_sbom_export(
         let dd = dest_dir.clone();
         let fnm = file_name.clone();
         crate::helpers::run_blocking(move || {
-            security_scan::export_sbom_blocking(&img, &dd, &fnm, format, true)
+            security_scan::export_sbom_blocking(&img, &dd, &fnm, format, allow_overwrite)
         })
         .await?
     };
@@ -1332,6 +1340,317 @@ pub async fn handle_events(
 // 20. Doctor Handler
 // ============================================================================
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DoctorStatus {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct DoctorCheck {
+    pub id: String,
+    pub label: String,
+    pub status: DoctorStatus,
+    pub detail: String,
+    pub fix_cmd: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct DoctorSummary {
+    pub ok: usize,
+    pub warn: usize,
+    pub fail: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct DoctorProbeInput {
+    pub desktop_api_reachable: bool,
+    pub bound_port: Option<u16>,
+    pub token_file_present: bool,
+    pub token_non_empty: bool,
+    pub token_permissions_0600: bool,
+    pub knowledge_db_exists: bool,
+    pub colima_installed: bool,
+    pub colima_version: String,
+    pub colima_running: bool,
+    pub docker_installed: bool,
+    pub docker_version: String,
+    pub docker_socket: Option<String>,
+    pub limactl_installed: bool,
+    pub limactl_version: String,
+    pub kubectl_installed: bool,
+    pub kubectl_version: String,
+    pub trivy_installed: bool,
+    pub trivy_version: String,
+}
+
+fn launch_desktop_cmd() -> String {
+    if cfg!(target_os = "macos") {
+        "open -a ColimaUI".to_string()
+    } else {
+        "colima-ui".to_string()
+    }
+}
+
+fn install_pkg_cmd(pkg: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("brew install {pkg}")
+    } else if pkg == "docker" {
+        "sudo apt-get install -y docker-cli || sudo dnf install -y docker-cli".to_string()
+    } else {
+        format!("brew install {pkg}")
+    }
+}
+
+fn binary_check(
+    id: &str,
+    label: &str,
+    installed: bool,
+    version: &str,
+    missing_status: DoctorStatus,
+    missing_detail: &str,
+    pkg_name: &str,
+) -> DoctorCheck {
+    if installed {
+        let detail = if version.trim().is_empty() {
+            "installed".to_string()
+        } else {
+            version.trim().to_string()
+        };
+        DoctorCheck {
+            id: id.to_string(),
+            label: label.to_string(),
+            status: DoctorStatus::Ok,
+            detail,
+            fix_cmd: None,
+        }
+    } else {
+        DoctorCheck {
+            id: id.to_string(),
+            label: label.to_string(),
+            status: missing_status,
+            detail: missing_detail.to_string(),
+            fix_cmd: Some(install_pkg_cmd(pkg_name)),
+        }
+    }
+}
+
+pub(crate) fn evaluate_doctor_checks(input: &DoctorProbeInput) -> Vec<DoctorCheck> {
+    let mut checks = Vec::with_capacity(10);
+
+    // 1. Desktop API reachability
+    if input.desktop_api_reachable {
+        let port_str = input
+            .bound_port
+            .map_or_else(|| "11420".to_string(), |p| p.to_string());
+        checks.push(DoctorCheck {
+            id: "desktop_api".to_string(),
+            label: "Desktop API".to_string(),
+            status: DoctorStatus::Ok,
+            detail: format!("Reachable on 127.0.0.1:{port_str}"),
+            fix_cmd: None,
+        });
+    } else if let Some(port) = input.bound_port {
+        checks.push(DoctorCheck {
+            id: "desktop_api".to_string(),
+            label: "Desktop API".to_string(),
+            status: DoctorStatus::Warn,
+            detail: format!(
+                "Listening on 127.0.0.1:{port} without valid CLI token (standalone fallback active)"
+            ),
+            fix_cmd: Some(launch_desktop_cmd()),
+        });
+    } else {
+        checks.push(DoctorCheck {
+            id: "desktop_api".to_string(),
+            label: "Desktop API".to_string(),
+            status: DoctorStatus::Warn,
+            detail: "Desktop app is not running (standalone fallback ready)".to_string(),
+            fix_cmd: Some(launch_desktop_cmd()),
+        });
+    }
+
+    // 2. API token presence & 0600 permissions
+    if input.token_file_present && input.token_non_empty && input.token_permissions_0600 {
+        checks.push(DoctorCheck {
+            id: "api_token".to_string(),
+            label: "API Token".to_string(),
+            status: DoctorStatus::Ok,
+            detail: "Present with 0600 permissions".to_string(),
+            fix_cmd: None,
+        });
+    } else if input.token_file_present && input.token_non_empty {
+        checks.push(DoctorCheck {
+            id: "api_token".to_string(),
+            label: "API Token".to_string(),
+            status: DoctorStatus::Warn,
+            detail: "Token file exists with permissions broader than 0600".to_string(),
+            fix_cmd: Some("chmod 600 ~/.colima-ui/api_token".to_string()),
+        });
+    } else {
+        checks.push(DoctorCheck {
+            id: "api_token".to_string(),
+            label: "API Token".to_string(),
+            status: DoctorStatus::Warn,
+            detail: "Missing or empty ~/.colima-ui/api_token".to_string(),
+            fix_cmd: Some(launch_desktop_cmd()),
+        });
+    }
+
+    // 3. Knowledge DB
+    if input.knowledge_db_exists {
+        checks.push(DoctorCheck {
+            id: "knowledge_db".to_string(),
+            label: "Knowledge DB".to_string(),
+            status: DoctorStatus::Ok,
+            detail: "SQLite knowledge store initialized".to_string(),
+            fix_cmd: None,
+        });
+    } else {
+        checks.push(DoctorCheck {
+            id: "knowledge_db".to_string(),
+            label: "Knowledge DB".to_string(),
+            status: DoctorStatus::Warn,
+            detail: "knowledge.db not initialized yet".to_string(),
+            fix_cmd: Some("cui memories list".to_string()),
+        });
+    }
+
+    // 4. Core Colima CLI
+    checks.push(binary_check(
+        "colima",
+        "Colima CLI",
+        input.colima_installed,
+        &input.colima_version,
+        DoctorStatus::Fail,
+        "colima binary not found on PATH",
+        "colima",
+    ));
+
+    // 5. Colima VM status
+    if input.colima_installed && input.colima_running {
+        checks.push(DoctorCheck {
+            id: "colima_vm".to_string(),
+            label: "Colima VM".to_string(),
+            status: DoctorStatus::Ok,
+            detail: "At least one Colima instance is running".to_string(),
+            fix_cmd: None,
+        });
+    } else if input.colima_installed {
+        checks.push(DoctorCheck {
+            id: "colima_vm".to_string(),
+            label: "Colima VM".to_string(),
+            status: DoctorStatus::Warn,
+            detail: "No running Colima instance detected".to_string(),
+            fix_cmd: Some("colima start".to_string()),
+        });
+    } else {
+        checks.push(DoctorCheck {
+            id: "colima_vm".to_string(),
+            label: "Colima VM".to_string(),
+            status: DoctorStatus::Fail,
+            detail: "Cannot start Colima VM until colima is installed".to_string(),
+            fix_cmd: Some(format!("{} && colima start", install_pkg_cmd("colima"))),
+        });
+    }
+
+    // 6. Docker CLI
+    checks.push(binary_check(
+        "docker",
+        "Docker CLI",
+        input.docker_installed,
+        &input.docker_version,
+        DoctorStatus::Fail,
+        "docker binary not found on PATH",
+        "docker",
+    ));
+
+    // 7. Docker socket reachability
+    if let Some(sock) = input.docker_socket.as_deref().filter(|s| !s.is_empty()) {
+        checks.push(DoctorCheck {
+            id: "docker_socket".to_string(),
+            label: "Docker Socket".to_string(),
+            status: DoctorStatus::Ok,
+            detail: format!("Reachable at {sock}"),
+            fix_cmd: None,
+        });
+    } else {
+        let fix = if input.colima_installed {
+            "colima start".to_string()
+        } else {
+            format!("{} && colima start", install_pkg_cmd("colima"))
+        };
+        checks.push(DoctorCheck {
+            id: "docker_socket".to_string(),
+            label: "Docker Socket".to_string(),
+            status: DoctorStatus::Warn,
+            detail: "No reachable Docker socket detected".to_string(),
+            fix_cmd: Some(fix),
+        });
+    }
+
+    // 8-10. Companion CLIs (Lima, kubectl, Trivy)
+    checks.push(binary_check(
+        "limactl",
+        "Lima CLI",
+        input.limactl_installed,
+        &input.limactl_version,
+        DoctorStatus::Warn,
+        "limactl binary not found on PATH",
+        "lima",
+    ));
+    checks.push(binary_check(
+        "kubectl",
+        "kubectl CLI",
+        input.kubectl_installed,
+        &input.kubectl_version,
+        DoctorStatus::Warn,
+        "kubectl binary not found on PATH (needed for Kubernetes profiles)",
+        "kubectl",
+    ));
+    checks.push(binary_check(
+        "trivy",
+        "Trivy Scanner",
+        input.trivy_installed,
+        &input.trivy_version,
+        DoctorStatus::Warn,
+        "trivy binary not found on PATH (needed for CVE scanning)",
+        "trivy",
+    ));
+
+    checks
+}
+
+pub(crate) fn summarize_doctor_checks(checks: &[DoctorCheck]) -> DoctorSummary {
+    let mut ok = 0usize;
+    let mut warn = 0usize;
+    let mut fail = 0usize;
+    for check in checks {
+        match check.status {
+            DoctorStatus::Ok => ok += 1,
+            DoctorStatus::Warn => warn += 1,
+            DoctorStatus::Fail => fail += 1,
+        }
+    }
+    DoctorSummary { ok, warn, fail }
+}
+
+fn tool_probe_fields(tools: &Value, name: &str) -> (bool, String) {
+    let entry = tools.get(name);
+    let installed = entry
+        .and_then(|v| v.get("installed"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let version = entry
+        .and_then(|v| v.get("version"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    (installed, version)
+}
+
 pub async fn handle_doctor(
     client: Option<&DesktopClient>,
     use_json: bool,
@@ -1348,19 +1667,58 @@ pub async fn handle_doctor(
     let settings = read_settings_readonly(&db_path);
     let resolved_ai = agent_loop::resolve_ai_config(&HeadlessChatRequest::default(), &settings);
 
-    let tools = tokio::task::spawn_blocking(|| {
-        let mut map = serde_json::Map::new();
-        for tool in ["colima", "docker", "kubectl", "limactl", "trivy"] {
-            map.insert(tool.to_string(), probe_binary_info(tool));
-        }
-        Value::Object(map)
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?;
+    let (tools_res, env_resolutions_res, runtime_res) = tokio::join!(
+        tokio::task::spawn_blocking(|| {
+            let mut map = serde_json::Map::new();
+            for tool in ["colima", "docker", "kubectl", "limactl", "trivy"] {
+                map.insert(tool.to_string(), probe_binary_info(tool));
+            }
+            Value::Object(map)
+        }),
+        tokio::task::spawn_blocking(resolution::get_environment_resolutions),
+        tokio::task::spawn_blocking(|| {
+            let running = crate::instance_reader::list_instances_fast()
+                .iter()
+                .any(|i| i.status.eq_ignore_ascii_case("running"));
+            let docker_socket = crate::path_util::detect_docker_host().map(|(sock, _)| sock);
+            (running, docker_socket)
+        }),
+    );
 
-    let env_resolutions = tokio::task::spawn_blocking(resolution::get_environment_resolutions)
-        .await
-        .map_err(|e| format!("Task join error: {e}"))?;
+    let tools = tools_res.map_err(|e| format!("Task join error: {e}"))?;
+    let env_resolutions = env_resolutions_res.map_err(|e| format!("Task join error: {e}"))?;
+    let (colima_running, docker_socket) =
+        runtime_res.map_err(|e| format!("Task join error: {e}"))?;
+
+    let (colima_installed, colima_version) = tool_probe_fields(&tools, "colima");
+    let (docker_installed, docker_version) = tool_probe_fields(&tools, "docker");
+    let (limactl_installed, limactl_version) = tool_probe_fields(&tools, "limactl");
+    let (kubectl_installed, kubectl_version) = tool_probe_fields(&tools, "kubectl");
+    let (trivy_installed, trivy_version) = tool_probe_fields(&tools, "trivy");
+
+    let probe_input = DoctorProbeInput {
+        desktop_api_reachable,
+        bound_port: live_port.or(creds.recorded_port),
+        token_file_present: creds.token_file_present,
+        token_non_empty: creds.token_non_empty,
+        token_permissions_0600: creds.token_permissions_0600,
+        knowledge_db_exists,
+        colima_installed,
+        colima_version,
+        colima_running,
+        docker_installed,
+        docker_version,
+        docker_socket,
+        limactl_installed,
+        limactl_version,
+        kubectl_installed,
+        kubectl_version,
+        trivy_installed,
+        trivy_version,
+    };
+
+    let checks = evaluate_doctor_checks(&probe_input);
+    let summary = summarize_doctor_checks(&checks);
 
     let report = json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -1375,6 +1733,8 @@ pub async fn handle_doctor(
         "data_dir": creds.data_dir.to_string_lossy(),
         "tools": tools,
         "environment_resolutions": env_resolutions,
+        "checks": checks,
+        "summary": summary,
     });
 
     if use_json {
@@ -1426,6 +1786,25 @@ pub async fn handle_doctor(
                 println!("  {mark} {:<10} {:<36} ({path})", name, truncate(ver, 35));
             }
         }
+        println!("\nActionable Checks:");
+        for check in &checks {
+            let status_label = match check.status {
+                DoctorStatus::Ok => "ok",
+                DoctorStatus::Warn => "warn",
+                DoctorStatus::Fail => "fail",
+            };
+            println!(
+                "  [{status_label:<4}] {:<15} {}",
+                check.label, check.detail
+            );
+            if let Some(cmd) = &check.fix_cmd {
+                println!("         Fix: {cmd}");
+            }
+        }
+        println!(
+            "\nSummary: {} ok, {} warn, {} fail",
+            summary.ok, summary.warn, summary.fail
+        );
     }
 
     Ok(())
@@ -1607,4 +1986,137 @@ pub async fn handle_chat(
 
 pub async fn handle_mcp() -> Result<(), String> {
     crate::mcp::run_stdio_server().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn healthy_probe_input() -> DoctorProbeInput {
+        DoctorProbeInput {
+            desktop_api_reachable: true,
+            bound_port: Some(11420),
+            token_file_present: true,
+            token_non_empty: true,
+            token_permissions_0600: true,
+            knowledge_db_exists: true,
+            colima_installed: true,
+            colima_version: "colima version 0.8.1".to_string(),
+            colima_running: true,
+            docker_installed: true,
+            docker_version: "Docker version 27.3.1".to_string(),
+            docker_socket: Some("unix:///Users/<user>/.colima/default/docker.sock".to_string()),
+            limactl_installed: true,
+            limactl_version: "limactl version 1.0.3".to_string(),
+            kubectl_installed: true,
+            kubectl_version: "Client Version: v1.31.0".to_string(),
+            trivy_installed: true,
+            trivy_version: "Version: 0.58.0".to_string(),
+        }
+    }
+
+    #[test]
+    fn evaluate_doctor_checks_all_ok_has_no_fix_commands() {
+        let checks = evaluate_doctor_checks(&healthy_probe_input());
+        let summary = summarize_doctor_checks(&checks);
+        assert_eq!(summary, DoctorSummary { ok: 10, warn: 0, fail: 0 });
+        for check in &checks {
+            assert_eq!(check.status, DoctorStatus::Ok, "unexpected non-ok check: {}", check.id);
+            assert!(check.fix_cmd.is_none(), "ok check {} must not carry fix_cmd", check.id);
+        }
+    }
+
+    #[test]
+    fn evaluate_doctor_checks_all_missing_emits_fix_cmd_for_every_warn_or_fail() {
+        let input = DoctorProbeInput {
+            desktop_api_reachable: false,
+            bound_port: None,
+            token_file_present: false,
+            token_non_empty: false,
+            token_permissions_0600: false,
+            knowledge_db_exists: false,
+            colima_installed: false,
+            colima_version: String::new(),
+            colima_running: false,
+            docker_installed: false,
+            docker_version: String::new(),
+            docker_socket: None,
+            limactl_installed: false,
+            limactl_version: String::new(),
+            kubectl_installed: false,
+            kubectl_version: String::new(),
+            trivy_installed: false,
+            trivy_version: String::new(),
+        };
+
+        let checks = evaluate_doctor_checks(&input);
+        let summary = summarize_doctor_checks(&checks);
+        assert_eq!(summary.ok, 0);
+        assert!(summary.fail >= 3, "expected colima, colima_vm, docker to fail");
+        assert!(summary.warn >= 7);
+
+        for check in &checks {
+            assert_ne!(check.status, DoctorStatus::Ok);
+            let cmd = check
+                .fix_cmd
+                .as_deref()
+                .unwrap_or_else(|| panic!("warn/fail check {} missing fix_cmd", check.id));
+            assert!(!cmd.trim().is_empty(), "empty fix_cmd on {}", check.id);
+        }
+
+        let trivy = checks.iter().find(|c| c.id == "trivy").expect("trivy check");
+        assert_eq!(trivy.status, DoctorStatus::Warn);
+        assert!(trivy.fix_cmd.as_deref().is_some_and(|c| c.contains("trivy")));
+    }
+
+    #[test]
+    fn evaluate_doctor_checks_detects_permissive_token_and_stopped_vm() {
+        let mut input = healthy_probe_input();
+        input.desktop_api_reachable = false;
+        input.bound_port = Some(11420);
+        input.token_permissions_0600 = false;
+        input.colima_running = false;
+        input.docker_socket = None;
+
+        let checks = evaluate_doctor_checks(&input);
+        let summary = summarize_doctor_checks(&checks);
+        assert_eq!(summary, DoctorSummary { ok: 6, warn: 4, fail: 0 });
+
+        let api = checks.iter().find(|c| c.id == "desktop_api").expect("desktop_api");
+        assert_eq!(api.status, DoctorStatus::Warn);
+        assert!(api.detail.contains("11420"));
+        assert!(api.fix_cmd.is_some());
+
+        let token = checks.iter().find(|c| c.id == "api_token").expect("api_token");
+        assert_eq!(token.status, DoctorStatus::Warn);
+        assert_eq!(
+            token.fix_cmd.as_deref(),
+            Some("chmod 600 ~/.colima-ui/api_token")
+        );
+
+        let vm = checks.iter().find(|c| c.id == "colima_vm").expect("colima_vm");
+        assert_eq!(vm.status, DoctorStatus::Warn);
+        assert_eq!(vm.fix_cmd.as_deref(), Some("colima start"));
+
+        let sock = checks.iter().find(|c| c.id == "docker_socket").expect("docker_socket");
+        assert_eq!(sock.status, DoctorStatus::Warn);
+        assert_eq!(sock.fix_cmd.as_deref(), Some("colima start"));
+    }
+
+    #[test]
+    fn doctor_check_and_summary_serialize_with_expected_json_contract() {
+        let checks = evaluate_doctor_checks(&healthy_probe_input());
+        let summary = summarize_doctor_checks(&checks);
+        let json_val = json!({
+            "checks": checks,
+            "summary": summary,
+        });
+
+        assert_eq!(json_val["checks"][0]["id"], "desktop_api");
+        assert_eq!(json_val["checks"][0]["status"], "ok");
+        assert!(json_val["checks"][0]["fix_cmd"].is_null());
+        assert_eq!(json_val["summary"]["ok"], 10);
+        assert_eq!(json_val["summary"]["warn"], 0);
+        assert_eq!(json_val["summary"]["fail"], 0);
+    }
 }

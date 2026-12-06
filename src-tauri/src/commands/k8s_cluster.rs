@@ -518,6 +518,76 @@ fn grade_for(score: u32) -> &'static str {
     }
 }
 
+static BENCHMARK_ACTIVE_GUARD: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(1));
+
+/// Restrict HTTP benchmarks to local/cluster targets (loopback, `.local`, `.localhost`,
+/// `.svc`, `.cluster.local`, or RFC1918 cluster IPs) while blocking cloud metadata
+/// (`169.254.0.0/16`), ColimaUI's own API ports (`11420..=11429`), and external internet hosts.
+pub(crate) fn validate_benchmark_url(raw: &str) -> Result<reqwest::Url, String> {
+    let parsed = reqwest::Url::parse(raw.trim())
+        .map_err(|e| format!("Invalid benchmark URL: {e}"))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        other => return Err(format!("Unsupported URL scheme '{other}'; use http:// or https://")),
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "Benchmark URL is missing a host".to_string())?
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_lowercase();
+    let port = parsed.port_or_known_default().unwrap_or(80);
+
+    let is_loopback_name = host == "localhost" || host.ends_with(".localhost");
+    let is_cluster_name =
+        host.ends_with(".local") || host.ends_with(".svc") || host.ends_with(".cluster.local");
+
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => {
+                if v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast() || v4.is_multicast() {
+                    return Err("Benchmarking link-local or metadata IPs is not permitted".to_string());
+                }
+                if v4.is_loopback() && (11420..=11429).contains(&port) {
+                    return Err("Benchmarking ColimaUI's internal API port is not permitted".to_string());
+                }
+                if !(v4.is_loopback() || v4.is_private()) {
+                    return Err("Benchmarking external public IP addresses is not permitted; target a local or cluster service".to_string());
+                }
+            }
+            std::net::IpAddr::V6(v6) => {
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    if v4.is_link_local() || !(v4.is_loopback() || v4.is_private()) {
+                        return Err("Benchmarking non-local IPv4-mapped IPv6 addresses is not permitted".to_string());
+                    }
+                    if v4.is_loopback() && (11420..=11429).contains(&port) {
+                        return Err("Benchmarking ColimaUI's internal API port is not permitted".to_string());
+                    }
+                } else {
+                    let is_ula = (v6.segments()[0] & 0xfe00) == 0xfc00;
+                    if v6.is_loopback() && (11420..=11429).contains(&port) {
+                        return Err("Benchmarking ColimaUI's internal API port is not permitted".to_string());
+                    }
+                    if !(v6.is_loopback() || is_ula) {
+                        return Err("Benchmarking external public IPv6 addresses is not permitted".to_string());
+                    }
+                }
+            }
+        }
+    } else if is_loopback_name {
+        if (11420..=11429).contains(&port) {
+            return Err("Benchmarking ColimaUI's internal API port is not permitted".to_string());
+        }
+    } else if !is_cluster_name {
+        return Err(
+            "Benchmarking external domains is not permitted; target localhost, a private cluster IP, or a .local/.svc/.cluster.local service"
+                .to_string(),
+        );
+    }
+
+    Ok(parsed)
+}
+
 /// Fire `requests` HTTP requests at `url`, `concurrency` at a time, and report
 /// latency percentiles.
 pub async fn run_benchmark(
@@ -526,13 +596,15 @@ pub async fn run_benchmark(
     requests: u32,
     method: String,
 ) -> Result<String, String> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err("URL must start with http:// or https://".to_string());
-    }
+    let _active_permit = BENCHMARK_ACTIVE_GUARD
+        .try_acquire()
+        .map_err(|_| "Another benchmark is already running".to_string())?;
+    let validated = validate_benchmark_url(&url)?;
+    let url = validated.to_string();
 
     // Clamped so a mistyped field cannot turn into a self-inflicted DoS.
-    let concurrency = concurrency.clamp(1, 100);
-    let total = requests.clamp(1, 10_000);
+    let concurrency = concurrency.clamp(1, 50);
+    let total = requests.clamp(1, 2_000);
     let method = if method.is_empty() {
         "GET".to_string()
     } else {
@@ -544,6 +616,7 @@ pub async fn run_benchmark(
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap_or_default();
 
@@ -648,6 +721,29 @@ mod tests {
         assert_eq!(grade_for(60), "C");
         assert_eq!(grade_for(40), "D");
         assert_eq!(grade_for(0), "F");
+    }
+
+    #[test]
+    fn benchmark_url_allows_local_and_cluster_but_blocks_metadata_api_and_public() {
+        assert!(validate_benchmark_url("http://localhost:8080/health").is_ok());
+        assert!(validate_benchmark_url("http://127.0.0.1:3000/api").is_ok());
+        assert!(validate_benchmark_url("http://10.43.0.10:80/").is_ok());
+        assert!(validate_benchmark_url("http://web.default.svc/").is_ok());
+
+        for bad in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::ffff:169.254.169.254]/",
+            "http://127.0.0.1:11420/api/settings",
+            "http://localhost:11425/api/health",
+            "https://example.com/",
+            "https://8.8.8.8/",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                validate_benchmark_url(bad).is_err(),
+                "must reject benchmark target: {bad}"
+            );
+        }
     }
 
     #[tokio::test]

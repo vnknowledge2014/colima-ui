@@ -270,7 +270,7 @@ impl DesktopClient {
     where
         F: FnMut(&Value),
     {
-        let mut params = vec![("token", self.token.as_str())];
+        let mut params: Vec<(&str, &str)> = Vec::new();
         if let Some(t) = topics.map(str::trim).filter(|s| !s.is_empty()) {
             params.push(("topics", t));
         }

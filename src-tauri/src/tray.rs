@@ -426,7 +426,7 @@ pub fn refresh(app: &AppHandle, instances: &[ColimaInstance]) {
         return;
     };
 
-    let pending = PENDING.lock().map(|g| g.clone()).unwrap_or_default();
+    let pending = PENDING.lock().ok().map_or_default(|g| g.clone());
     let snapshot = snapshot_of(instances);
 
     let changed = {
@@ -472,7 +472,6 @@ pub fn init(app: &AppHandle) {
 
     let result = TrayIconBuilder::with_id(TRAY_ID)
         .icon(project_icon(app))
-        .icon_as_template(false)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| handle_menu_event(app, event.id.as_ref()))
@@ -528,8 +527,8 @@ pub fn init(app: &AppHandle) {
 pub fn pending_profiles() -> HashMap<String, ()> {
     PENDING
         .lock()
-        .map(|g| g.iter().map(|p| (p.clone(), ())).collect())
-        .unwrap_or_default()
+        .ok()
+        .map_or_default(|g| g.iter().map(|p| (p.clone(), ())).collect())
 }
 
 #[cfg(test)]

@@ -82,6 +82,45 @@ export interface ComposeFixRecord {
   undone: boolean;
 }
 
+export type ServiceRole =
+  | "database"
+  | "cache"
+  | "queue"
+  | "proxy"
+  | "search"
+  | "monitoring"
+  | "storage"
+  | "frontend"
+  | "backend"
+  | "ai_ml"
+  | "worker"
+  | "other";
+
+export interface ComposeServiceIntel {
+  name: string;
+  image: string;
+  role: ServiceRole;
+  tech_label: string;
+  depends_on: string[];
+  ports: string[];
+  volumes: string[];
+  profiles: string[];
+  resolved_via: string;
+}
+
+export interface ComposeDependencyEdge {
+  from: string;
+  to: string;
+}
+
+export interface ComposeStackIntel {
+  project_name: string;
+  services: ComposeServiceIntel[];
+  dependency_edges: ComposeDependencyEdge[];
+  resolved_via: string;
+  warnings: string[];
+}
+
 export const composeApi = {
   list: async (): Promise<ComposeProject[]> => {
     const raw = await call<unknown>("list_compose_projects", undefined, "GET", "/api/compose");
@@ -143,4 +182,13 @@ export const composeApi = {
     call<ComposeFixRecord>("compose_autofix_undo", { fixId }, "POST", "/api/compose/autofix/undo", undefined, { fixId }),
   autofixHistory: () =>
     call<ComposeFixRecord[]>("compose_autofix_history", undefined, "GET", "/api/compose/autofix/history"),
+  inspectStackIntel: (projectName: string, configFiles: string[] = []) =>
+    call<ComposeStackIntel>(
+      "inspect_compose_stack_intel",
+      { projectName, configFiles },
+      "POST",
+      "/api/compose/intel",
+      undefined,
+      { projectName, configFiles },
+    ),
 };

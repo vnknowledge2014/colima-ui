@@ -1,8 +1,39 @@
 use serde::{Deserialize, Serialize};
 
-// Shared HTTP client — equivalent to Python's requests.Session()
-// Maintains cookies, connection pooling, and default headers across all requests.
-// Reference: kuosuko/ollama-web-search WebSearchAssistant.__init__()
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const COLIMA_API_PORTS: std::ops::RangeInclusive<u16> = 11420..=11429;
+
+fn safe_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many redirects");
+        }
+        if let Err(reason) = validate_public_fetch_url(attempt.url().as_str()) {
+            return attempt.error(format!("Redirect blocked: {reason}"));
+        }
+        attempt.follow()
+    })
+}
+
+async fn read_response_text_bounded(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Response read error: {e}"))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!("Response exceeds maximum size of {max_bytes} bytes"));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+// Shared HTTP client — maintains connection pooling, cookies, and SSRF-safe redirect checks.
 fn http_client() -> reqwest::Client {
     use std::sync::OnceLock;
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -10,7 +41,8 @@ fn http_client() -> reqwest::Client {
         .get_or_init(|| {
             reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
-                .cookie_store(true) // ← like requests.Session() — persist cookies across calls
+                .redirect(safe_redirect_policy())
+                .cookie_store(true)
                 .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
                 .build()
                 .unwrap_or_default()
@@ -48,14 +80,14 @@ pub async fn searxng_search(     query: String,     instances: Option<Vec<String
         .unwrap_or_else(|| {
             DEFAULT_SEARXNG_INSTANCES.iter().map(|s| s.to_string()).collect()
         });
-    let max_results = max_results.unwrap_or(8);
+    let max_results = max_results.unwrap_or(8).clamp(1, 50);
 
-    // Use shared client (session) — same as Python's self.session.get()
-    // The session maintains cookies across calls, which is key for SearXNG
+    // Use shared client (session) with SSRF-safe redirect policy
     let client = if let Some(secs) = timeout_secs {
-        // If custom timeout, create a one-off client (still with cookies)
+        let clamped_secs = secs.clamp(1, 30);
         reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(secs))
+            .timeout(std::time::Duration::from_secs(clamped_secs))
+            .redirect(safe_redirect_policy())
             .cookie_store(true)
             .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
             .build()
@@ -66,8 +98,12 @@ pub async fn searxng_search(     query: String,     instances: Option<Vec<String
 
     let mut last_error = String::from("No SearXNG instances configured");
 
-    // Try each instance with fallback — 1:1 from browse_web() in main.py
+    // Try each validated instance with fallback
     for instance in &instances {
+        if let Err(reason) = validate_searxng_instance_url(instance) {
+            last_error = format!("Rejected SearXNG instance '{}': {}", instance, reason);
+            continue;
+        }
         let base = instance.trim_end_matches('/');
         // Match Python: f"{instance}?q={query}&format=json&categories=general"
         let url = if base.contains('?') {
@@ -76,20 +112,24 @@ pub async fn searxng_search(     query: String,     instances: Option<Vec<String
             format!("{}?q={}&format=json&categories=general", base, urlencoding(&query))
         };
 
-        // Python: response = self.session.get(search_url, timeout=CONFIG['timeout'])
-        // Note: Python does NOT set Accept header — we match that behavior
         match client.get(&url).send().await {
             Ok(resp) => {
                 if !resp.status().is_success() {
                     last_error = format!("SearXNG {} returned status {}", base, resp.status());
                     continue;
                 }
-                // Python: data = response.json(); results = data.get('results', [])
-                match resp.json::<serde_json::Value>().await {
+                let raw = match read_response_text_bounded(resp, MAX_RESPONSE_BYTES).await {
+                    Ok(body) => body,
+                    Err(e) => {
+                        last_error = format!("SearXNG {} read error: {}", base, e);
+                        continue;
+                    }
+                };
+                match serde_json::from_str::<serde_json::Value>(&raw) {
                     Ok(json) => {
                         let results: Vec<SearchResult> = json["results"]
                             .as_array()
-                            .map(|arr| {
+                            .map_or_default(|arr| {
                                 arr.iter()
                                     .take(max_results)
                                     .filter_map(|r| {
@@ -101,8 +141,7 @@ pub async fn searxng_search(     query: String,     instances: Option<Vec<String
                                         })
                                     })
                                     .collect()
-                            })
-                            .unwrap_or_default();
+                            });
                         // Python: if results: return results[:CONFIG['max_results']]
                         if !results.is_empty() {
                             return Ok(results);
@@ -162,13 +201,15 @@ async fn duckduckgo_fallback(query: &str, max_results: usize) -> Result<Vec<Sear
         return Err(format!("DuckDuckGo returned status {}", resp.status()));
     }
 
-    let html = resp.text().await.map_err(|e| format!("DuckDuckGo read error: {}", e))?;
+    let html = read_response_text_bounded(resp, MAX_RESPONSE_BYTES)
+        .await
+        .map_err(|e| format!("DuckDuckGo read error: {}", e))?;
     let doc = scraper::Html::parse_document(&html);
     let mut results: Vec<SearchResult> = Vec::new();
 
     // Parse a.result-link elements (DDG Lite format: title + href)
     if let Ok(link_sel) = scraper::Selector::parse("a.result-link") {
-        for el in doc.select(&link_sel).take(max_results + 5) {
+        for el in doc.select(&link_sel).take(max_results.saturating_add(5)) {
             let title = el.text().collect::<String>().trim().to_string();
             let href = el.value().attr("href").unwrap_or("").to_string();
             if !title.is_empty() && !href.is_empty() && href.starts_with("http") {
@@ -214,6 +255,62 @@ fn urlencoding(s: &str) -> String {
 // Free API that returns clean markdown/text from any URL.
 // Reference: retrieve_page_information() in main.py
 
+pub(crate) fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || (a == 100 && (b & 0b1100_0000) == 0b0100_0000) // CGNAT 100.64.0.0/10
+                || a == 0
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_non_public_ip(std::net::IpAddr::V4(v4));
+            }
+            if let Some(v4) = v6.to_ipv4() {
+                if is_non_public_ip(std::net::IpAddr::V4(v4)) {
+                    return true;
+                }
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn validate_searxng_instance_url(raw: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(raw.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        other => return Err(format!("Unsupported URL scheme: {other}")),
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "URL is missing a host".to_string())?
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_lowercase();
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    // Allow local SearXNG container on loopback (except ColimaUI's own API ports)
+    let is_loopback = host == "localhost" || host == "127.0.0.1" || host == "::1";
+    if is_loopback {
+        if COLIMA_API_PORTS.contains(&port) {
+            return Err("Refusing to target ColimaUI internal API port".to_string());
+        }
+        return Ok(());
+    }
+    // Any non-loopback instance must pass full public URL validation (blocks 169.254.169.254, RFC1918, etc.)
+    validate_public_fetch_url(raw)
+}
+
 fn validate_public_fetch_url(raw: &str) -> Result<(), String> {
     let parsed = reqwest::Url::parse(raw.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
     match parsed.scheme() {
@@ -234,24 +331,31 @@ fn validate_public_fetch_url(raw: &str) -> Result<(), String> {
         return Err("Refusing to fetch private or loopback host".to_string());
     }
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        let is_non_public = match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-                    || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 0b0100_0000)
-            }
-            std::net::IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (v6.segments()[0] & 0xfe00) == 0xfc00
-                    || (v6.segments()[0] & 0xffc0) == 0xfe80
-            }
-        };
-        if is_non_public {
+        if is_non_public_ip(ip) {
             return Err("Refusing to fetch private or loopback IP address".to_string());
+        }
+    }
+    Ok(())
+}
+
+async fn validate_public_url_and_dns(raw: &str) -> Result<(), String> {
+    validate_public_fetch_url(raw)?;
+    let parsed = reqwest::Url::parse(raw.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "URL is missing a host".to_string())?
+        .trim_matches(|c| c == '[' || c == ']');
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    if host.parse::<std::net::IpAddr>().is_err() {
+        if let Ok(addrs) = tokio::net::lookup_host((host, port)).await {
+            for addr in addrs {
+                if is_non_public_ip(addr.ip()) {
+                    return Err(format!(
+                        "Host '{}' resolved to a private or loopback IP address",
+                        host
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -282,7 +386,9 @@ async fn jina_reader_fetch(url: &str, max_length: usize) -> Result<String, Strin
         return Err(format!("Jina Reader returned status {}", resp.status()));
     }
 
-    let content = resp.text().await.map_err(|e| format!("Jina read error: {}", e))?;
+    let content = read_response_text_bounded(resp, MAX_RESPONSE_BYTES)
+        .await
+        .map_err(|e| format!("Jina read error: {}", e))?;
     let content = content.trim().to_string();
 
     Ok(truncate_at_line_or_char(&content, max_length))
@@ -295,7 +401,7 @@ async fn jina_reader_fetch(url: &str, max_length: usize) -> Result<String, Strin
 #[tauri::command]
 pub async fn fetch_page_as_markdown(     url: String,     max_length: Option<usize>,     mode: Option<String>, ) -> Result<String, crate::error::ColimaError> {
     async move {
-    validate_public_fetch_url(&url)?;
+    validate_public_url_and_dns(&url).await?;
     let max_length = max_length.unwrap_or(8000);
     let mode = mode.unwrap_or_else(|| "full".to_string());
 
@@ -319,7 +425,9 @@ pub async fn fetch_page_as_markdown(     url: String,     max_length: Option<usi
         return Err(format!("HTTP {} for {}", resp.status(), url));
     }
 
-    let html = resp.text().await.map_err(|e| format!("Read error: {}", e))?;
+    let html = read_response_text_bounded(resp, MAX_RESPONSE_BYTES)
+        .await
+        .map_err(|e| format!("Read error: {}", e))?;
 
     // Extract metadata (title)
     let title = extract_title(&html);
@@ -611,39 +719,28 @@ fn generate_page_map(markdown: &str, title: &str) -> String {
         children: Vec<HeadingNode>,
     }
 
-    fn build_tree(headings: &[(usize, String)]) -> Vec<HeadingNode> {
-        let mut roots: Vec<HeadingNode> = Vec::new();
-        let mut stack: Vec<*mut HeadingNode> = Vec::new();
-
-        for (level, text) in headings {
-            let node = HeadingNode {
-                text: text.clone(),
-                level: *level,
-                children: Vec::new(),
-            };
-
-            // Pop stack until we find a parent with lower level
-            while let Some(&top) = stack.last() {
-                let top_ref = unsafe { &*top };
-                if top_ref.level >= *level {
-                    stack.pop();
-                } else {
-                    break;
-                }
-            }
-
-            if let Some(&parent) = stack.last() {
-                let parent_ref = unsafe { &mut *parent };
-                parent_ref.children.push(node);
-                let last = parent_ref.children.last_mut().unwrap() as *mut HeadingNode;
-                stack.push(last);
-            } else {
-                roots.push(node);
-                let last = roots.last_mut().unwrap() as *mut HeadingNode;
-                stack.push(last);
+    fn insert_node(nodes: &mut Vec<HeadingNode>, node: HeadingNode) {
+        if let Some(last) = nodes.last_mut() {
+            if last.level < node.level {
+                insert_node(&mut last.children, node);
+                return;
             }
         }
+        nodes.push(node);
+    }
 
+    fn build_tree(headings: &[(usize, String)]) -> Vec<HeadingNode> {
+        let mut roots: Vec<HeadingNode> = Vec::new();
+        for (level, text) in headings {
+            insert_node(
+                &mut roots,
+                HeadingNode {
+                    text: text.clone(),
+                    level: *level,
+                    children: Vec::new(),
+                },
+            );
+        }
         roots
     }
 
@@ -664,4 +761,50 @@ fn generate_page_map(markdown: &str, title: &str) -> String {
     render_tree(&mut map, &tree, "");
     map.push_str("```");
     map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_fetch_blocks_ipv4_mapped_ipv6_metadata_and_cgnat() {
+        for bad in [
+            "http://127.0.0.1/secret",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/",
+            "http://[::ffff:127.0.0.1]/admin",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "http://100.64.0.1/internal",
+            "file:///etc/passwd",
+            "http://service.local/",
+        ] {
+            assert!(
+                validate_public_fetch_url(bad).is_err(),
+                "must block SSRF URL: {bad}"
+            );
+        }
+        assert!(validate_public_fetch_url("https://example.com/docs").is_ok());
+    }
+
+    #[test]
+    fn searxng_instance_validation_allows_local_searxng_but_blocks_metadata_and_api_ports() {
+        assert!(validate_searxng_instance_url("http://localhost:8888/search").is_ok());
+        assert!(validate_searxng_instance_url("https://searx.be/search").is_ok());
+        assert!(validate_searxng_instance_url("http://169.254.169.254/latest/meta-data/").is_err());
+        assert!(validate_searxng_instance_url("http://127.0.0.1:11420/api/settings").is_err());
+        assert!(validate_searxng_instance_url("http://[::ffff:169.254.169.254]/").is_err());
+        assert!(validate_searxng_instance_url("file:///etc/passwd").is_err());
+    }
+
+    #[test]
+    fn generate_page_map_handles_many_headings_safely() {
+        let mut md = String::new();
+        for i in 0..32 {
+            md.push_str(&format!("# Section {i}\n## Sub {i}\n### Leaf {i}\n"));
+        }
+        let map = generate_page_map(&md, "Test");
+        assert!(map.contains("Section 0"));
+        assert!(map.contains("Leaf 31"));
+    }
 }

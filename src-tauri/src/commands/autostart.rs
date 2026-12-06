@@ -52,7 +52,39 @@ fn resolved_path_env() -> String {
     std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_string())
 }
 
+fn escape_xml(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\r' | '\n' | '\0' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_systemd_value(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '%' => out.push_str("%%"),
+            '\r' | '\n' | '\0' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 fn launchd_plist(colima: &str) -> String {
+    let colima_esc = escape_xml(colima);
+    let path_esc = escape_xml(&resolved_path_env());
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -78,12 +110,14 @@ fn launchd_plist(colima: &str) -> String {
 </plist>
 "#,
         label = AGENT_LABEL,
-        colima = colima,
-        path = resolved_path_env(),
+        colima = colima_esc,
+        path = path_esc,
     )
 }
 
 fn systemd_unit(colima: &str) -> String {
+    let colima_esc = escape_systemd_value(colima);
+    let path_esc = escape_systemd_value(&resolved_path_env());
     format!(
         r#"[Unit]
 Description=Start Colima at login (colima-ui)
@@ -92,14 +126,14 @@ After=default.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-Environment=PATH={path}
-ExecStart={colima} start
+Environment="PATH={path}"
+ExecStart="{colima}" start
 
 [Install]
 WantedBy=default.target
 "#,
-        colima = colima,
-        path = resolved_path_env(),
+        colima = colima_esc,
+        path = path_esc,
     )
 }
 

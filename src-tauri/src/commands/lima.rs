@@ -52,8 +52,7 @@ pub async fn lima_list() -> Result<Vec<LimaInstance>, crate::error::ColimaError>
                     arch: v["arch"].as_str().unwrap_or("").to_string(),
                     cpus: v["cpus"]
                         .as_i64()
-                        .map(|n| n.to_string())
-                        .unwrap_or_default(),
+                        .map_or_default(|n| n.to_string()),
                     memory: format_bytes_lima(v["memory"].as_i64().unwrap_or(0)),
                     disk: format_bytes_lima(v["disk"].as_i64().unwrap_or(0)),
                     dir: v["dir"].as_str().unwrap_or("").to_string(),
@@ -246,6 +245,12 @@ pub async fn lima_create(
 ) -> Result<String, String> {
     if !crate::validation::is_valid_resource_name(&name) {
         return Err(format!("Invalid name: {:?}", name));
+    }
+    if !template.is_empty() && !crate::validation::is_valid_lima_template(&template) {
+        return Err(format!(
+            "Invalid Lima template {:?}: must be a built-in template name (no URLs, traversal, or flags)",
+            template
+        ));
     }
     let name_start = name.clone();
     tokio::task::spawn_blocking(move || {

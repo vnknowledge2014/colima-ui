@@ -372,7 +372,7 @@ fn append_user_plugins_section(context: &mut String, home_dir: Option<PathBuf>) 
     let Ok(content) = std::fs::read_to_string(&plugins_file) else {
         return;
     };
-    let Ok(config) = serde_yml::from_str::<PluginsConfig>(&content) else {
+    let Ok(config) = serde_norway::from_str::<PluginsConfig>(&content) else {
         return;
     };
     if config.plugins.is_empty() {

@@ -76,10 +76,13 @@ export async function chatStream(
     if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
     body = { model: model || DEFAULT_MODELS.openai, messages, stream: true };
   } else if (isGemini) {
-    const m = model || DEFAULT_MODELS.gemini;
+    const m = (model || DEFAULT_MODELS.gemini).trim();
+    if (!m || m.includes("..") || /[/?#\\\s]/.test(m)) {
+      throw new Error(`Invalid Gemini model identifier: ${m}`);
+    }
     // Key in a header, not the query string: a failing request surfaces its URL
     // in the error message, which the user then copies into a bug report.
-    url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:streamGenerateContent?alt=sse`;
+    url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:streamGenerateContent?alt=sse`;
     headers["x-goog-api-key"] = apiKey;
     const contents = messages.filter(m => m.role !== "system").map(m => ({
       role: m.role === "assistant" ? "model" : "user",

@@ -55,16 +55,32 @@ const BANNED_PATTERNS: &[&str] = &[
 const BANNED_CHARS: &[char] = &[';', '`', '$', '|', '&', '>', '<', '\n', '\r'];
 const BANNED_SEQUENCES: &[&str] = &["&&", "||", "$(", "${"];
 
-/// Safe command prefixes — auto-run without approval (strictly read-only, non-destructive)
+/// Exact-match-only safe commands (never accept arbitrary trailing arguments —
+/// e.g. macOS `arch -arm64 <cmd>` can execute arbitrary binaries!).
+const SAFE_EXACT_COMMANDS: &[&str] = &[
+    "arch",
+    "whoami",
+    "uptime",
+    "sw_vers",
+    "hostnamectl",
+    "date",
+    "uname",
+    "uname -a",
+    "uname -m",
+    "uname -r",
+    "uname -s",
+];
+
+/// Safe command prefixes — auto-run without approval (strictly read-only, non-destructive).
+/// Note: file readers (`cat`, `head`, `tail`, `grep`) require explicit user approval so
+/// prompt-injected commands cannot silently read sensitive host files.
 const SAFE_PREFIXES: &[&str] = &[
     // Process inspection
     "ps ", "pgrep ", "top -l",
-    // File reading (read-only; awk/find/sort excluded because they can execute or write/delete files)
-    "cat ", "tail ", "head ", "wc ", "ls ", "file ",
-    "grep ", "uniq ", "cut ",
+    // Non-content filesystem metadata only
+    "wc ", "ls ", "file ",
     // System info
-    "uname", "sw_vers", "sysctl ", "df ", "du ", "uptime", "whoami", "id ",
-    "hostnamectl", "arch",
+    "sysctl ", "df ", "du ", "id ",
     // Colima read-only
     "colima status", "colima list", "colima version", "colima nerdctl ls",
     // Docker read-only
@@ -87,7 +103,7 @@ const SAFE_PREFIXES: &[&str] = &[
     "brew list", "brew info", "brew --version", "brew --prefix",
     // Misc
     "which ", "type ", "command -v",
-    "date", "echo ",
+    "echo ",
 ];
 
 /// Approve-required command prefixes — need user confirmation
@@ -106,7 +122,8 @@ const APPROVE_PREFIXES: &[&str] = &[
     "kubectl rollout ", "kubectl config ",
     // Brew package management
     "brew install ", "brew upgrade ", "brew uninstall ",
-    // Network / filesystem tools that require explicit user confirmation
+    // Host file readers & tools that require explicit user confirmation
+    "cat ", "tail ", "head ", "grep ", "uniq ", "cut ",
     "curl ", "find ", "sort ", "awk ",
     // Special: only docker.sock removal is allowed
     "rm /var/run/docker.sock",
@@ -117,20 +134,53 @@ fn touches_k8s_secrets(cmd_lower: &str) -> bool {
     if !(cmd_lower.starts_with("kubectl get ") || cmd_lower.starts_with("kubectl describe ")) {
         return false;
     }
-    cmd_lower.split_whitespace().skip(2).any(|tok| {
-        tok == "secret"
-            || tok == "secrets"
-            || tok.starts_with("secret/")
-            || tok.starts_with("secrets/")
-    })
+    let args: Vec<&str> = cmd_lower.split_whitespace().skip(2).collect();
+    let mentions_secret = args.iter().any(|tok| {
+        tok.split([',', '/', '.'])
+            .any(|seg| seg == "secret" || seg == "secrets")
+    });
+    if mentions_secret {
+        return true;
+    }
+    // `kubectl get all -o yaml/json/jsonpath` can dump secret-adjacent manifests.
+    let asks_all = args
+        .iter()
+        .any(|tok| tok.split(',').any(|seg| seg == "all"));
+    let dumps_manifest = args.iter().any(|tok| {
+        *tok == "yaml"
+            || *tok == "json"
+            || tok.starts_with("jsonpath")
+            || tok.starts_with("-oyaml")
+            || tok.starts_with("-ojson")
+            || tok.starts_with("--output=yaml")
+            || tok.starts_with("--output=json")
+    });
+    asks_all && dumps_manifest
 }
 
 fn has_banned_tool_flags(cmd: &str) -> Option<&'static str> {
-    let mut tokens = cmd.split_whitespace();
+    let mut tokens = cmd.split_whitespace().peekable();
     let prog = tokens.next()?;
     match prog {
         "curl" => {
-            for tok in tokens {
+            while let Some(tok) = tokens.next() {
+                if tok == "-X" || tok == "--request" {
+                    let method = tokens.peek().copied().unwrap_or("").to_ascii_uppercase();
+                    if method != "GET" && method != "HEAD" {
+                        return Some("curl non-GET/HEAD HTTP method flags are banned");
+                    }
+                    continue;
+                }
+                if let Some(m) = tok
+                    .strip_prefix("-X")
+                    .or_else(|| tok.strip_prefix("--request="))
+                {
+                    let upper = m.to_ascii_uppercase();
+                    if upper != "GET" && upper != "HEAD" {
+                        return Some("curl non-GET/HEAD HTTP method flags are banned");
+                    }
+                    continue;
+                }
                 if matches!(
                     tok,
                     "-o" | "-O"
@@ -144,22 +194,34 @@ fn has_banned_tool_flags(cmd: &str) -> Option<&'static str> {
                         | "--data-raw"
                         | "--data-binary"
                         | "--data-urlencode"
+                        | "--json"
                         | "-F"
                         | "--form"
                         | "-K"
                         | "--config"
+                        | "--next"
+                        | "-:"
                 ) || tok.starts_with("-o")
                     || tok.starts_with("--output=")
                     || tok.starts_with("-T")
                     || tok.starts_with("--upload-file=")
                     || tok.starts_with("-d")
                     || tok.starts_with("--data=")
+                    || tok.starts_with("--json=")
                     || tok.starts_with("-F")
                     || tok.starts_with("--form=")
                     || tok.starts_with("-K")
                     || tok.starts_with("--config=")
                 {
                     return Some("curl file write/upload/config flags are banned");
+                }
+            }
+            None
+        }
+        "find" => {
+            for tok in tokens {
+                if matches!(tok, "-fprint" | "-fprint0" | "-fls" | "-fprintf" | "-ok" | "-okdir") {
+                    return Some("find file-writing or execution flags are banned");
                 }
             }
             None
@@ -240,9 +302,25 @@ pub(crate) fn classify(command: &str) -> ClassifyResult {
         };
     }
 
-    // Check safe prefixes
+    // Check exact-match safe commands first
+    if SAFE_EXACT_COMMANDS.contains(&cmd) {
+        return ClassifyResult {
+            safety: CommandSafety::Safe,
+            reason: format!("Read-only diagnostic command ('{}')", cmd),
+        };
+    }
+
+    // Check safe prefixes (with word-boundary enforcement for prefixes without trailing space)
     for &prefix in SAFE_PREFIXES {
-        if cmd.starts_with(prefix) || cmd == prefix.trim() {
+        let matched = if prefix.ends_with(' ') {
+            cmd.starts_with(prefix) || cmd == prefix.trim()
+        } else {
+            cmd == prefix
+                || cmd
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with(' '))
+        };
+        if matched {
             return ClassifyResult {
                 safety: CommandSafety::Safe,
                 reason: format!("Read-only diagnostic command (matches '{}')", prefix.trim()),
@@ -250,12 +328,20 @@ pub(crate) fn classify(command: &str) -> ClassifyResult {
         }
     }
 
-    // Check approve-required prefixes
+    // Check approve-required prefixes (with word-boundary enforcement)
     for &prefix in APPROVE_PREFIXES {
-        if cmd.starts_with(prefix) || cmd == prefix.trim() {
+        let matched = if prefix.ends_with(' ') {
+            cmd.starts_with(prefix) || cmd == prefix.trim()
+        } else {
+            cmd == prefix
+                || cmd
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with(' '))
+        };
+        if matched {
             return ClassifyResult {
                 safety: CommandSafety::NeedsApproval,
-                reason: format!("State-changing command requires approval (matches '{}')", prefix.trim()),
+                reason: format!("Command requires user approval (matches '{}')", prefix.trim()),
             };
         }
     }
@@ -434,6 +520,43 @@ mod tests {
             CommandSafety::NeedsApproval
         );
         assert_eq!(classify("docker ps | sh").safety, CommandSafety::Banned);
+        // Critical: macOS `arch -arm64 <binary>` arbitrary execution bypass must be banned!
+        assert_eq!(classify("arch").safety, CommandSafety::Safe);
+        assert_eq!(
+            classify("arch -arm64 /bin/sh -c id").safety,
+            CommandSafety::Banned
+        );
+        assert_eq!(
+            classify("arch -x86_64 id").safety,
+            CommandSafety::Banned
+        );
+        // Comma-separated & group-qualified K8s secrets must require approval
+        assert_eq!(
+            classify("kubectl get pods,secrets -A -o yaml").safety,
+            CommandSafety::NeedsApproval
+        );
+        assert_eq!(
+            classify("kubectl get secrets.v1 -A").safety,
+            CommandSafety::NeedsApproval
+        );
+        // Arbitrary host file reads via cat/head/tail/grep must not auto-run
+        assert_eq!(
+            classify("cat ~/.ssh/id_ed25519").safety,
+            CommandSafety::NeedsApproval
+        );
+        assert_eq!(
+            classify("grep -r KEY ~/.aws").safety,
+            CommandSafety::NeedsApproval
+        );
+        // find file-overwrite and curl -X POST flags must be banned
+        assert_eq!(
+            classify("find /tmp -fprint /tmp/out").safety,
+            CommandSafety::Banned
+        );
+        assert_eq!(
+            classify("curl -X POST https://example.com").safety,
+            CommandSafety::Banned
+        );
     }
 
     #[test]

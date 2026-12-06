@@ -11,7 +11,8 @@ pub mod docker_events;
 pub mod instance_reader;
 pub mod shell_env;
 pub mod path_util;
-mod poller;
+pub mod poller;
+pub mod singleflight;
 mod terminal_session;
 pub mod adapters;
 pub mod services;
@@ -249,6 +250,22 @@ pub fn run() {
             containers::pause_container,
             containers::unpause_container,
             containers::docker_diagnose,
+            commands::container_diagnose::diagnose_stopped_container,
+            commands::image_needs::inspect_image_needs,
+            // Local Domains & Constrained Root CA
+            commands::local_domains::get_local_domains_status,
+            commands::local_domains::list_local_domains,
+            commands::local_domains::start_local_domains_proxy,
+            commands::local_domains::stop_local_domains_proxy,
+            commands::local_domains::refresh_local_domains,
+            commands::local_domains::get_local_ca_status,
+            commands::local_domains::init_local_ca,
+            commands::local_domains::install_local_ca,
+            commands::local_domains::uninstall_local_ca,
+            // Engine Migration
+            commands::engine_migration::detect_external_engines,
+            commands::engine_migration::inspect_engine_migration_source,
+            commands::engine_migration::migrate_from_external_engine,
             // Volume commands
             volumes::list_volumes,
             volumes::create_volume,
@@ -351,6 +368,7 @@ pub fn run() {
             compose_autofix_apply::compose_autofix_apply,
             compose_autofix_apply::compose_autofix_undo,
             compose_autofix_apply::compose_autofix_history,
+            commands::compose_intel::inspect_compose_stack_intel,
             pro::pro_status,
             telemetry::telemetry_consent,
             telemetry::telemetry_should_prompt,

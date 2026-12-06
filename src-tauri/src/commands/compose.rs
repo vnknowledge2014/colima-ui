@@ -50,6 +50,11 @@ pub async fn list_compose_projects() -> Result<Vec<ComposeProject>, crate::error
 /// Start a Docker Compose project
 #[tauri::command]
 pub async fn compose_up(project_dir: String, detach: bool) -> Result<String, crate::error::ColimaError> {
+    if !project_dir.is_empty()
+        && (project_dir.starts_with('-') || project_dir.chars().any(|c| c.is_control()))
+    {
+        return Err(crate::error::ColimaError::validation("Invalid compose file or directory path"));
+    }
     async move {
     let mut args = vec!["compose".to_string()];
     if !project_dir.is_empty() {
@@ -78,6 +83,9 @@ pub async fn compose_up(project_dir: String, detach: bool) -> Result<String, cra
 /// Stop a Docker Compose project
 #[tauri::command]
 pub async fn compose_down(project_name: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_resource_name(&project_name) {
+        return Err(crate::error::ColimaError::validation(format!("Invalid compose project name: {:?}", project_name)));
+    }
     async move {
     let output = runtime::run(vec!["compose".into(), "-p".into(), project_name.clone(), "down".into()], runtime::LONG_OP_TIMEOUT).await?;
 
@@ -96,6 +104,9 @@ pub async fn compose_down(project_name: String) -> Result<String, crate::error::
 /// Restart a Docker Compose project
 #[tauri::command]
 pub async fn compose_restart(project_name: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_resource_name(&project_name) {
+        return Err(crate::error::ColimaError::validation(format!("Invalid compose project name: {:?}", project_name)));
+    }
     async move {
     let output = runtime::run(vec!["compose".into(), "-p".into(), project_name.clone(), "restart".into()], runtime::LONG_OP_TIMEOUT).await?;
 
@@ -114,6 +125,9 @@ pub async fn compose_restart(project_name: String) -> Result<String, crate::erro
 /// Stop a Docker Compose project (stops containers without removing them)
 #[tauri::command]
 pub async fn compose_stop(project_name: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_resource_name(&project_name) {
+        return Err(crate::error::ColimaError::validation(format!("Invalid compose project name: {:?}", project_name)));
+    }
     async move {
     let output = runtime::run(vec!["compose".into(), "-p".into(), project_name.clone(), "stop".into()], runtime::LONG_OP_TIMEOUT).await?;
 
@@ -132,6 +146,9 @@ pub async fn compose_stop(project_name: String) -> Result<String, crate::error::
 /// Start an existing stopped Docker Compose project
 #[tauri::command]
 pub async fn compose_start(project_name: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_resource_name(&project_name) {
+        return Err(crate::error::ColimaError::validation(format!("Invalid compose project name: {:?}", project_name)));
+    }
     async move {
     let output = runtime::run(vec!["compose".into(), "-p".into(), project_name.clone(), "start".into()], runtime::LONG_OP_TIMEOUT).await?;
 
@@ -150,6 +167,9 @@ pub async fn compose_start(project_name: String) -> Result<String, crate::error:
 /// Get compose project logs
 #[tauri::command]
 pub async fn compose_logs(project_name: String, lines: u32) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_resource_name(&project_name) {
+        return Err(crate::error::ColimaError::validation(format!("Invalid compose project name: {:?}", project_name)));
+    }
     async move {
     let tail = lines.to_string();
     let output = runtime::run(vec![
@@ -174,6 +194,9 @@ pub async fn compose_logs(project_name: String, lines: u32) -> Result<String, cr
 /// List services in a compose project
 #[tauri::command]
 pub async fn compose_ps(project_name: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_resource_name(&project_name) {
+        return Err(crate::error::ColimaError::validation(format!("Invalid compose project name: {:?}", project_name)));
+    }
     async move {
     let output = runtime::run(vec![
         "compose".into(), "-p".into(), project_name, "ps".into(), "--format".into(), "json".into(),

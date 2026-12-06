@@ -676,17 +676,64 @@ Built-in Presets: ${JSON.stringify(BUILT_IN_PRESETS)}
       if (aborted()) break;
 
       for (const [, expr, prompt] of schedCrons.slice(0, 1)) {
+        if (aborted()) break;
         const id = newId("cron");
-        callbacks.onCronSchedule(id, expr, prompt);
-        toolContext += `\n(Scheduled cron job: ${id} with expr ${expr})\n`;
+        callbacks.onStatus("⏳ Awaiting approval: Schedule recurring prompt");
+        let step = createToolStep({
+          id,
+          kind: "schedule",
+          name: "schedule-cron",
+          title: "Schedule recurring check",
+          safety: "NORMAL",
+          status: "pending_approval",
+          rawInput: `${expr} | ${prompt}`,
+          warning: "Runs a recurring AI prompt every 60 seconds in the background.",
+        });
+        callbacks.onMessage({ id, role: "system", content: serializeToolStep(step) });
+        roundAwaitedApproval = true;
+        const approved = await callbacks.onApprovalRequired(id, `[SCHEDULE_CRON: ${expr} | ${prompt}]`);
+        if (aborted()) break;
+        if (approved) {
+          callbacks.onCronSchedule(id, expr, prompt);
+          step = transitionToolStep(step, "succeeded", { output: `Scheduled cron job ${id}` });
+          callbacks.onMessageUpdate(id, serializeToolStep(step));
+          toolContext += `\n(Scheduled cron job: ${id} with expr ${expr})\n`;
+        } else {
+          step = transitionToolStep(step, "denied");
+          callbacks.onMessageUpdate(id, serializeToolStep(step));
+          toolContext += `\n(User denied scheduling cron job)\n`;
+        }
       }
 
       for (const [, seconds, prompt] of schedTimers.slice(0, 2)) {
+        if (aborted()) break;
         const id = newId("timer");
         const parsedSecs = Math.min(Math.max(parseInt(seconds, 10) || 1, 1), 86400);
         const ms = parsedSecs * 1000;
-        callbacks.onTimerSchedule(id, ms, prompt);
-        toolContext += `\n(Scheduled timer: ${id} for ${parsedSecs}s)\n`;
+        callbacks.onStatus(`⏳ Awaiting approval: Schedule timer (${parsedSecs}s)`);
+        let step = createToolStep({
+          id,
+          kind: "schedule",
+          name: "schedule-timer",
+          title: `Schedule timer (${parsedSecs}s)`,
+          safety: "NORMAL",
+          status: "pending_approval",
+          rawInput: `${parsedSecs}s | ${prompt}`,
+        });
+        callbacks.onMessage({ id, role: "system", content: serializeToolStep(step) });
+        roundAwaitedApproval = true;
+        const approved = await callbacks.onApprovalRequired(id, `[SCHEDULE_TIMER: ${parsedSecs} | ${prompt}]`);
+        if (aborted()) break;
+        if (approved) {
+          callbacks.onTimerSchedule(id, ms, prompt);
+          step = transitionToolStep(step, "succeeded", { output: `Scheduled timer ${id} for ${parsedSecs}s` });
+          callbacks.onMessageUpdate(id, serializeToolStep(step));
+          toolContext += `\n(Scheduled timer: ${id} for ${parsedSecs}s)\n`;
+        } else {
+          step = transitionToolStep(step, "denied");
+          callbacks.onMessageUpdate(id, serializeToolStep(step));
+          toolContext += `\n(User denied scheduling timer)\n`;
+        }
       }
 
       for (const [, id] of schedCancels) {

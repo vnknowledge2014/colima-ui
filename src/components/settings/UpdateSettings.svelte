@@ -27,7 +27,8 @@
       }
     } catch (e) {
       // No manifest hosted yet, offline, or signature mismatch — report, don't crash.
-      available = false;
+      // Keep `available = null` (unknown) so we don't falsely claim "up to date" (Issue #108).
+      available = null;
       globalToast("error", t('updates.check_failed', { default: 'Could not check for updates.' }) + " " + String(e));
     } finally {
       checking = false;

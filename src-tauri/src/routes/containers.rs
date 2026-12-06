@@ -193,3 +193,33 @@ pub async fn api_unpause_container(
         Err(e) => err(e.to_string()),
     }
 }
+
+#[derive(serde::Deserialize)]
+pub struct ContainerDiagnoseQuery {
+    #[serde(alias = "containerId", alias = "id")]
+    pub container_id: String,
+}
+
+pub async fn api_diagnose_container(
+    Query(q): Query<ContainerDiagnoseQuery>,
+) -> (StatusCode, Json<ApiResponse<crate::commands::container_diagnose::StoppedDiagnosis>>) {
+    match crate::commands::container_diagnose::diagnose_stopped_container(q.container_id).await {
+        Ok(diag) => ok(diag),
+        Err(e) => err(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct ImageNeedsQuery {
+    #[serde(alias = "imageName")]
+    pub image: String,
+}
+
+pub async fn api_inspect_image_needs(
+    Query(q): Query<ImageNeedsQuery>,
+) -> (StatusCode, Json<ApiResponse<crate::commands::image_needs::ImageNeedsReport>>) {
+    match crate::commands::image_needs::inspect_image_needs(q.image).await {
+        Ok(report) => ok(report),
+        Err(e) => err(e),
+    }
+}

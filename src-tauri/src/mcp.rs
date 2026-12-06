@@ -16,13 +16,14 @@ use tokio::io::{
 
 use crate::cli_engine::args::DEFAULT_A2A_SESSION_ID;
 use crate::cli_engine::handlers_infra::{
-    config_changes_to_json, parse_yaml_to_config_changes, resolve_compose_file_path,
+    config_changes_to_json, parse_inline_yaml_to_config_changes, resolve_compose_file_path,
 };
 use crate::cli_engine::handlers_ops::{fresh_scan_id, parse_sbom_format, run_sbom_export};
 use crate::commands::{
     agent_loop::{self, HeadlessChatRequest},
     ai_chat, colima, colima_config, compose, compose_autofix, compose_autofix_apply,
-    compose_diagnose, containers, k8s_cluster, knowledge_bank, kubernetes, lima, networks,
+    compose_diagnose, compose_intel, container_diagnose, containers, engine_migration,
+    image_needs, k8s_cluster, knowledge_bank, kubernetes, lima, local_domains, networks,
     resolution, security_catalog, security_history, security_rules, security_scan, volumes,
 };
 
@@ -727,6 +728,129 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
                 "required": ["page"]
             }
         }),
+        // 23
+        json!({
+            "name": "container_diagnose",
+            "description": "Deterministically diagnose why a stopped/exited container failed (< 5ms offline) with quick-fix actions and redacted log evidence.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "container_id": {
+                        "type": "string",
+                        "description": "Container ID or name to diagnose."
+                    }
+                },
+                "required": ["container_id"]
+            }
+        }),
+        // 24
+        json!({
+            "name": "image_inspect_needs",
+            "description": "Inspect a container image's entrypoint script and curated heuristics to predict required/recommended environment variables, exposed ports, and volumes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "image": {
+                        "type": "string",
+                        "description": "Container image reference (e.g. 'postgres:16', 'nginx:alpine')."
+                    }
+                },
+                "required": ["image"]
+            }
+        }),
+        // 25
+        json!({
+            "name": "local_domains_manage",
+            "description": "Manage the *.colima.localhost reverse proxy, step_aside port-yield state, active container routes, and constrained NameConstraints local Root CA.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["status", "list", "start", "stop", "refresh", "ca_status", "ca_init"],
+                        "description": "Local domains or constrained Root CA action."
+                    },
+                    "http_port": {
+                        "type": "integer",
+                        "description": "HTTP bind port when starting proxy (default: 8080)."
+                    },
+                    "https_port": {
+                        "type": "integer",
+                        "description": "HTTPS bind port when starting proxy with TLS (default: 8443)."
+                    },
+                    "tls_enabled": {
+                        "type": "boolean",
+                        "description": "Enable HTTPS listener using the local constrained Root CA."
+                    }
+                },
+                "required": ["action"]
+            }
+        }),
+        // 26
+        json!({
+            "name": "compose_stack_intel",
+            "description": "Inspect a Docker Compose stack to resolve service roles (database, cache, queue, proxy, etc.), tech badges, and dependency edges.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_name": {
+                        "type": "string",
+                        "description": "Docker Compose project name."
+                    },
+                    "config_files": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Paths to compose YAML files."
+                    }
+                },
+                "required": ["project_name"]
+            }
+        }),
+        // 27
+        json!({
+            "name": "engine_migration",
+            "description": "Detect external container engines (Docker Desktop, OrbStack, Podman, Rancher Desktop), inspect source images/volumes read-only, or preview/execute migration into Colima.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["detect", "inspect", "migrate"],
+                        "description": "Migration action to perform."
+                    },
+                    "socket_path": {
+                        "type": "string",
+                        "description": "External engine Unix socket path (required for inspect)."
+                    },
+                    "source_engine": {
+                        "type": "string",
+                        "enum": ["docker_desktop", "orb_stack", "podman", "rancher_desktop"],
+                        "description": "Source engine kind (required for migrate)."
+                    },
+                    "target_profile": {
+                        "type": "string",
+                        "default": "default",
+                        "description": "Target Colima profile name (defaults to 'default')."
+                    },
+                    "selected_images": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Image references to stream into Colima."
+                    },
+                    "selected_volumes": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Volume names to copy read-only with preserved uid/gid."
+                    },
+                    "dry_run": {
+                        "type": "boolean",
+                        "default": true,
+                        "description": "Preview planned migration steps without modifying Colima (defaults to true)."
+                    }
+                },
+                "required": ["action"]
+            }
+        }),
     ]
 }
 
@@ -917,6 +1041,16 @@ fn optional_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+fn optional_str_vec(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map_or_default(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
 }
 
 fn required_id_string(args: &Value, key: &str) -> Result<String, String> {
@@ -1269,7 +1403,7 @@ async fn try_proxy_tool(target: &DesktopApiTarget, name: &str, args: &Value) -> 
                 }
                 "preview" => {
                     let yaml = optional_str(args, "yaml").unwrap_or("");
-                    let changes = match parse_yaml_to_config_changes(yaml) {
+                    let changes = match parse_inline_yaml_to_config_changes(yaml) {
                         Ok(c) => c,
                         Err(e) => {
                             return ProxyOutcome::Completed {
@@ -1290,7 +1424,7 @@ async fn try_proxy_tool(target: &DesktopApiTarget, name: &str, args: &Value) -> 
                 }
                 "apply" if !restart => {
                     let yaml = optional_str(args, "yaml").unwrap_or("");
-                    let changes = match parse_yaml_to_config_changes(yaml) {
+                    let changes = match parse_inline_yaml_to_config_changes(yaml) {
                         Ok(c) => c,
                         Err(e) => {
                             return ProxyOutcome::Completed {
@@ -1440,6 +1574,140 @@ async fn try_proxy_tool(target: &DesktopApiTarget, name: &str, args: &Value) -> 
                     "toast": toast,
                 }));
             send_proxy_request(req, Duration::from_secs(5)).await
+        }
+        "container_diagnose" => {
+            let container_id = optional_str(args, "container_id").unwrap_or("");
+            let url = build_query_url(
+                base,
+                "/api/containers/diagnose",
+                &[("containerId", container_id)],
+            );
+            let req = target.client.get(url).header("Authorization", auth);
+            send_proxy_request(req, Duration::from_secs(15)).await
+        }
+        "image_inspect_needs" => {
+            let image = optional_str(args, "image").unwrap_or("");
+            let url = build_query_url(base, "/api/images/needs", &[("image", image)]);
+            let req = target.client.get(url).header("Authorization", auth);
+            send_proxy_request(req, Duration::from_secs(15)).await
+        }
+        "local_domains_manage" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+            match action {
+                "status" => {
+                    let req = target
+                        .client
+                        .get(format!("{base}/api/local-domains/status"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(10)).await
+                }
+                "list" => {
+                    let req = target
+                        .client
+                        .get(format!("{base}/api/local-domains"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                "start" => {
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/local-domains/start"))
+                        .header("Authorization", auth)
+                        .json(&json!({
+                            "httpPort": args.get("http_port").and_then(Value::as_u64),
+                            "httpsPort": args.get("https_port").and_then(Value::as_u64),
+                            "tlsEnabled": args.get("tls_enabled").and_then(Value::as_bool),
+                        }));
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                "stop" => {
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/local-domains/stop"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(10)).await
+                }
+                "refresh" => {
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/local-domains/refresh"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                "ca_status" => {
+                    let req = target
+                        .client
+                        .get(format!("{base}/api/local-domains/ca/status"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(10)).await
+                }
+                "ca_init" => {
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/local-domains/ca/init"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                _ => ProxyOutcome::Unavailable,
+            }
+        }
+        "compose_stack_intel" => {
+            let project_name = optional_str(args, "project_name").unwrap_or("");
+            let config_files = optional_str_vec(args, "config_files");
+            let req = target
+                .client
+                .post(format!("{base}/api/compose/intel"))
+                .header("Authorization", auth)
+                .json(&json!({
+                    "projectName": project_name,
+                    "configFiles": config_files,
+                }));
+            send_proxy_request(req, Duration::from_secs(20)).await
+        }
+        "engine_migration" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+            match action {
+                "detect" => {
+                    let req = target
+                        .client
+                        .get(format!("{base}/api/migration/engines"))
+                        .header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(15)).await
+                }
+                "inspect" => {
+                    let socket_path = optional_str(args, "socket_path").unwrap_or("");
+                    let url = build_query_url(
+                        base,
+                        "/api/migration/inspect",
+                        &[("socketPath", socket_path)],
+                    );
+                    let req = target.client.get(url).header("Authorization", auth);
+                    send_proxy_request(req, Duration::from_secs(20)).await
+                }
+                "migrate" => {
+                    let source_engine = optional_str(args, "source_engine").unwrap_or("");
+                    let target_profile = optional_str(args, "target_profile").unwrap_or("default");
+                    let selected_images = optional_str_vec(args, "selected_images");
+                    let selected_volumes = optional_str_vec(args, "selected_volumes");
+                    let dry_run = args
+                        .get("dry_run")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    let req = target
+                        .client
+                        .post(format!("{base}/api/migration/execute"))
+                        .header("Authorization", auth)
+                        .json(&json!({
+                            "source_engine": source_engine,
+                            "target_profile": target_profile,
+                            "selected_images": selected_images,
+                            "selected_volumes": selected_volumes,
+                            "dry_run": dry_run,
+                        }));
+                    send_proxy_request(req, Duration::from_secs(600)).await
+                }
+                _ => ProxyOutcome::Unavailable,
+            }
         }
         _ => ProxyOutcome::Unavailable,
     }
@@ -1627,6 +1895,60 @@ pub async fn execute_mcp_tool(name: &str, args: &Value) -> (String, bool) {
         "ui_navigate" => {
             if let Err(e) = required_str(args, "page") {
                 return (e, true);
+            }
+        }
+        "container_diagnose" => {
+            if let Err(e) = required_str(args, "container_id") {
+                return (e, true);
+            }
+        }
+        "image_inspect_needs" => {
+            if let Err(e) = required_str(args, "image") {
+                return (e, true);
+            }
+        }
+        "local_domains_manage" => {
+            let action = match required_str(args, "action") {
+                Ok(a) => a,
+                Err(e) => return (e, true),
+            };
+            if !matches!(
+                action,
+                "status" | "list" | "start" | "stop" | "refresh" | "ca_status" | "ca_init"
+            ) {
+                return (
+                    format!(
+                        "Invalid action '{action}'. Expected one of: status, list, start, stop, refresh, ca_status, ca_init."
+                    ),
+                    true,
+                );
+            }
+        }
+        "compose_stack_intel" => {
+            if let Err(e) = required_str(args, "project_name") {
+                return (e, true);
+            }
+        }
+        "engine_migration" => {
+            let action = match required_str(args, "action") {
+                Ok(a) => a,
+                Err(e) => return (e, true),
+            };
+            if !matches!(action, "detect" | "inspect" | "migrate") {
+                return (
+                    format!("Invalid action '{action}'. Expected one of: detect, inspect, migrate."),
+                    true,
+                );
+            }
+            if action == "inspect" {
+                if let Err(e) = required_str(args, "socket_path") {
+                    return (e, true);
+                }
+            }
+            if action == "migrate" {
+                if let Err(e) = required_str(args, "source_engine") {
+                    return (e, true);
+                }
             }
         }
         _ => return (format!("Unknown tool: {name}"), true),
@@ -1893,7 +2215,7 @@ async fn execute_direct_fallback(name: &str, args: &Value) -> Result<String, Str
                 }
                 "preview" => {
                     let yaml = required_str(args, "yaml")?;
-                    let changes = parse_yaml_to_config_changes(yaml)?;
+                    let changes = parse_inline_yaml_to_config_changes(yaml)?;
                     let diff = colima_config::preview_colima_config(profile, changes)
                         .await
                         .map_err(|e| e.to_string())?;
@@ -1905,7 +2227,7 @@ async fn execute_direct_fallback(name: &str, args: &Value) -> Result<String, Str
                         .get("restart")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    let changes = parse_yaml_to_config_changes(yaml)?;
+                    let changes = parse_inline_yaml_to_config_changes(yaml)?;
                     let expected_mtime = colima_config::get_colima_config(profile.clone())
                         .await
                         .ok()
@@ -2013,6 +2335,122 @@ async fn execute_direct_fallback(name: &str, args: &Value) -> Result<String, Str
             "ColimaUI Desktop is not running (or UI navigation endpoint is unavailable). Launch ColimaUI Desktop to navigate the UI."
                 .to_string(),
         ),
+        "container_diagnose" => {
+            let container_id = required_str(args, "container_id")?.to_string();
+            let diag = container_diagnose::diagnose_stopped_container(container_id).await?;
+            serde_json::to_string_pretty(&diag).map_err(|e| e.to_string())
+        }
+        "image_inspect_needs" => {
+            let image = required_str(args, "image")?.to_string();
+            let report = image_needs::inspect_image_needs(image).await?;
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+        }
+        "local_domains_manage" => {
+            let action = required_str(args, "action")?;
+            match action {
+                "status" => {
+                    let st = local_domains::get_local_domains_status()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    serde_json::to_string_pretty(&st).map_err(|e| e.to_string())
+                }
+                "list" => {
+                    let routes = local_domains::list_local_domains()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    serde_json::to_string_pretty(&routes).map_err(|e| e.to_string())
+                }
+                "start" => {
+                    let http_port = args
+                        .get("http_port")
+                        .and_then(Value::as_u64)
+                        .and_then(|p| u16::try_from(p).ok());
+                    let https_port = args
+                        .get("https_port")
+                        .and_then(Value::as_u64)
+                        .and_then(|p| u16::try_from(p).ok());
+                    let tls_enabled = args.get("tls_enabled").and_then(Value::as_bool);
+                    let st = local_domains::start_local_domains_proxy(
+                        http_port,
+                        https_port,
+                        tls_enabled,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    serde_json::to_string_pretty(&st).map_err(|e| e.to_string())
+                }
+                "stop" => {
+                    let st = local_domains::stop_local_domains_proxy()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    serde_json::to_string_pretty(&st).map_err(|e| e.to_string())
+                }
+                "refresh" => {
+                    let routes = local_domains::refresh_local_domains()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    serde_json::to_string_pretty(&routes).map_err(|e| e.to_string())
+                }
+                "ca_status" => {
+                    let ca = local_domains::get_local_ca_status()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    serde_json::to_string_pretty(&ca).map_err(|e| e.to_string())
+                }
+                "ca_init" => {
+                    let ca = local_domains::init_local_ca()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    serde_json::to_string_pretty(&ca).map_err(|e| e.to_string())
+                }
+                _ => Err(format!("Unsupported local_domains_manage action: {action}")),
+            }
+        }
+        "compose_stack_intel" => {
+            let project_name = required_str(args, "project_name")?.to_string();
+            let config_files = optional_str_vec(args, "config_files");
+            let intel =
+                compose_intel::inspect_compose_stack_intel(project_name, config_files).await?;
+            serde_json::to_string_pretty(&intel).map_err(|e| e.to_string())
+        }
+        "engine_migration" => {
+            let action = required_str(args, "action")?;
+            match action {
+                "detect" => {
+                    let engines = engine_migration::detect_external_engines().await?;
+                    serde_json::to_string_pretty(&engines).map_err(|e| e.to_string())
+                }
+                "inspect" => {
+                    let socket_path = required_str(args, "socket_path")?.to_string();
+                    let inv = engine_migration::inspect_engine_migration_source(socket_path).await?;
+                    serde_json::to_string_pretty(&inv).map_err(|e| e.to_string())
+                }
+                "migrate" => {
+                    let raw_engine = required_str(args, "source_engine")?;
+                    let source_engine =
+                        crate::cli_engine::handlers_kiri::parse_external_engine_kind(raw_engine)?;
+                    let target_profile = optional_str(args, "target_profile")
+                        .unwrap_or("default")
+                        .to_string();
+                    let selected_images = optional_str_vec(args, "selected_images");
+                    let selected_volumes = optional_str_vec(args, "selected_volumes");
+                    let dry_run = args
+                        .get("dry_run")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    let plan = engine_migration::MigrationPlan {
+                        source_engine,
+                        target_profile,
+                        selected_images,
+                        selected_volumes,
+                        dry_run,
+                    };
+                    let report = engine_migration::migrate_from_external_engine(plan).await?;
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+                }
+                _ => Err(format!("Unsupported engine_migration action: {action}")),
+            }
+        }
         _ => Err(format!("Unknown tool: {name}")),
     }
 }
@@ -2119,9 +2557,14 @@ mod tests {
             "kb_memories",
             "chat_sessions",
             "ui_navigate",
+            "container_diagnose",
+            "image_inspect_needs",
+            "local_domains_manage",
+            "compose_stack_intel",
+            "engine_migration",
         ];
 
-        assert_eq!(tools.len(), 22);
+        assert_eq!(tools.len(), 27);
         let actual_names: Vec<&str> = tools
             .iter()
             .map(|t| t["name"].as_str().expect("tool name string"))
@@ -2190,6 +2633,28 @@ mod tests {
 
         let (_, ui_missing_page) = execute_mcp_tool("ui_navigate", &json!({})).await;
         assert!(ui_missing_page);
+
+        let (_, diag_missing_id) = execute_mcp_tool("container_diagnose", &json!({})).await;
+        assert!(diag_missing_id);
+
+        let (_, needs_missing_img) = execute_mcp_tool("image_inspect_needs", &json!({})).await;
+        assert!(needs_missing_img);
+
+        let (needs_text, needs_err) =
+            execute_mcp_tool("image_inspect_needs", &json!({ "image": "postgres:16" })).await;
+        assert!(!needs_err, "unexpected error: {needs_text}");
+        assert!(needs_text.contains("POSTGRES_PASSWORD"));
+
+        let (_, ld_bad_action) =
+            execute_mcp_tool("local_domains_manage", &json!({ "action": "bogus" })).await;
+        assert!(ld_bad_action);
+
+        let (_, intel_missing) = execute_mcp_tool("compose_stack_intel", &json!({})).await;
+        assert!(intel_missing);
+
+        let (_, mig_missing) =
+            execute_mcp_tool("engine_migration", &json!({ "action": "inspect" })).await;
+        assert!(mig_missing);
     }
 
     #[tokio::test]

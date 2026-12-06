@@ -50,17 +50,48 @@ use crate::routes::kb::*;
 use crate::routes::misc::*;
 use crate::routes::resolution::*;
 
+/// Reject requests carrying a non-loopback `Host` header (DNS rebinding protection).
+async fn validate_host_header(
+    req: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> Result<axum::response::Response, axum::http::StatusCode> {
+    if let Some(host_val) = req.headers().get(axum::http::header::HOST) {
+        let host_str = host_val
+            .to_str()
+            .map_err(|_| axum::http::StatusCode::BAD_REQUEST)?;
+        let host_lower = host_str.trim().to_ascii_lowercase();
+        let host_only = if host_lower.starts_with('[') {
+            host_lower
+                .split(']')
+                .next()
+                .unwrap_or("")
+                .trim_start_matches('[')
+        } else {
+            host_lower.split(':').next().unwrap_or("")
+        };
+        if !matches!(host_only, "127.0.0.1" | "localhost" | "::1") {
+            return Err(axum::http::StatusCode::FORBIDDEN);
+        }
+    }
+    Ok(next.run(req).await)
+}
+
 /// Build the axum router with all API routes
 pub fn build_router() -> Router {
-    // Restrict CORS to localhost origins only (prevents CSRF from arbitrary websites)
+    // Restrict CORS to localhost origins only (prevents CSRF from arbitrary websites).
+    // Dev Vite port 1420 is only trusted in debug builds.
+    let mut allowed_origins: Vec<HeaderValue> = vec!["tauri://localhost".parse().unwrap()];
+    #[cfg(debug_assertions)]
+    {
+        allowed_origins.push("http://127.0.0.1:1420".parse().unwrap());
+        allowed_origins.push("http://localhost:1420".parse().unwrap());
+    }
+    for port in 11420u16..=11429 {
+        allowed_origins.push(format!("http://127.0.0.1:{port}").parse().unwrap());
+        allowed_origins.push(format!("http://localhost:{port}").parse().unwrap());
+    }
     let cors = CorsLayer::new()
-        .allow_origin([
-            "http://127.0.0.1:1420".parse::<HeaderValue>().unwrap(),
-            "http://localhost:1420".parse::<HeaderValue>().unwrap(),
-            "http://127.0.0.1:11420".parse::<HeaderValue>().unwrap(),
-            "http://localhost:11420".parse::<HeaderValue>().unwrap(),
-            "tauri://localhost".parse::<HeaderValue>().unwrap(),
-        ])
+        .allow_origin(allowed_origins)
         .allow_methods(tower_http::cors::Any)
         .allow_headers(tower_http::cors::Any);
 
@@ -113,7 +144,9 @@ pub fn build_router() -> Router {
         .route("/api/containers/rename", post(api_rename_container))
         .route("/api/containers/pause", post(api_pause_container))
         .route("/api/containers/unpause", post(api_unpause_container))
+        .route("/api/containers/diagnose", get(api_diagnose_container))
         .route("/api/images", get(api_list_images))
+        .route("/api/images/needs", get(api_inspect_image_needs))
         .route("/api/images/remove", post(api_remove_image))
         .route("/api/images/pull", post(api_pull_image))
         .route("/api/images/prune", post(api_prune_images))
@@ -208,6 +241,7 @@ pub fn build_router() -> Router {
         .route("/api/compose/start", post(api_compose_start))
         .route("/api/compose/logs", get(api_compose_logs))
         .route("/api/compose/ps", get(api_compose_ps))
+        .route("/api/compose/intel", post(api_compose_intel))
         .route("/api/compose/diagnose", post(api_compose_diagnose))
         .route("/api/compose/autofix/propose", post(api_compose_autofix_propose))
         .route("/api/compose/autofix/apply", post(api_compose_autofix_apply))
@@ -335,6 +369,53 @@ pub fn build_router() -> Router {
         // UI Remote Control Bridge
         .route("/api/ui/navigate", post(crate::routes::ui::api_ui_navigate))
         .route("/api/ui/state", get(crate::routes::ui::api_ui_state))
+        // Local Domains (*.colima.localhost) & Constrained Root CA
+        .route(
+            "/api/local-domains/status",
+            get(crate::routes::local_domains::api_local_domains_status),
+        )
+        .route(
+            "/api/local-domains",
+            get(crate::routes::local_domains::api_local_domains_list),
+        )
+        .route(
+            "/api/local-domains/start",
+            post(crate::routes::local_domains::api_local_domains_start),
+        )
+        .route(
+            "/api/local-domains/stop",
+            post(crate::routes::local_domains::api_local_domains_stop),
+        )
+        .route(
+            "/api/local-domains/refresh",
+            post(crate::routes::local_domains::api_local_domains_refresh),
+        )
+        .route(
+            "/api/local-domains/ca/status",
+            get(crate::routes::local_domains::api_local_ca_status),
+        )
+        .route(
+            "/api/local-domains/ca/init",
+            post(crate::routes::local_domains::api_local_ca_init),
+        )
+        .route(
+            "/api/local-domains/ca/install",
+            post(crate::routes::local_domains::api_local_ca_install),
+        )
+        .route(
+            "/api/local-domains/ca/uninstall",
+            post(crate::routes::local_domains::api_local_ca_uninstall),
+        )
+        // Engine Migration
+        .route(
+            "/api/migration/engines",
+            get(api_detect_external_engines),
+        )
+        .route(
+            "/api/migration/inspect",
+            get(api_inspect_migration_source),
+        )
+        .route("/api/migration/execute", post(api_execute_migration))
         // Native A2A v0.2.1 Protocol
         .route("/.well-known/agent.json", get(crate::routes::a2a::api_a2a_agent_card))
         .route("/a2a", post(crate::routes::a2a::api_a2a_rpc))
@@ -355,8 +436,13 @@ pub fn build_router() -> Router {
     // 0600), or a `#token=…` URL fragment in dev builds; see `auth`.
     let public_routes = Router::new().route("/api/health", get(api_health));
 
-    // Merge: public routes have no auth, protected routes require Bearer token
-    public_routes.merge(protected_routes).layer(cors)
+    // Merge: public routes have no auth, protected routes require Bearer token.
+    // Enforce loopback `Host` header (DNS rebinding guard) and explicit 10 MiB body limit.
+    public_routes
+        .merge(protected_routes)
+        .layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024))
+        .layer(middleware::from_fn(validate_host_header))
+        .layer(cors)
 }
 
 /// Start the HTTP API server on port 11420 using Tauri's tokio runtime.
@@ -867,5 +953,88 @@ mod tests {
             status_of("/api/ai/conversations?include_a2a=true", Some(&bearer)).await,
             StatusCode::OK
         );
+    }
+
+    #[tokio::test]
+    async fn kiri_p1_routes_require_bearer_auth_and_respond() {
+        for path in [
+            "/api/containers/diagnose?containerId=missing",
+            "/api/images/needs?image=postgres:16",
+            "/api/local-domains/status",
+            "/api/local-domains",
+            "/api/local-domains/ca/status",
+            "/api/migration/engines",
+            "/api/migration/inspect?socketPath=/nonexistent.sock",
+        ] {
+            assert_eq!(
+                status_of(path, None).await,
+                StatusCode::UNAUTHORIZED,
+                "unauthenticated GET {path} must fail"
+            );
+            assert_eq!(
+                status_of(path, Some("Bearer wrong-token")).await,
+                StatusCode::UNAUTHORIZED,
+                "wrong token GET {path} must fail"
+            );
+        }
+
+        for (path, body) in [
+            ("/api/compose/intel", r#"{"projectName":"demo","configFiles":[]}"#),
+            ("/api/local-domains/start", r#"{"httpPort":8080}"#),
+            ("/api/local-domains/stop", "{}"),
+            ("/api/local-domains/refresh", "{}"),
+            ("/api/local-domains/ca/init", "{}"),
+            ("/api/local-domains/ca/install", "{}"),
+            ("/api/local-domains/ca/uninstall", "{}"),
+            (
+                "/api/migration/execute",
+                r#"{"source_engine":"docker_desktop","target_profile":"default","selected_images":[],"selected_volumes":[],"dry_run":true}"#,
+            ),
+        ] {
+            let res = build_router()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(path)
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::UNAUTHORIZED,
+                "unauthenticated POST {path} must fail"
+            );
+        }
+
+        let bearer = format!("Bearer {}", get_api_token());
+        assert_eq!(
+            status_of("/api/images/needs?image=postgres:16", Some(&bearer)).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            status_of("/api/local-domains/status", Some(&bearer)).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            status_of("/api/local-domains/ca/status", Some(&bearer)).await,
+            StatusCode::OK
+        );
+
+        let intel_res = build_router()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/compose/intel")
+                    .header("authorization", &bearer)
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"projectName":"demo","configFiles":[]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(intel_res.status(), StatusCode::OK);
     }
 }

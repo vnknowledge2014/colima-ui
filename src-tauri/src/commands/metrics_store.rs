@@ -74,6 +74,9 @@ static ACCEPTED_BATCHES: AtomicU64 = AtomicU64::new(0);
 static SKIPPED_BATCHES: AtomicU64 = AtomicU64::new(0);
 
 pub fn db_path() -> PathBuf {
+    if crate::path_util::is_test_environment() {
+        return std::env::temp_dir().join(format!("cui_test_metrics_{}.db", std::process::id()));
+    }
     crate::path_util::app_data_dir().join("metrics.db")
 }
 
@@ -84,15 +87,17 @@ pub fn db_path() -> PathBuf {
 /// the writer's transaction — WAL exists precisely so that is unnecessary.
 fn open(path: &std::path::Path) -> Result<Connection, String> {
     if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        let _ = crate::path_util::ensure_private_dir(dir);
     }
     let conn = Connection::open(path).map_err(|e| format!("Cannot open metrics.db: {e}"))?;
+    crate::path_util::set_private_file_permissions(path);
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
          PRAGMA busy_timeout=5000;",
     )
     .map_err(|e| format!("Cannot configure metrics.db: {e}"))?;
+    crate::path_util::set_private_file_permissions(path);
     Ok(conn)
 }
 

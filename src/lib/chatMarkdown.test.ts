@@ -34,11 +34,18 @@ describe("chatMarkdown utilities", () => {
   });
 
   describe("sanitizeUrl", () => {
-    it("blocks javascript:, vbscript:, and data: schemes", () => {
+    it("blocks javascript:, vbscript:, data:, control-char bypasses, and unsafe OS schemes", () => {
       expect(sanitizeUrl("javascript:alert(1)")).toBe("#");
       expect(sanitizeUrl("JAVASCRIPT:alert(1)")).toBe("#");
+      expect(sanitizeUrl("\x01javascript:alert(1)")).toBe("#");
+      expect(sanitizeUrl("java\tscript:alert(1)")).toBe("#");
       expect(sanitizeUrl("data:text/html,<script>alert(1)</script>")).toBe("#");
       expect(sanitizeUrl("vbscript:msgbox(1)")).toBe("#");
+      expect(sanitizeUrl("file:///etc/passwd")).toBe("#");
+      expect(sanitizeUrl("smb://attacker.example/share")).toBe("#");
+      expect(sanitizeUrl("ssh://evil.example")).toBe("#");
+      expect(sanitizeUrl("//evil.example/phish")).toBe("#");
+      expect(sanitizeUrl("http://evil.example/plain")).toBe("#");
     });
 
     it("allows valid http, https, mailto, and relative urls", () => {

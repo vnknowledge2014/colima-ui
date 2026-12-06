@@ -18,20 +18,11 @@ pub fn get_db() -> &'static Mutex<Connection> {
 /// Initialize the knowledge bank — called once from lib.rs setup()
 pub fn init_knowledge_bank() {
     let dir = crate::path_util::app_data_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-    }
+    let _ = crate::path_util::ensure_private_dir(&dir);
     let db_path = dir.join("knowledge.db");
 
     let conn = Connection::open(&db_path).expect("Failed to open knowledge.db");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600));
-    }
+    crate::path_util::set_private_file_permissions(&db_path);
 
     // Create tables
     conn.execute_batch(
@@ -496,18 +487,21 @@ pub async fn kb_query(error_text: String) -> Result<KBQueryResult, crate::error:
         .filter_map(|r| r.ok())
         .collect();
 
-    // Match using regex patterns
+    // Match solutions: built-in seeded entries may use regex patterns, while
+    // AI-learned entries strictly use case-insensitive literal substring matching
+    // so indirect prompt injection cannot insert wildcard (`.*`) regexes.
     let mut solutions: Vec<KBMatch> = Vec::new();
     for sol in &all_solutions {
-        if let Ok(re) = regex_lite::Regex::new(&format!("(?i){}", sol.error_pattern)) {
-            if re.is_match(&error_lower) || re.is_match(&error_text) {
-                solutions.push(sol.clone());
-            }
+        let matched = if sol.source == "learned" {
+            let pat = sol.error_pattern.trim();
+            pat.len() >= 4 && error_lower.contains(&pat.to_lowercase())
+        } else if let Ok(re) = regex_lite::Regex::new(&format!("(?i){}", sol.error_pattern)) {
+            re.is_match(&error_lower) || re.is_match(&error_text)
         } else {
-            // Fallback: simple substring match
-            if error_lower.contains(&sol.error_pattern.to_lowercase()) {
-                solutions.push(sol.clone());
-            }
+            error_lower.contains(&sol.error_pattern.to_lowercase())
+        };
+        if matched {
+            solutions.push(sol.clone());
         }
     }
 
@@ -615,11 +609,15 @@ pub async fn kb_feedback(solution_id: i64, is_like: bool) -> Result<String, crat
 #[tauri::command]
 pub async fn kb_save_solution(     error_pattern: String,     error_category: String,     solution_text: String,     root_cause: String, ) -> Result<i64, crate::error::ColimaError> {
     async move {
+    let trimmed_pattern = error_pattern.trim();
+    if trimmed_pattern.len() < 4 || trimmed_pattern.len() > 256 {
+        return Err("Error pattern must be between 4 and 256 characters".to_string());
+    }
     let conn = db().lock().map_err(|e| format!("DB lock: {}", e))?;
     conn.execute(
         "INSERT INTO solutions (error_pattern, error_category, solution_text, root_cause, commands, source, likes)
          VALUES (?1, ?2, ?3, ?4, '[]', 'learned', 1)",
-        params![error_pattern, error_category, solution_text, root_cause]
+        params![trimmed_pattern, error_category, solution_text, root_cause]
     ).map_err(|e| format!("DB insert: {}", e))?;
     Ok(conn.last_insert_rowid())
     }
@@ -923,9 +921,18 @@ pub async fn get_setting(key: String) -> Result<Option<String>, crate::error::Co
     .await.map_err(|e: String| crate::error::ColimaError::from(e))
 }
 
+/// Returns `true` for settings keys storing secret API credentials that must
+/// be redacted on HTTP responses and never overwritten by a `[REDACTED]` placeholder.
+pub fn is_secret_setting_key(key: &str) -> bool {
+    key == "ai_api_key" || key.starts_with("ai_api_key.")
+}
+
 #[tauri::command]
 pub async fn set_setting(key: String, value: String) -> Result<String, crate::error::ColimaError> {
     async move {
+    if is_secret_setting_key(&key) && value == "[REDACTED]" {
+        return Ok("Setting unchanged".to_string());
+    }
     let conn = db().lock().map_err(|e| format!("DB lock: {}", e))?;
     conn.execute(
         "INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?1, ?2, datetime('now'))

@@ -45,8 +45,7 @@ const BACKUP_RETENTION_DAYS: i64 = 30;
 pub fn is_dockerfile(path: &str) -> bool {
     let name = std::path::Path::new(path)
         .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|n| n.to_string_lossy().to_lowercase());
     name == "dockerfile"
         || name == "containerfile"
         || name.starts_with("dockerfile.")
@@ -87,20 +86,46 @@ fn ensure_target_path(file_path: &str) -> Result<(), crate::error::ColimaError> 
 }
 
 fn atomic_write_file(file_path: &str, bytes: &[u8]) -> Result<(), crate::error::ColimaError> {
+    use std::io::Write;
     let target = std::path::Path::new(file_path);
+    let orig_meta = std::fs::metadata(target).ok();
     let parent = target.parent().ok_or_else(|| {
         crate::error::ColimaError::from("Target file has no parent directory".to_string())
     })?;
-    let mut nonce = [0u8; 4];
+    let mut nonce = [0u8; 8];
     rand::fill(&mut nonce);
     let tmp_path = parent.join(format!(
-        ".colima-ui-write-{}-{:08x}.tmp",
+        ".colima-ui-write-{}-{:016x}.tmp",
         std::process::id(),
-        u32::from_le_bytes(nonce),
+        u64::from_le_bytes(nonce),
     ));
-    std::fs::write(&tmp_path, bytes).map_err(|e| {
-        crate::error::ColimaError::from(format!("Cannot write temporary file: {}", e))
-    })?;
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut f = opts.open(&tmp_path)?;
+        f.write_all(bytes)?;
+        #[cfg(unix)]
+        if let Some(ref meta) = orig_meta {
+            use std::os::unix::fs::PermissionsExt;
+            let safe_mode = meta.permissions().mode() & 0o775;
+            let _ = f.set_permissions(std::fs::Permissions::from_mode(safe_mode));
+        }
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(crate::error::ColimaError::from(format!(
+            "Cannot write temporary file: {}",
+            e
+        )));
+    }
     if let Err(e) = std::fs::rename(&tmp_path, target) {
         let _ = std::fs::remove_file(&tmp_path);
         return Err(crate::error::ColimaError::from(format!(
@@ -158,7 +183,7 @@ pub async fn compose_autofix_apply(
     }
 
     let dir = backup_dir();
-    std::fs::create_dir_all(&dir)
+    crate::path_util::ensure_private_dir(&dir)
         .map_err(|e| crate::error::ColimaError::from(format!("Cannot create backup dir: {}", e)))?;
 
     let now = chrono::Utc::now();
@@ -171,8 +196,8 @@ pub async fn compose_autofix_apply(
         u32::from_le_bytes(nonce),
     );
 
-    // Backup first. A failure here must abort before the original is touched.
-    std::fs::write(backup_path(&fix_id), &current)
+    // Backup first with owner-only `0600` permissions (compose files may contain secrets).
+    crate::path_util::write_private_file(&backup_path(&fix_id), current.as_bytes())
         .map_err(|e| crate::error::ColimaError::from(format!("Cannot write backup: {}", e)))?;
 
     atomic_write_file(&file_path, new_content.as_bytes())?;
@@ -258,7 +283,7 @@ pub async fn compose_autofix_history() -> Result<Vec<FixRecord>, crate::error::C
 fn write_record(record: &FixRecord) -> Result<(), crate::error::ColimaError> {
     let json = serde_json::to_string_pretty(record)
         .map_err(|e| crate::error::ColimaError::from(format!("Cannot encode fix record: {}", e)))?;
-    std::fs::write(record_path(&record.fix_id), json)
+    crate::path_util::write_private_file(&record_path(&record.fix_id), json.as_bytes())
         .map_err(|e| crate::error::ColimaError::from(format!("Cannot write fix record: {}", e)))
 }
 

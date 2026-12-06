@@ -91,7 +91,7 @@ impl StartConfig {
     }
 }
 
-fn colima_cmd() -> Command {
+pub(crate) fn colima_cmd() -> Command {
     let resolved = crate::path_util::resolve_binary("colima");
     let mut cmd = Command::new(&resolved);
     crate::path_util::apply_path_to_cmd(&mut cmd);
@@ -156,6 +156,61 @@ pub async fn start_instance(mut config: StartConfig) -> Result<String, crate::er
         }
 
         if is_first_start {
+            const VALID_RUNTIMES: &[&str] = &["docker", "containerd", "incus"];
+            const VALID_VM_TYPES: &[&str] = &["qemu", "vz", "krunkit"];
+            const VALID_MOUNT_TYPES: &[&str] = &["sshfs", "9p", "virtiofs"];
+            const VALID_ARCHES: &[&str] = &["aarch64", "x86_64", "host"];
+
+            if !config.runtime.is_empty() && !VALID_RUNTIMES.contains(&config.runtime.as_str()) {
+                return Err(crate::error::ColimaError::validation(format!(
+                    "Invalid runtime: {:?}",
+                    config.runtime
+                )));
+            }
+            if !config.vm_type.is_empty() && !VALID_VM_TYPES.contains(&config.vm_type.as_str()) {
+                return Err(crate::error::ColimaError::validation(format!(
+                    "Invalid vm_type: {:?}",
+                    config.vm_type
+                )));
+            }
+            if !config.mount_type.is_empty()
+                && !VALID_MOUNT_TYPES.contains(&config.mount_type.as_str())
+            {
+                return Err(crate::error::ColimaError::validation(format!(
+                    "Invalid mount_type: {:?}",
+                    config.mount_type
+                )));
+            }
+            if !config.arch.is_empty() && !VALID_ARCHES.contains(&config.arch.as_str()) {
+                return Err(crate::error::ColimaError::validation(format!(
+                    "Invalid arch: {:?}",
+                    config.arch
+                )));
+            }
+            for mount in &config.mounts {
+                crate::validation::validate_bind_mount_spec(mount)
+                    .map_err(crate::error::ColimaError::validation)?;
+            }
+            for dns in &config.dns {
+                if dns.parse::<std::net::IpAddr>().is_err() {
+                    return Err(crate::error::ColimaError::validation(format!(
+                        "Invalid DNS IP address: {:?}",
+                        dns
+                    )));
+                }
+            }
+            if !config.kubernetes_version.is_empty()
+                && (config.kubernetes_version.starts_with('-')
+                    || !config.kubernetes_version.chars().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '_' | '-')
+                    }))
+            {
+                return Err(crate::error::ColimaError::validation(format!(
+                    "Invalid kubernetes_version: {:?}",
+                    config.kubernetes_version
+                )));
+            }
+
             args.push("--runtime".to_string());
             args.push(config.runtime);
 
@@ -211,7 +266,7 @@ pub async fn start_instance(mut config: StartConfig) -> Result<String, crate::er
         let output = colima_cmd()
             .args(&args_ref)
             .output()
-            .map_err(|e| format!("Failed to start colima: {}", e))?;
+            .map_err(|e| crate::error::ColimaError::internal(format!("Failed to start colima: {}", e)))?;
 
         if !output.status.success() {
             // Carries the command and exit code, not just the message, so the
@@ -262,7 +317,7 @@ pub async fn start_instance_cli(profile: String) -> Result<String, crate::error:
         let output = colima_cmd()
             .args(&args_ref)
             .output()
-            .map_err(|e| format!("Failed to start colima: {}", e))?;
+            .map_err(|e| crate::error::ColimaError::internal(format!("Failed to start colima: {}", e)))?;
 
         if !output.status.success() {
             return Err(crate::helpers::error_from_output(&display, &output));
@@ -714,15 +769,21 @@ pub async fn create_worker_node(master_profile: String, worker_profile: String, 
         if master_ip.is_empty() {
             return Err(format!("Could not find master node '{}' or its IP address", master_profile));
         }
+        if master_ip.parse::<std::net::IpAddr>().is_err() {
+            return Err(format!("Master node '{}' returned an invalid IP address", master_profile));
+        }
 
         // 2. Get Master Token
-        let token_output = std::process::Command::new(crate::path_util::resolve_binary("colima"))
+        let token_output = colima_cmd()
             .args(["ssh", "-p", &master_profile, "--", "sudo", "cat", "/var/lib/rancher/k3s/server/node-token"])
             .output()
             .map_err(|e| format!("Failed to get node token: {}", e))?;
         let token = String::from_utf8_lossy(&token_output.stdout).trim().to_string();
         if token.is_empty() {
             return Err("Failed to retrieve node token from master. Is kubernetes enabled?".to_string());
+        }
+        if token.starts_with('-') || token.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err("Retrieved k3s node token has invalid format".to_string());
         }
 
         // 3. Start Worker Node

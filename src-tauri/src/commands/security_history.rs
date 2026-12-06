@@ -61,6 +61,9 @@ pub struct ScanRun {
 const RUNS_PER_DIGEST: usize = 50;
 
 pub fn db_path() -> PathBuf {
+    if crate::path_util::is_test_environment() {
+        return std::env::temp_dir().join(format!("cui_test_security_{}.db", std::process::id()));
+    }
     crate::path_util::app_data_dir().join("security.db")
 }
 
@@ -71,15 +74,17 @@ pub fn db_path() -> PathBuf {
 /// it, and WAL exists so that is unnecessary.
 fn open(path: &std::path::Path) -> Result<Connection, String> {
     if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        let _ = crate::path_util::ensure_private_dir(dir);
     }
     let conn = Connection::open(path).map_err(|e| format!("Cannot open security.db: {e}"))?;
+    crate::path_util::set_private_file_permissions(path);
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
          PRAGMA busy_timeout=5000;",
     )
     .map_err(|e| format!("Cannot configure security.db: {e}"))?;
+    crate::path_util::set_private_file_permissions(path);
     create_schema(&conn)?;
     Ok(conn)
 }

@@ -1,13 +1,31 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { dockerApi, sysMethods, type DockerContainer } from "../lib/api";
+  import {
+    dockerApi,
+    sysMethods,
+    type DockerContainer,
+    type StoppedDiagnosis,
+    type QuickFixAction,
+    type ImageNeedsReport,
+  } from "../lib/api";
   import { globalToast } from "../lib/globalToast";
   import { reportError } from "../lib/errorReporter";
   import { t } from "../lib/i18n.svelte";
   import * as Icons from "../components/Icons.svelte";
   import { viewInTopology, consumeFocus } from "../lib/topology-link";
 
-  import { dockerState, openTerminalSession, setEventCooldown, clearEventCooldown } from "../store.svelte";
+  import {
+    dockerState,
+    uiState,
+    openSettingsSection,
+    openTerminalSession,
+    setEventCooldown,
+    clearEventCooldown,
+  } from "../store.svelte";
+  import { aiState, pushAiMessage } from "../store/ai.svelte";
+  import { newId } from "../lib/ids";
+  import WhyStoppedCard from "../components/containers/WhyStoppedCard.svelte";
+  import ImageNeedsFields from "../components/containers/ImageNeedsFields.svelte";
   import { getCurrentPresetForInstance, getContainerPresetMap, PRESET_LABELS, PRESET_COLORS } from "../lib/presetStateManager";
   import { refreshManual } from "../lib/dataPoller";
   import { blockingCapability, capabilityNotice } from "../store/capabilities.svelte";
@@ -387,15 +405,214 @@
   let runDetach = $state(true);
   let runRemove = $state(false);
   let runLoading = $state(false);
+  let imageNeedsReport = $state<ImageNeedsReport | null>(null);
+  let imageNeedsLoading = $state(false);
+  let imageNeedsEnv = $state<Record<string, string>>({});
+
+  let stoppedDiagnosis = $state<StoppedDiagnosis | null>(null);
+  let diagnosisLoading = $state(false);
+  let lastDiagnosedId = "";
+
+  function upsertEnvLine(rawEnv: string, key: string, value: string): string {
+    const lines = rawEnv
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const prefix = `${key}=`;
+    const filtered = lines.filter((l) => !l.startsWith(prefix));
+    if (value.length > 0) {
+      filtered.push(`${key}=${value}`);
+    }
+    return filtered.join("\n");
+  }
+
+  function handleImageNeedEnvChange(key: string, value: string) {
+    imageNeedsEnv = { ...imageNeedsEnv, [key]: value };
+    runEnv = upsertEnvLine(runEnv, key, value);
+  }
+
+  function handleImageNeedAddPort(portMapping: string) {
+    const lines = runPorts
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!lines.includes(portMapping)) {
+      runPorts = [...lines, portMapping].join("\n");
+    }
+  }
+
+  function handleImageNeedAddVolume(volPath: string) {
+    const lines = runVols
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const entry = volPath.includes(":") ? volPath : `colima-data:${volPath}`;
+    if (!lines.some((l) => l === volPath || l.endsWith(`:${volPath}`))) {
+      runVols = [...lines, entry].join("\n");
+    }
+  }
+
+  $effect(() => {
+    if (!showRunModal) {
+      imageNeedsReport = null;
+      imageNeedsLoading = false;
+      return;
+    }
+    const image = runImage.trim();
+    if (!image) {
+      imageNeedsReport = null;
+      imageNeedsLoading = false;
+      return;
+    }
+    const inspectFn = dockerApi.inspectImageNeeds;
+    if (typeof inspectFn !== "function") return;
+    imageNeedsLoading = true;
+    const timer = setTimeout(() => {
+      inspectFn(image)
+        .then((res) => {
+          if (showRunModal && runImage.trim() === image) {
+            imageNeedsReport = res;
+          }
+        })
+        .catch(() => {
+          if (showRunModal && runImage.trim() === image) {
+            imageNeedsReport = null;
+          }
+        })
+        .finally(() => {
+          if (runImage.trim() === image) {
+            imageNeedsLoading = false;
+          }
+        });
+    }, 220);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    const current = selectedContainer;
+    if (!current || current.State === "running") {
+      stoppedDiagnosis = null;
+      diagnosisLoading = false;
+      lastDiagnosedId = "";
+      return;
+    }
+    if (lastDiagnosedId === current.Id) return;
+    lastDiagnosedId = current.Id;
+    const diagnoseFn = dockerApi.diagnoseStoppedContainer;
+    if (typeof diagnoseFn !== "function") return;
+    diagnosisLoading = true;
+    diagnoseFn(current.Id)
+      .then((diag) => {
+        if (selectedContainer?.Id === current.Id) {
+          stoppedDiagnosis = diag;
+        }
+      })
+      .catch(() => {
+        if (selectedContainer?.Id === current.Id) {
+          stoppedDiagnosis = null;
+        }
+      })
+      .finally(() => {
+        if (selectedContainer?.Id === current.Id) {
+          diagnosisLoading = false;
+        }
+      });
+  });
+
+  function handleApplyDiagnosisFix(fix: QuickFixAction, generatedSecret?: string) {
+    const current = selectedContainer;
+    if (fix.kind === "viewFullLogs") {
+      detailTab = "logs";
+      return;
+    }
+    if (fix.kind === "askAiAgent") {
+      if (stoppedDiagnosis) handleAskDiagnosisAi(stoppedDiagnosis);
+      return;
+    }
+    if (fix.kind === "increaseMemory") {
+      selectedContainerId = null;
+      openSettingsSection("colima-config");
+      globalToast("info", fix.currentHint);
+      return;
+    }
+    if (fix.kind === "fixPermissions") {
+      detailTab = "logs";
+      globalToast("info", fix.pathHint);
+      return;
+    }
+    if (!current) return;
+    if (fix.kind === "addEnvVar") {
+      const value = generatedSecret ?? fix.suggestedValue ?? "";
+      runImage = current.Image;
+      runName = `${current.Names.replace(/^\//, "")}-fixed`;
+      runEnv = upsertEnvLine(runEnv, fix.key, value);
+      if (value) {
+        imageNeedsEnv = { ...imageNeedsEnv, [fix.key]: value };
+      }
+      selectedContainerId = null;
+      showRunModal = true;
+      globalToast(
+        "info",
+        t("containers.why_stopped.prefilled_fix", {
+          default: "Prefilled {key} in Run Container",
+          key: fix.key,
+        }),
+      );
+      return;
+    }
+    if (fix.kind === "remapPort") {
+      runImage = current.Image;
+      runName = `${current.Names.replace(/^\//, "")}-fixed`;
+      handleImageNeedAddPort(`${fix.suggestedHostPort}:${fix.containerPort}`);
+      selectedContainerId = null;
+      showRunModal = true;
+      globalToast(
+        "info",
+        t("containers.why_stopped.prefilled_port", {
+          default: "Prefilled port {port} in Run Container",
+          port: fix.suggestedHostPort,
+        }),
+      );
+      return;
+    }
+    if (fix.kind === "switchPlatform") {
+      runImage = current.Image;
+      runName = `${current.Names.replace(/^\//, "")}-fixed`;
+      selectedContainerId = null;
+      showRunModal = true;
+      globalToast(
+        "info",
+        t("containers.why_stopped.switch_platform_hint", {
+          default: "Recommended platform: {platform}",
+          platform: fix.suggestedPlatform,
+        }),
+      );
+    }
+  }
+
+  function handleAskDiagnosisAi(diagnosis: StoppedDiagnosis) {
+    uiState.aiPanelOpen = true;
+    aiState.isOpen = true;
+    void pushAiMessage({
+      id: newId(),
+      role: "system",
+      content: `Container diagnosis (${diagnosis.cause}, exit ${diagnosis.exitCode}): ${diagnosis.title} — ${diagnosis.summary}${diagnosis.evidenceLine ? `\nEvidence: ${diagnosis.evidenceLine}` : ""}`,
+    });
+  }
 
   async function handleRun() {
     if (!runImage.trim()) return;
     runLoading = true;
     try {
       const p = runPorts.split("\n").map(s => s.trim()).filter(Boolean);
-      const e = runEnv.split("\n").map(s => s.trim()).filter(Boolean);
+      const eLines = runEnv.split("\n").map(s => s.trim()).filter(Boolean);
+      for (const [k, v] of Object.entries(imageNeedsEnv)) {
+        if (v && !eLines.some((line) => line.startsWith(`${k}=`))) {
+          eLines.push(`${k}=${v}`);
+        }
+      }
       const v = runVols.split("\n").map(s => s.trim()).filter(Boolean);
-      await dockerApi.runContainer(runImage.trim(), runName.trim(), p, e, v, runDetach, runRemove);
+      await dockerApi.runContainer(runImage.trim(), runName.trim(), p, eLines, v, runDetach, runRemove);
       globalToast("success", "Container started!");
       showRunModal = false;
       refreshContainers();
@@ -706,6 +923,14 @@
       <div class="modal-header"><h2 class="modal-title">Run Container</h2></div>
       <div style="display: flex; flex-direction: column; gap: 12px;">
         <input class="input" bind:value={runImage} placeholder="Image (e.g. nginx:latest) *" />
+        <ImageNeedsFields
+          report={imageNeedsReport}
+          loading={imageNeedsLoading}
+          envValues={imageNeedsEnv}
+          onEnvChange={handleImageNeedEnvChange}
+          onAddPort={handleImageNeedAddPort}
+          onAddVolume={handleImageNeedAddVolume}
+        />
         <input class="input" bind:value={runName} placeholder="Container Name (optional)" />
         <textarea class="input" bind:value={runPorts} placeholder="Ports (host:container, one per line)" style="min-height: 50px;"></textarea>
         <textarea class="input" bind:value={runEnv} placeholder="Environment Variables (KEY=VALUE, one per line)" style="min-height: 50px;"></textarea>
@@ -759,6 +984,14 @@
       </div>
 
       {#if detailTab === "overview"}
+        {#if !isRunning}
+          <WhyStoppedCard
+            diagnosis={stoppedDiagnosis}
+            loading={diagnosisLoading}
+            onApplyFix={handleApplyDiagnosisFix}
+            onAskAi={handleAskDiagnosisAi}
+          />
+        {/if}
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
           <div><span style="font-size: var(--text-xs); color: var(--text-muted);">Status</span><div style="font-size: var(--text-sm);">{selectedContainer.Status}</div></div>
           <div><span style="font-size: var(--text-xs); color: var(--text-muted);">Created</span><div style="font-size: var(--text-sm);">{selectedContainer.CreatedAt}</div></div>

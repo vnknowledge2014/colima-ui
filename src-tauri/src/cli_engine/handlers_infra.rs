@@ -61,7 +61,8 @@ pub(crate) fn config_changes_to_json(c: &colima_config::ConfigChanges) -> Value 
     Value::Object(map)
 }
 
-/// Read inline string or `@file` content.
+/// Read inline string or `@file` content (bounded to 1 MiB, regular file only).
+/// Used only by local CLI commands (`cui`), never by MCP tools.
 pub(crate) fn read_inline_or_file(raw_or_at_file: &str) -> Result<String, String> {
     let trimmed = raw_or_at_file.trim();
     if let Some(file_path) = trimmed.strip_prefix('@') {
@@ -69,10 +70,32 @@ pub(crate) fn read_inline_or_file(raw_or_at_file: &str) -> Result<String, String
         if p.is_empty() {
             return Err("Empty file path after '@'".to_string());
         }
-        fs::read_to_string(p).map_err(|e| format!("Failed to read '{p}': {e}"))
+        crate::instance_reader::read_bounded_file(
+            Path::new(p),
+            crate::instance_reader::MAX_CONFIG_FILE_BYTES,
+        )
+        .map_err(|e| format!("Failed to read '{p}': {e}"))
     } else {
         Ok(raw_or_at_file.to_string())
     }
+}
+
+/// Parse strictly inline YAML/JSON (no `@file` indirection, max 256 KiB) into
+/// `colima_config::ConfigChanges`. Used by MCP tools so untrusted callers cannot
+/// trigger arbitrary host file reads via `@/path`.
+pub(crate) fn parse_inline_yaml_to_config_changes(
+    content: &str,
+) -> Result<colima_config::ConfigChanges, String> {
+    if content.len() > 256 * 1024 {
+        return Err("Configuration YAML exceeds 256 KiB limit".to_string());
+    }
+    if content.trim().is_empty() {
+        return Err("Configuration YAML must not be empty".to_string());
+    }
+    if content.trim_start().starts_with('@') {
+        return Err("Inline YAML expected; '@file' paths are not permitted over MCP".to_string());
+    }
+    parse_yaml_content_to_config_changes(content)
 }
 
 /// Parse inline YAML/JSON or `@file` into `colima_config::ConfigChanges`, supporting
@@ -82,11 +105,17 @@ pub(crate) fn parse_yaml_to_config_changes(
     raw_or_at_file: &str,
 ) -> Result<colima_config::ConfigChanges, String> {
     let content = read_inline_or_file(raw_or_at_file)?;
+    parse_yaml_content_to_config_changes(&content)
+}
+
+fn parse_yaml_content_to_config_changes(
+    content: &str,
+) -> Result<colima_config::ConfigChanges, String> {
     if content.trim().is_empty() {
         return Err("Configuration YAML must not be empty".to_string());
     }
 
-    let doc: Value = serde_yml::from_str(&content)
+    let doc: Value = serde_norway::from_str(content)
         .map_err(|e| format!("Invalid YAML/JSON configuration: {e}"))?;
     let Some(obj) = doc.as_object() else {
         return Err("Configuration YAML must be a key-value mapping".to_string());
@@ -1200,6 +1229,9 @@ pub async fn handle_container(
             emit_message(&out, use_json);
             Ok(())
         }
+        ContainerCommand::Diagnose { id } => {
+            super::handlers_kiri::handle_container_diagnose(id, client, use_json).await
+        }
         ContainerCommand::Passthrough(args) => ContainerService::auto_detect()
             .passthrough(&args)
             .await
@@ -1478,6 +1510,9 @@ pub async fn handle_image(
                 use_json,
             );
             Ok(())
+        }
+        ImageCommand::Needs { image } => {
+            super::handlers_kiri::handle_image_needs(image, client, use_json).await
         }
     }
 }
@@ -1995,12 +2030,11 @@ pub async fn handle_compose(
                 .get("declaredRemovals")
                 .or_else(|| patch.get("declared_removals"))
                 .and_then(Value::as_array)
-                .map(|arr| {
+                .map_or_default(|arr| {
                     arr.iter()
                         .filter_map(|v| v.as_str().map(str::to_string))
                         .collect()
-                })
-                .unwrap_or_default();
+                });
 
             let val = if let Some(c) = client {
                 let body = json!({

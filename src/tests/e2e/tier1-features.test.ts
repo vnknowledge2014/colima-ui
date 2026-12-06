@@ -67,7 +67,7 @@ describe('Tier 1: Feature Coverage (PROJECT.md 20 Features in Isolation)', () =>
 
     it('1.4: safely parses ~/.colima-ui/plugins.yaml via home_dir option', () => {
       expect(systemRs).toContain('.join(".colima-ui").join("plugins.yaml")');
-      expect(systemRs).toContain('serde_yml::from_str::<PluginsConfig>');
+      expect(systemRs).toContain('serde_norway::from_str::<PluginsConfig>');
     });
 
     it('1.5: unit test test_build_app_context_from_dir_deterministic_loading is present', () => {

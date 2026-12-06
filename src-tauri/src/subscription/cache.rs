@@ -16,7 +16,6 @@
 //! affects only the local machine, matching the "polite fence, not DRM"
 //! position the project already took for license keys.
 
-use std::io::Write;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -101,24 +100,16 @@ fn backup_path() -> PathBuf {
 pub fn store(sub: &CachedSubscription) -> Result<(), String> {
     let path = subscription_path();
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("create dir: {e}"))?;
+        crate::path_util::ensure_private_dir(dir).map_err(|e| format!("create dir: {e}"))?;
     }
 
-    if path.exists() {
-        let _ = std::fs::copy(&path, backup_path());
+    if let Ok(existing) = std::fs::read(&path) {
+        let _ = crate::path_util::write_private_file(&backup_path(), &existing);
     }
 
     let json = serde_json::to_string_pretty(sub).map_err(|e| format!("serialize: {e}"))?;
-    let tmp = path.with_extension("json.tmp");
-
-    {
-        let mut f = std::fs::File::create(&tmp).map_err(|e| format!("create tmp: {e}"))?;
-        f.write_all(json.as_bytes()).map_err(|e| format!("write tmp: {e}"))?;
-        f.sync_all().map_err(|e| format!("fsync: {e}"))?;
-        set_owner_only(&f);
-    }
-
-    std::fs::rename(&tmp, &path).map_err(|e| format!("rename: {e}"))?;
+    crate::path_util::write_private_file(&path, json.as_bytes())
+        .map_err(|e| format!("write subscription: {e}"))?;
     Ok(())
 }
 
@@ -143,15 +134,6 @@ fn read_file(path: &PathBuf) -> Option<CachedSubscription> {
     let raw = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
-
-#[cfg(unix)]
-fn set_owner_only(f: &std::fs::File) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn set_owner_only(_f: &std::fs::File) {}
 
 #[cfg(test)]
 mod tests {

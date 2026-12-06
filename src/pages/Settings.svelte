@@ -2,6 +2,7 @@
   /* global __APP_VERSION__:readonly */
   import { type SystemInfo } from "../lib/api";
   import { setLanguage, getLanguage, t } from "../lib/i18n.svelte";
+  import { dashboardState, uiState } from "../store.svelte";
   import AIPanelSettings from "../components/settings/AIPanelSettings.svelte";
   import PrivacySettings from "../components/settings/PrivacySettings.svelte";
   import SettingsSection from "../components/settings/SettingsSection.svelte";
@@ -9,10 +10,12 @@
   import ResourceSaverSettings from "../components/settings/ResourceSaverSettings.svelte";
   import TraySettings from "../components/settings/TraySettings.svelte";
   import NotificationSettings from "../components/settings/NotificationSettings.svelte";
+  import EngineMigrationModal from "../components/migration/EngineMigrationModal.svelte";
   import SelfHealing from "./settings/SelfHealing.svelte";
   import ColimaConfig from "./settings/ColimaConfig.svelte";
 
   let { systemInfo }: { systemInfo: SystemInfo | null } = $props();
+  let showMigrationModal = $state(false);
 
   // Fix: use version string presence as fallback for installed status in case backend boolean is unreliable
   const deps = $derived([
@@ -77,6 +80,35 @@
   </SettingsSection>
 
   <ColimaConfig />
+
+  <SettingsSection title={t('settings.migration_domains_title', { default: 'Migration & Local Domains' })}>
+    <div style="display: flex; flex-direction: column; gap: 16px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;">
+        <div style="flex: 1; min-width: 240px;">
+          <div style="font-weight: 500;">{t('settings.engine_migration_title', { default: 'Import from External Engine' })}</div>
+          <div style="font-size: var(--text-sm); color: var(--text-secondary); margin-top: 2px;">
+            {t('settings.engine_migration_desc', { default: 'Migrate images and read-only volumes with preserved uid/gid from Docker Desktop, OrbStack, Podman, or Rancher Desktop.' })}
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary" onclick={() => (showMigrationModal = true)}>
+          {t('settings.open_migration_wizard', { default: 'Open Migration Wizard' })}
+        </button>
+      </div>
+
+      <div style="border-top: 1px solid var(--border-subtle); padding-top: 16px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;">
+        <div style="flex: 1; min-width: 240px;">
+          <div style="font-weight: 500;">{t('settings.local_domains_title', { default: 'Local Domains (*.colima.localhost)' })}</div>
+          <div style="font-size: var(--text-sm); color: var(--text-secondary); margin-top: 2px;">
+            {t('settings.local_domains_desc', { default: 'Manage the local reverse proxy, automatic port-yield (step_aside), and constrained Root CA.' })}
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost" onclick={() => (uiState.currentPage = 'networks')}>
+          {t('settings.open_local_domains', { default: 'Open Local Domains' })}
+        </button>
+      </div>
+    </div>
+  </SettingsSection>
+
   <TraySettings />
 
   <NotificationSettings />
@@ -123,3 +155,9 @@
   </SettingsSection>
   </div>
 </div>
+
+<EngineMigrationModal
+  open={showMigrationModal}
+  availableProfiles={dashboardState.colimaInstances.map((i) => i.name)}
+  onClose={() => (showMigrationModal = false)}
+/>

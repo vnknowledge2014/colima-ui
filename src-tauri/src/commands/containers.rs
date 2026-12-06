@@ -251,10 +251,13 @@ pub async fn list_containers(     state: tauri::State<'_, std::sync::Arc<tokio::
 /// Start a Docker container
 #[tauri::command]
 pub async fn start_container(container_id: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_container_id = container_id.clone();
     let result = async move {
-    let output = runtime::run(vec!["start".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["start".into(), "--".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -278,10 +281,13 @@ pub async fn start_container(container_id: String) -> Result<String, crate::erro
 /// Stop a Docker container
 #[tauri::command]
 pub async fn stop_container(container_id: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_container_id = container_id.clone();
     let result = async move {
-    let output = runtime::run(vec!["stop".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["stop".into(), "--".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -305,10 +311,13 @@ pub async fn stop_container(container_id: String) -> Result<String, crate::error
 /// Restart a Docker container
 #[tauri::command]
 pub async fn restart_container(container_id: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_container_id = container_id.clone();
     let result = async move {
-    let output = runtime::run(vec!["restart".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["restart".into(), "--".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -332,6 +341,9 @@ pub async fn restart_container(container_id: String) -> Result<String, crate::er
 /// Remove a Docker container
 #[tauri::command]
 pub async fn remove_container(container_id: String, force: bool) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     // The block below takes ownership, so the id the record needs is kept here.
     let logged_container_id = container_id.clone();
     let result = async move {
@@ -339,6 +351,7 @@ pub async fn remove_container(container_id: String, force: bool) -> Result<Strin
     if force {
         args.push("-f".to_string());
     }
+    args.push("--".to_string());
     args.push(container_id.clone());
 
     let output = runtime::run(args, runtime::DEFAULT_TIMEOUT).await?;
@@ -365,9 +378,12 @@ pub async fn remove_container(container_id: String, force: bool) -> Result<Strin
 /// Get container logs (last N lines)
 #[tauri::command]
 pub async fn container_logs(container_id: String, lines: u32) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     async move {
     let tail = lines.to_string();
-    let output = runtime::run(vec!["logs".into(), "--tail".into(), tail, "--timestamps".into(), container_id], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["logs".into(), "--tail".into(), tail, "--timestamps".into(), "--".into(), container_id], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -456,8 +472,11 @@ pub async fn list_images(     state: tauri::State<'_, std::sync::Arc<tokio::sync
 /// Inspect a container (raw JSON)
 #[tauri::command]
 pub async fn inspect_container(container_id: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     async move {
-    let output = runtime::run(vec!["inspect".into(), container_id], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["inspect".into(), "--".into(), container_id], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -474,6 +493,9 @@ pub async fn inspect_container(container_id: String) -> Result<String, crate::er
 /// Remove a Docker image
 #[tauri::command]
 pub async fn remove_image(image_id: String, force: bool) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_image_ref(&image_id) {
+        return Err(crate::error::ColimaError::validation("Invalid image reference"));
+    }
     // The block below takes ownership, so the id the record needs is kept here.
     let logged_image_id = image_id.clone();
     let result = async move {
@@ -481,6 +503,7 @@ pub async fn remove_image(image_id: String, force: bool) -> Result<String, crate
     if force {
         args.push("-f".to_string());
     }
+    args.push("--".to_string());
     args.push(image_id.clone());
 
     let output = runtime::run(args, runtime::DEFAULT_TIMEOUT).await?;
@@ -507,11 +530,14 @@ pub async fn remove_image(image_id: String, force: bool) -> Result<String, crate
 /// Pull a Docker image
 #[tauri::command]
 pub async fn pull_image(image_name: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_image_ref(&image_name) {
+        return Err(crate::error::ColimaError::validation("Invalid image reference"));
+    }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_image_name = image_name.clone();
     let started = std::time::Instant::now();
     let result = async move {
-    let output = runtime::run(vec!["pull".into(), image_name], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["pull".into(), "--".into(), image_name], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -552,7 +578,7 @@ pub async fn prune_images() -> Result<String, crate::error::ColimaError> {
 
     crate::commands::activity::record(
         activity::ActivityEntry::new(activity::ActivityKind::Destructive, "prune", "image", "")
-            .detail(result.as_deref().map(activity::prune_summary).unwrap_or_default())
+            .detail(result.as_deref().ok().map_or_default(activity::prune_summary))
             .outcome_of(&result),
     );
 
@@ -562,8 +588,11 @@ pub async fn prune_images() -> Result<String, crate::error::ColimaError> {
 /// Inspect a Docker image (raw JSON)
 #[tauri::command]
 pub async fn inspect_image(image_id: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_image_ref(&image_id) {
+        return Err(crate::error::ColimaError::validation("Invalid image reference"));
+    }
     async move {
-    let output = runtime::run(vec!["image".into(), "inspect".into(), image_id], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["image".into(), "inspect".into(), "--".into(), image_id], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -580,8 +609,11 @@ pub async fn inspect_image(image_id: String) -> Result<String, crate::error::Col
 /// Tag a Docker image
 #[tauri::command]
 pub async fn tag_image(source: String, target: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_image_ref(&source) || !crate::validation::is_valid_image_ref(&target) {
+        return Err(crate::error::ColimaError::validation("Invalid image reference"));
+    }
     async move {
-    let output = runtime::run(vec!["tag".into(), source, target.clone()], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["tag".into(), "--".into(), source, target.clone()], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -619,7 +651,7 @@ pub async fn system_prune(all: bool) -> Result<String, crate::error::ColimaError
 
     crate::commands::activity::record(
         activity::ActivityEntry::new(activity::ActivityKind::Destructive, "prune", "system", "")
-            .detail(result.as_deref().map(activity::prune_summary).unwrap_or_default())
+            .detail(result.as_deref().ok().map_or_default(activity::prune_summary))
             .outcome_of(&result),
     );
 
@@ -647,8 +679,11 @@ pub async fn system_df() -> Result<String, crate::error::ColimaError> {
 /// Get container stats (one-shot, no streaming)
 #[tauri::command]
 pub async fn container_stats(container_id: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     async move {
-    let output = runtime::run(vec!["stats".into(), "--no-stream".into(), "--format".into(), "json".into(), container_id], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["stats".into(), "--no-stream".into(), "--format".into(), "json".into(), "--".into(), container_id], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -683,8 +718,11 @@ pub async fn all_container_stats() -> Result<String, crate::error::ColimaError> 
 /// Get running processes inside a container
 #[tauri::command]
 pub async fn container_top(container_id: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     async move {
-    let output = runtime::run(vec!["top".into(), container_id], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["top".into(), "--".into(), container_id], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -710,7 +748,7 @@ pub async fn container_exec(container_id: String, command: String) -> Result<Str
         return Err("Command contains forbidden characters (shell injection blocked)".to_string());
     }
 
-    let output = runtime::run(vec!["exec".into(), container_id, "sh".into(), "-c".into(), command], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["exec".into(), "--".into(), container_id, "sh".into(), "-c".into(), command], runtime::DEFAULT_TIMEOUT).await?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -746,29 +784,26 @@ pub async fn run_container(     image: String,     name: String,     ports: Vec<
     let port_count = ports.len();
     let result = async move {
     // Security validation (applies to both Tauri IPC and HTTP routes)
-    for arg in &extra_args {
-        let arg_lower = arg.to_lowercase();
-        for banned in crate::validation::BANNED_DOCKER_FLAGS {
-            if arg_lower.starts_with(&banned.to_lowercase()) {
-                return Err(format!(
-                    "Flag '{}' is not allowed for security reasons",
-                    arg
-                ));
-            }
-        }
-        // Block bind mounts to host root
-        if (arg_lower.contains("source=/,") || arg_lower.contains("source=/\","))
-            && arg_lower.contains("type=bind")
-        {
-            return Err("Bind-mounting host root '/' is not allowed".to_string());
+    if !crate::validation::is_valid_image_ref(&image) {
+        return Err(format!("Invalid image reference: {:?}", image));
+    }
+    if !name.is_empty() && !crate::validation::is_valid_resource_name(&name) {
+        return Err(format!("Invalid container name: {:?}", name));
+    }
+    for port in &ports {
+        if !crate::validation::is_valid_port_spec(port) {
+            return Err(format!("Invalid port mapping: {:?}", port));
         }
     }
-    // Validate volume mounts for host root bind
+    for env in &env_vars {
+        if env.is_empty() || env.starts_with('-') || env.contains('\0') {
+            return Err(format!("Invalid environment variable spec: {:?}", env));
+        }
+    }
     for v in &volumes {
-        if v.starts_with("/:") {
-            return Err("Bind-mounting host root '/' is not allowed".to_string());
-        }
+        crate::validation::validate_bind_mount_spec(v)?;
     }
+    crate::validation::validate_docker_extra_args(&extra_args)?;
 
     let mut args = vec!["run".to_string()];
 
@@ -797,6 +832,7 @@ pub async fn run_container(     image: String,     name: String,     ports: Vec<
     for extra in &extra_args {
         args.push(extra.clone());
     }
+    args.push("--".to_string());
     args.push(image);
 
     let output = runtime::run(args, runtime::LONG_OP_TIMEOUT).await?;
@@ -825,11 +861,17 @@ pub async fn run_container(     image: String,     name: String,     ports: Vec<
 /// Rename a container
 #[tauri::command]
 pub async fn rename_container(container_id: String, new_name: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
+    if !crate::validation::is_valid_resource_name(&new_name) {
+        return Err(crate::error::ColimaError::validation("Invalid new container name"));
+    }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_container_id = container_id.clone();
     let logged_new_name = new_name.clone();
     let result = async move {
-    let output = runtime::run(vec!["rename".into(), container_id, new_name.clone()], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["rename".into(), "--".into(), container_id, new_name.clone()], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -854,10 +896,13 @@ pub async fn rename_container(container_id: String, new_name: String) -> Result<
 /// Pause a container
 #[tauri::command]
 pub async fn pause_container(container_id: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_container_id = container_id.clone();
     let result = async move {
-    let output = runtime::run(vec!["pause".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["pause".into(), "--".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -881,10 +926,13 @@ pub async fn pause_container(container_id: String) -> Result<String, crate::erro
 /// Unpause a container
 #[tauri::command]
 pub async fn unpause_container(container_id: String) -> Result<String, crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(&container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_container_id = container_id.clone();
     let result = async move {
-    let output = runtime::run(vec!["unpause".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["unpause".into(), "--".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(

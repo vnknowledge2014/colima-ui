@@ -2,6 +2,58 @@ import { call } from "./client";
 import type { DockerContainer, DockerImage } from "./types";
 import { normalizeContainer } from "../normalizers";
 
+export type DiagnosisCause =
+  | "missingEnvVar"
+  | "portConflict"
+  | "oomKilled"
+  | "platformMismatch"
+  | "permissionDenied"
+  | "configSyntaxError"
+  | "missingCommand"
+  | "dependencyUnreachable"
+  | "diskFull"
+  | "unknown";
+
+export type DiagnosisConfidence = "high" | "medium" | "low";
+
+export type QuickFixAction =
+  | { kind: "addEnvVar"; key: string; generateSecret: boolean; suggestedValue?: string | null }
+  | { kind: "remapPort"; containerPort: number; suggestedHostPort: number }
+  | { kind: "increaseMemory"; currentHint: string }
+  | { kind: "switchPlatform"; suggestedPlatform: string }
+  | { kind: "fixPermissions"; pathHint: string }
+  | { kind: "viewFullLogs" }
+  | { kind: "askAiAgent" };
+
+export interface StoppedDiagnosis {
+  containerId: string;
+  image: string;
+  cause: DiagnosisCause;
+  confidence: DiagnosisConfidence;
+  title: string;
+  summary: string;
+  evidenceLine?: string | null;
+  exitCode: number;
+  quickFixes: QuickFixAction[];
+}
+
+export interface EnvNeed {
+  key: string;
+  required: boolean;
+  isSecret: boolean;
+  defaultValue?: string | null;
+  description: string;
+}
+
+export interface ImageNeedsReport {
+  image: string;
+  requiredEnv: EnvNeed[];
+  recommendedEnv: EnvNeed[];
+  exposedPorts: string[];
+  volumes: string[];
+  source: string;
+}
+
 // ===== Docker API =====
 
 export const dockerApi = {
@@ -88,4 +140,8 @@ export const dockerApi = {
     call<string>("system_df", undefined, "GET", "/api/docker/df"),
   systemPrune: (all = true) =>
     call<string>("system_prune", { all }, "POST", "/api/system/prune", { all: String(all) }),
+  diagnoseStoppedContainer: (containerId: string) =>
+    call<StoppedDiagnosis>("diagnose_stopped_container", { containerId }, "GET", "/api/containers/diagnose", { containerId }),
+  inspectImageNeeds: (image: string) =>
+    call<ImageNeedsReport>("inspect_image_needs", { image }, "GET", "/api/images/needs", { image }),
 };

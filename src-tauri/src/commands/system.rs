@@ -449,6 +449,18 @@ pub fn read_reference_from_dir(base_dir: &std::path::Path, rel_path: &str) -> Re
     let clean_rel = rel_path.trim().trim_start_matches('/');
     let clean_rel = clean_rel.strip_prefix("resources/").unwrap_or(clean_rel);
 
+    // Reject absolute-after-strip paths (e.g. `/resources//etc/passwd`), NUL bytes,
+    // and any `..` traversal BEFORE touching the host filesystem (prevents 403/404 oracle).
+    if clean_rel.is_empty()
+        || clean_rel.starts_with('/')
+        || clean_rel.contains('\0')
+        || !std::path::Path::new(clean_rel)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err("Access outside resources directory is denied".to_string());
+    }
+
     let target_path = canon_base.join(clean_rel);
     let canon_target = target_path
         .canonicalize()
@@ -462,7 +474,7 @@ pub fn read_reference_from_dir(base_dir: &std::path::Path, rel_path: &str) -> Re
         return Err(format!("Reference target {:?} is not a file", canon_target));
     }
 
-    std::fs::read_to_string(&canon_target)
+    crate::instance_reader::read_bounded_file(&canon_target, 512 * 1024)
         .map_err(|e| format!("Failed to read reference from {:?}: {e}", canon_target))
 }
 
@@ -505,7 +517,7 @@ pub fn build_app_context_from_dir(resources_dir: &std::path::Path, home_dir: Opt
     if let Some(home) = home_dir {
         let plugins_file = home.join(".colima-ui").join("plugins.yaml");
         if let Ok(content) = std::fs::read_to_string(&plugins_file) {
-            if let Ok(config) = serde_yml::from_str::<PluginsConfig>(&content) {
+            if let Ok(config) = serde_norway::from_str::<PluginsConfig>(&content) {
                 if !config.plugins.is_empty() {
                     context.push_str("## Custom User Plugins / Skills\n\n");
                     context.push_str("The user has defined the following custom skills/shortcuts in their `~/.colima-ui/plugins.yaml`. You MUST prioritize them when applicable.\n\n");

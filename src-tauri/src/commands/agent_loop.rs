@@ -1082,7 +1082,7 @@ pub fn format_mutation_blocked_note(event: &str, payload: &Value) -> String {
 /// Gate and execute a single parsed tool tag.
 pub async fn dispatch_tool_tag(tag: &ToolTag, allow_actions: bool) -> Result<String, String> {
     match classify_event(&tag.event) {
-        EventSafety::Safe => execute_safe_query(&tag.event, &tag.payload).await,
+        EventSafety::Safe => execute_safe_query(&tag.event, &tag.payload, allow_actions).await,
         EventSafety::Mutating => {
             if !allow_actions {
                 return Ok(format_mutation_blocked_note(&tag.event, &tag.payload));
@@ -1195,6 +1195,9 @@ pub async fn dispatch_directive_tag(
             Ok(Some(format_exec_result(&res)))
         }
         DirectiveKind::Learn => {
+            if !allow_actions {
+                return Ok(None);
+            }
             let _ = crate::commands::ai_chat::ensure_knowledge_bank_initialized();
             let (pattern, solution) = match tag.arg.split_once('|') {
                 Some((p, s)) => (p.trim().to_string(), s.trim().to_string()),
@@ -1206,6 +1209,9 @@ pub async fn dispatch_directive_tag(
             Ok(None)
         }
         DirectiveKind::LearnReasoning => {
+            if !allow_actions {
+                return Ok(None);
+            }
             let _ = crate::commands::ai_chat::ensure_knowledge_bank_initialized();
             if !tag.arg.trim().is_empty() {
                 let _ = knowledge_bank::add_memory(
@@ -1217,6 +1223,9 @@ pub async fn dispatch_directive_tag(
             Ok(None)
         }
         DirectiveKind::RememberPreference => {
+            if !allow_actions {
+                return Ok(None);
+            }
             let _ = crate::commands::ai_chat::ensure_knowledge_bank_initialized();
             if !tag.arg.trim().is_empty() {
                 let _ = knowledge_bank::add_memory(
@@ -1241,7 +1250,18 @@ pub async fn dispatch_directive_tag(
     }
 }
 
-async fn execute_safe_query(event: &str, payload: &Value) -> Result<String, String> {
+fn is_k8s_secret_resource(resource: &str) -> bool {
+    resource
+        .to_ascii_lowercase()
+        .split([',', '/', '.'])
+        .any(|seg| seg == "secret" || seg == "secrets")
+}
+
+async fn execute_safe_query(
+    event: &str,
+    payload: &Value,
+    allow_actions: bool,
+) -> Result<String, String> {
     match event {
         "list-instances" => {
             let instances = crate::instance_reader::list_instances_fast();
@@ -1270,9 +1290,10 @@ async fn execute_safe_query(event: &str, payload: &Value) -> Result<String, Stri
         "inspect-container" => {
             let id = str_field(payload, &["id", "container_id", "containerId"])
                 .ok_or_else(|| "Missing 'id' for inspect-container".to_string())?;
-            containers::inspect_container(id.to_string())
+            let raw = containers::inspect_container(id.to_string())
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            Ok(crate::redact::redact(&raw))
         }
         "container-stats" => {
             let id = str_field(payload, &["id", "container_id", "containerId"])
@@ -1417,32 +1438,44 @@ async fn execute_safe_query(event: &str, payload: &Value) -> Result<String, Stri
         "k8s-list-resources" => {
             let resource = str_field(payload, &["resource", "resourceType", "resource_type", "kind"])
                 .ok_or_else(|| "Missing 'resource' for k8s-list-resources".to_string())?;
+            if is_k8s_secret_resource(resource) && !allow_actions {
+                return Ok(format_mutation_blocked_note("k8s-list-resources", payload));
+            }
             let ns = str_field(payload, &["namespace", "ns"]).unwrap_or("all");
-            kubernetes::k8s_resources(resource.to_string(), ns.to_string())
+            let raw = kubernetes::k8s_resources(resource.to_string(), ns.to_string())
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            Ok(crate::redact::redact(&raw))
         }
         "k8s-describe" => {
             let ns = str_field(payload, &["namespace", "ns"]).unwrap_or("default");
             let resource_type =
                 str_field(payload, &["resourceType", "resource_type", "resource", "kind"])
                     .ok_or_else(|| "Missing 'resourceType' for k8s-describe".to_string())?;
+            if is_k8s_secret_resource(resource_type) && !allow_actions {
+                return Ok(format_mutation_blocked_note("k8s-describe", payload));
+            }
             let name = str_field(payload, &["name", "pod"])
                 .ok_or_else(|| "Missing 'name' for k8s-describe".to_string())?;
-            kubernetes::k8s_describe(ns.to_string(), resource_type.to_string(), name.to_string())
+            let raw = kubernetes::k8s_describe(ns.to_string(), resource_type.to_string(), name.to_string())
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            Ok(crate::redact::redact(&raw))
         }
         "k8s-yaml" => {
             let ns = str_field(payload, &["namespace", "ns"]).unwrap_or("default");
             let resource_type =
                 str_field(payload, &["resourceType", "resource_type", "resource", "kind"])
                     .ok_or_else(|| "Missing 'resourceType' for k8s-yaml".to_string())?;
+            if is_k8s_secret_resource(resource_type) && !allow_actions {
+                return Ok(format_mutation_blocked_note("k8s-yaml", payload));
+            }
             let name = str_field(payload, &["name"])
                 .ok_or_else(|| "Missing 'name' for k8s-yaml".to_string())?;
-            k8s_resources::k8s_yaml(resource_type.to_string(), ns.to_string(), name.to_string())
+            let raw = k8s_resources::k8s_yaml(resource_type.to_string(), ns.to_string(), name.to_string())
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            Ok(crate::redact::redact(&raw))
         }
         "k8s-logs" => {
             let ns = str_field(payload, &["namespace", "ns"]).unwrap_or("default");

@@ -15,6 +15,7 @@
 pub mod args;
 pub mod client;
 pub(crate) mod handlers_infra;
+pub(crate) mod handlers_kiri;
 pub(crate) mod handlers_ops;
 pub mod output;
 
@@ -496,6 +497,12 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
         Commands::Network { action } => {
             handlers_infra::handle_network(action, client_ref, use_json).await
         }
+        Commands::Domains { action } => {
+            handlers_kiri::handle_domains(action, client_ref, use_json).await
+        }
+        Commands::Import { action } => {
+            handlers_kiri::handle_import(action, client_ref, use_json).await
+        }
         Commands::Compose { action } => {
             handlers_infra::handle_compose(action, client_ref, use_json).await
         }
@@ -738,6 +745,17 @@ mod tests {
             &["image", "list"],
             &["volume", "list"],
             &["network", "list"],
+            &["container", "diagnose", "web-1"],
+            &["image", "needs", "postgres:16"],
+            &["domains", "list"],
+            &["domains", "status"],
+            &["domains", "start", "--http-port", "8080"],
+            &["domains", "stop"],
+            &["domains", "ca"],
+            &["domains", "ca", "init"],
+            &["import", "detect"],
+            &["import", "inspect", "/tmp/docker.sock"],
+            &["import", "run", "--from", "docker_desktop", "--dry-run"],
             &["compose", "autofix-history"],
             &["k8s", "pods", "-n", "kube-system"],
             &["k8s", "exec", "my-pod", "-n", "default", "--", "sh", "-c", "id"],

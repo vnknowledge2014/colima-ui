@@ -128,20 +128,13 @@ fn sorted_reports(dir: &std::path::Path) -> Vec<(u64, String)> {
 /// is already unwinding and there is nobody left to report a second failure to —
 /// an `unwrap` here would turn a crash we could have recorded into an abort.
 fn write_report_in(dir: &std::path::Path, ts: u64, report: &str) {
-    if std::fs::create_dir_all(dir).is_err() {
+    if crate::path_util::ensure_private_dir(dir).is_err() {
         return;
     }
     let seq = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = dir.join(report_name(ts, seq));
-    if std::fs::write(&path, report).is_err() {
+    if crate::path_util::write_private_file(&path, report.as_bytes()).is_err() {
         return;
-    }
-
-    // A crash report is redacted, not sanitised — treat it as the user's own.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     }
 
     rotate_in(dir, KEEP_REPORTS);

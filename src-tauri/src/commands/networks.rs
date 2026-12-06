@@ -59,6 +59,12 @@ pub async fn create_network(     name: String,     driver: String,     subnet: S
     if !crate::validation::is_valid_resource_name(&name) {
         return Err(crate::error::ColimaError::validation(format!("Invalid name: {:?}", name)));
     }
+    if !driver.is_empty() && !crate::validation::is_valid_resource_name(&driver) {
+        return Err(crate::error::ColimaError::validation(format!("Invalid driver: {:?}", driver)));
+    }
+    if !subnet.is_empty() && !crate::validation::is_valid_subnet(&subnet) {
+        return Err(crate::error::ColimaError::validation(format!("Invalid subnet: {:?}", subnet)));
+    }
     async move {
     let mut args = vec!["network".to_string(), "create".to_string()];
 
@@ -72,6 +78,7 @@ pub async fn create_network(     name: String,     driver: String,     subnet: S
         args.push(subnet);
     }
 
+    args.push("--".to_string());
     args.push(name.clone());
 
     let output = runtime::run(args, runtime::DEFAULT_TIMEOUT).await?;
@@ -97,7 +104,7 @@ pub async fn remove_network(name: String) -> Result<String, crate::error::Colima
     // The block below takes ownership, so what the record needs is kept here.
     let logged_name = name.clone();
     let result = async move {
-    let output = runtime::run(vec!["network".into(), "rm".into(), name.clone()], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["network".into(), "rm".into(), "--".into(), name.clone()], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -125,7 +132,7 @@ pub async fn inspect_network(name: String) -> Result<String, crate::error::Colim
         return Err(crate::error::ColimaError::validation(format!("Invalid name: {:?}", name)));
     }
     async move {
-    let output = runtime::run(vec!["network".into(), "inspect".into(), name], runtime::DEFAULT_TIMEOUT).await?;
+    let output = runtime::run(vec!["network".into(), "inspect".into(), "--".into(), name], runtime::DEFAULT_TIMEOUT).await?;
 
     if !output.status.success() {
         return Err(format!(
@@ -158,7 +165,7 @@ pub async fn prune_networks() -> Result<String, crate::error::ColimaError> {
 
     crate::commands::activity::record(
         activity::ActivityEntry::new(activity::ActivityKind::Destructive, "prune", "network", "")
-            .detail(result.as_deref().map(activity::prune_summary).unwrap_or_default())
+            .detail(result.as_deref().ok().map_or_default(activity::prune_summary))
             .outcome_of(&result),
     );
 

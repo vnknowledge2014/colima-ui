@@ -21,3 +21,5 @@ export * from "./subscription";
 export * from "./security";
 export * from "./activity";
 export * from "./environment";
+export * from "./localDomains";
+export * from "./migration";

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { composeApi, type ComposeProject } from "../lib/api";
+  import { composeApi, type ComposeProject, type ComposeStackIntel, type ServiceRole } from "../lib/api";
   import { globalToast } from "../lib/globalToast";
   import { t } from "../lib/i18n.svelte";
   import DiagnosePanel from "../components/compose/DiagnosePanel.svelte";
@@ -20,12 +20,54 @@
   let logs = $state("");
   let services = $state("");
   let detailTab = $state<"services" | "logs" | "diagnose">("services");
+  let intelByProject = $state<Record<string, ComposeStackIntel>>({});
+
+  function parseConfigFiles(raw: string): string[] {
+    return (raw || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function roleBadgeColor(role: ServiceRole): string {
+    switch (role) {
+      case "database":
+      case "storage":
+        return "var(--accent-blue)";
+      case "cache":
+      case "queue":
+        return "var(--accent-yellow)";
+      case "proxy":
+      case "frontend":
+        return "var(--accent-green)";
+      case "monitoring":
+      case "search":
+        return "var(--accent-cyan)";
+      case "ai_ml":
+        return "var(--accent-purple)";
+      default:
+        return "var(--text-secondary)";
+    }
+  }
+
+  async function loadProjectIntel(p: ComposeProject) {
+    if (typeof composeApi.inspectStackIntel !== "function") return;
+    const files = parseConfigFiles(p.ConfigFiles);
+    if (files.length === 0) return;
+    try {
+      const intel = await composeApi.inspectStackIntel(p.Name, files);
+      intelByProject = { ...intelByProject, [p.Name]: intel };
+    } catch {
+      // Stack intel enrichment is best-effort and never blocks project listing.
+    }
+  }
 
   async function fetchProjects() {
     try {
       error = null;
       const list = await composeApi.list();
       projects = list;
+      void Promise.allSettled(list.map((p) => loadProjectIntel(p)));
     } catch (e) {
       error = String(e);
       projects = [];
@@ -74,6 +116,9 @@
   async function openProject(p: ComposeProject) {
     selectedProject = p;
     detailTab = "services";
+    if (!intelByProject[p.Name]) {
+      void loadProjectIntel(p);
+    }
     try {
       const [svc, lg] = await Promise.all([
         composeApi.ps(p.Name),
@@ -157,6 +202,20 @@
                     {p.ConfigFiles}
                   </div>
                 {/if}
+                {#if intelByProject[p.Name]?.services?.length}
+                  <div class="compose-intel-badges">
+                    {#each intelByProject[p.Name].services as svc (svc.name)}
+                      <span
+                        class="compose-role-badge"
+                        style="color: {roleBadgeColor(svc.role)};"
+                        title={`${svc.name} (${svc.role}) — ${svc.resolved_via}`}
+                      >
+                        <span class="compose-role-svc">{svc.name}</span>
+                        <span class="compose-role-tech">{svc.tech_label}</span>
+                      </span>
+                    {/each}
+                  </div>
+                {/if}
               </div>
               <!-- Stop keeps the project visible; Restart stays inline as the
                    routine move; Down tears the whole project off, so it sits
@@ -237,6 +296,35 @@
       </div>
 
       {#if detailTab === "services"}
+        {#if intelByProject[selectedProject.Name]?.services?.length}
+          {@const stackIntel = intelByProject[selectedProject.Name]}
+          <div class="compose-intel-panel">
+            <div class="compose-intel-panel-head">
+              <span>{t('compose.intel.resolved_services', { default: 'Detected Stack Services' })}</span>
+              <span class="compose-intel-source">{stackIntel.resolved_via}</span>
+            </div>
+            <div class="compose-intel-grid">
+              {#each stackIntel.services as svc (svc.name)}
+                <div class="compose-intel-item">
+                  <div class="compose-intel-item-top">
+                    <span class="compose-intel-name">{svc.name}</span>
+                    <span class="compose-role-badge" style="color: {roleBadgeColor(svc.role)};">
+                      {svc.tech_label} · {svc.role}
+                    </span>
+                  </div>
+                  {#if svc.image}
+                    <div class="compose-intel-meta">{svc.image}</div>
+                  {/if}
+                  {#if svc.depends_on.length > 0}
+                    <div class="compose-intel-deps">
+                      {t('compose.intel.depends_on', { default: 'Depends on' })}: {svc.depends_on.join(", ")}
+                    </div>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
         <pre style="padding: 12px; background: var(--bg-primary); border-radius: 8px; font-size: var(--text-xs); overflow: auto; max-height: 50vh; color: var(--text-secondary); margin: 0; font-family: var(--font-mono);">{services || "No services running"}</pre>
       {/if}
 
@@ -274,5 +362,98 @@
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
+  }
+
+  .compose-intel-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .compose-role-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--text-xs);
+    padding: 2px 8px;
+    border-radius: var(--radius-full);
+    background: var(--surface-inset);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .compose-role-svc {
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-weight: 500;
+  }
+
+  .compose-role-tech {
+    font-weight: 600;
+  }
+
+  .compose-intel-panel {
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--surface-inset);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .compose-intel-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+  }
+
+  .compose-intel-source {
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+  }
+
+  .compose-intel-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 8px;
+  }
+
+  .compose-intel-item {
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .compose-intel-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .compose-intel-name {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .compose-intel-meta {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    word-break: break-all;
+  }
+
+  .compose-intel-deps {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
   }
 </style>

@@ -112,7 +112,10 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn start_container(&self, id: &str) -> Result<String, AdapterError> {
-        let output = self.cli_output(vec!["start".into(), id.to_string()]).await?;
+        if !crate::validation::is_valid_container_id(id) {
+            return Err(AdapterError::new("docker", "Invalid container ID"));
+        }
+        let output = self.cli_output(vec!["start".into(), "--".into(), id.to_string()]).await?;
         if !output.status.success() {
             return Err(AdapterError::new("docker", format!("start failed: {}", String::from_utf8_lossy(&output.stderr))));
         }
@@ -120,7 +123,10 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn stop_container(&self, id: &str) -> Result<String, AdapterError> {
-        let output = self.cli_output(vec!["stop".into(), id.to_string()]).await?;
+        if !crate::validation::is_valid_container_id(id) {
+            return Err(AdapterError::new("docker", "Invalid container ID"));
+        }
+        let output = self.cli_output(vec!["stop".into(), "--".into(), id.to_string()]).await?;
         if !output.status.success() {
             return Err(AdapterError::new("docker", format!("stop failed: {}", String::from_utf8_lossy(&output.stderr))));
         }
@@ -128,7 +134,10 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn restart_container(&self, id: &str) -> Result<String, AdapterError> {
-        let output = self.cli_output(vec!["restart".into(), id.to_string()]).await?;
+        if !crate::validation::is_valid_container_id(id) {
+            return Err(AdapterError::new("docker", "Invalid container ID"));
+        }
+        let output = self.cli_output(vec!["restart".into(), "--".into(), id.to_string()]).await?;
         if !output.status.success() {
             return Err(AdapterError::new("docker", format!("restart failed: {}", String::from_utf8_lossy(&output.stderr))));
         }
@@ -136,8 +145,12 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn remove_container(&self, id: &str, force: bool) -> Result<String, AdapterError> {
+        if !crate::validation::is_valid_container_id(id) {
+            return Err(AdapterError::new("docker", "Invalid container ID"));
+        }
         let mut args = vec!["rm".to_string()];
         if force { args.push("-f".into()); }
+        args.push("--".into());
         args.push(id.to_string());
         let output = self.cli_output(args).await?;
         if !output.status.success() {
@@ -147,8 +160,11 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn container_logs(&self, id: &str, lines: u32) -> Result<String, AdapterError> {
+        if !crate::validation::is_valid_container_id(id) {
+            return Err(AdapterError::new("docker", "Invalid container ID"));
+        }
         let output = self.cli_output(vec![
-            "logs".into(), "--tail".into(), lines.to_string(), "--timestamps".into(), id.to_string()
+            "logs".into(), "--tail".into(), lines.to_string(), "--timestamps".into(), "--".into(), id.to_string()
         ]).await?;
         if !output.status.success() {
             return Err(AdapterError::new("docker", format!("logs failed: {}", String::from_utf8_lossy(&output.stderr))));
@@ -159,6 +175,9 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn container_stats(&self, id: &str) -> Result<String, AdapterError> {
+        if !id.is_empty() && !crate::validation::is_valid_container_id(id) {
+            return Err(AdapterError::new("docker", "Invalid container ID"));
+        }
         let output = self.cli_output(build_stats_args(id)).await?;
         if !output.status.success() {
             return Err(AdapterError::new(
@@ -170,6 +189,29 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn run_container(&self, config: RunConfig) -> Result<String, AdapterError> {
+        if !crate::validation::is_valid_image_ref(&config.image) {
+            return Err(AdapterError::new("docker", "Invalid image reference"));
+        }
+        if !config.name.is_empty() && !crate::validation::is_valid_resource_name(&config.name) {
+            return Err(AdapterError::new("docker", "Invalid container name"));
+        }
+        for port in &config.ports {
+            if !crate::validation::is_valid_port_spec(port) {
+                return Err(AdapterError::new("docker", format!("Invalid port spec: {port}")));
+            }
+        }
+        for env in &config.env_vars {
+            if env.is_empty() || env.starts_with('-') || env.contains('\0') {
+                return Err(AdapterError::new("docker", "Invalid environment variable spec"));
+            }
+        }
+        for vol in &config.volumes {
+            crate::validation::validate_bind_mount_spec(vol)
+                .map_err(|e| AdapterError::new("docker", e))?;
+        }
+        crate::validation::validate_docker_extra_args(&config.extra_args)
+            .map_err(|e| AdapterError::new("docker", e))?;
+
         let mut args = vec!["run".to_string()];
         if config.detach { args.push("-d".into()); }
         if config.remove_on_exit { args.push("--rm".into()); }
@@ -178,6 +220,7 @@ impl ContainerRuntime for DockerAdapter {
         for env in &config.env_vars { args.push("-e".into()); args.push(env.clone()); }
         for vol in &config.volumes { args.push("-v".into()); args.push(vol.clone()); }
         for extra in &config.extra_args { args.push(extra.clone()); }
+        args.push("--".into());
         args.push(config.image);
 
         let output = self.cli_output(args).await?;
@@ -188,8 +231,14 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn exec(&self, id: &str, command: &str) -> Result<String, AdapterError> {
+        if !crate::validation::is_valid_container_id(id) {
+            return Err(AdapterError::new("docker", "Invalid container ID"));
+        }
+        if crate::validation::contains_shell_injection(command) {
+            return Err(AdapterError::new("docker", "Command contains forbidden characters"));
+        }
         let output = self.cli_output(vec![
-            "exec".into(), id.to_string(), "sh".into(), "-c".into(), command.to_string()
+            "exec".into(), "--".into(), id.to_string(), "sh".into(), "-c".into(), command.to_string()
         ]).await?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -202,7 +251,10 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn inspect_container(&self, id: &str) -> Result<String, AdapterError> {
-        let output = self.cli_output(vec!["inspect".into(), id.to_string()]).await?;
+        if !crate::validation::is_valid_container_id(id) {
+            return Err(AdapterError::new("docker", "Invalid container ID"));
+        }
+        let output = self.cli_output(vec!["inspect".into(), "--".into(), id.to_string()]).await?;
         if !output.status.success() {
             return Err(AdapterError::new("docker", format!("inspect failed: {}", String::from_utf8_lossy(&output.stderr))));
         }
@@ -233,9 +285,12 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn pull_image(&self, name: &str) -> Result<String, AdapterError> {
+        if !crate::validation::is_valid_image_ref(name) {
+            return Err(AdapterError::new("docker", "Invalid image reference"));
+        }
         let output = self
             .cli_output_with_timeout(
-                vec!["pull".into(), name.to_string()],
+                vec!["pull".into(), "--".into(), name.to_string()],
                 Self::PULL_IMAGE_TIMEOUT,
             )
             .await?;
@@ -249,10 +304,14 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn remove_image(&self, id: &str, force: bool) -> Result<String, AdapterError> {
+        if !crate::validation::is_valid_image_ref(id) {
+            return Err(AdapterError::new("docker", "Invalid image reference"));
+        }
         let mut args = vec!["rmi".to_string()];
         if force {
             args.push("-f".into());
         }
+        args.push("--".into());
         args.push(id.to_string());
         let output = self.cli_output(args).await?;
         if !output.status.success() {
@@ -298,7 +357,10 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn create_volume(&self, name: &str) -> Result<String, AdapterError> {
-        let output = self.cli_output(vec!["volume".into(), "create".into(), name.to_string()]).await?;
+        if !crate::validation::is_valid_resource_name(name) {
+            return Err(AdapterError::new("docker", "Invalid volume name"));
+        }
+        let output = self.cli_output(vec!["volume".into(), "create".into(), "--".into(), name.to_string()]).await?;
         if !output.status.success() {
             return Err(AdapterError::new("docker", format!("volume create failed: {}", String::from_utf8_lossy(&output.stderr))));
         }
@@ -306,7 +368,10 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn remove_volume(&self, name: &str) -> Result<String, AdapterError> {
-        let output = self.cli_output(vec!["volume".into(), "rm".into(), name.to_string()]).await?;
+        if !crate::validation::is_valid_resource_name(name) {
+            return Err(AdapterError::new("docker", "Invalid volume name"));
+        }
+        let output = self.cli_output(vec!["volume".into(), "rm".into(), "--".into(), name.to_string()]).await?;
         if !output.status.success() {
             return Err(AdapterError::new("docker", format!("volume rm failed: {}", String::from_utf8_lossy(&output.stderr))));
         }
@@ -336,8 +401,15 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn create_network(&self, name: &str, driver: &str) -> Result<String, AdapterError> {
+        if !crate::validation::is_valid_resource_name(name) {
+            return Err(AdapterError::new("docker", "Invalid network name"));
+        }
+        if !driver.is_empty() && !crate::validation::is_valid_resource_name(driver) {
+            return Err(AdapterError::new("docker", "Invalid network driver"));
+        }
         let mut args = vec!["network".to_string(), "create".into()];
         if !driver.is_empty() { args.push("--driver".into()); args.push(driver.to_string()); }
+        args.push("--".into());
         args.push(name.to_string());
         let output = self.cli_output(args).await?;
         if !output.status.success() {
@@ -347,7 +419,10 @@ impl ContainerRuntime for DockerAdapter {
     }
 
     async fn remove_network(&self, name: &str) -> Result<String, AdapterError> {
-        let output = self.cli_output(vec!["network".into(), "rm".into(), name.to_string()]).await?;
+        if !crate::validation::is_valid_resource_name(name) {
+            return Err(AdapterError::new("docker", "Invalid network name"));
+        }
+        let output = self.cli_output(vec!["network".into(), "rm".into(), "--".into(), name.to_string()]).await?;
         if !output.status.success() {
             return Err(AdapterError::new("docker", format!("network rm failed: {}", String::from_utf8_lossy(&output.stderr))));
         }

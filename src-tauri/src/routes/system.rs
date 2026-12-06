@@ -291,3 +291,35 @@ pub async fn api_get_runtime_info() -> (StatusCode, Json<ApiResponse<String>>) {
     }
 }
 
+#[derive(serde::Deserialize)]
+pub struct MigrationInspectQuery {
+    #[serde(alias = "socketPath")]
+    pub socket_path: String,
+}
+
+pub async fn api_detect_external_engines(
+) -> (StatusCode, Json<ApiResponse<Vec<crate::commands::engine_migration::DetectedEngine>>>) {
+    match crate::commands::engine_migration::detect_external_engines().await {
+        Ok(engines) => ok(engines),
+        Err(e) => err(e),
+    }
+}
+
+pub async fn api_inspect_migration_source(
+    Query(q): Query<MigrationInspectQuery>,
+) -> (StatusCode, Json<ApiResponse<crate::commands::engine_migration::MigrationInventory>>) {
+    match crate::commands::engine_migration::inspect_engine_migration_source(q.socket_path).await {
+        Ok(inv) => ok(inv),
+        Err(e) => err(e),
+    }
+}
+
+pub async fn api_execute_migration(
+    Json(plan): Json<crate::commands::engine_migration::MigrationPlan>,
+) -> (StatusCode, Json<ApiResponse<crate::commands::engine_migration::MigrationReport>>) {
+    match crate::commands::engine_migration::migrate_from_external_engine(plan).await {
+        Ok(report) => ok(report),
+        Err(e) => err(e),
+    }
+}
+

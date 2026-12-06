@@ -27,6 +27,10 @@ pub const KNOWN_TOP_SUBCOMMANDS: &[&str] = &[
     "volumes",
     "network",
     "networks",
+    "domains",
+    "domain",
+    "import",
+    "migrate",
     "compose",
     "k8s",
     "kind",
@@ -122,6 +126,20 @@ pub enum Commands {
     Network {
         #[command(subcommand)]
         action: NetworkCommand,
+    },
+
+    /// Manage *.colima.localhost local reverse proxy and constrained Root CA
+    #[command(visible_alias = "domain")]
+    Domains {
+        #[command(subcommand)]
+        action: DomainsCommand,
+    },
+
+    /// Detect and import images/volumes from external container engines into Colima
+    #[command(visible_alias = "migrate")]
+    Import {
+        #[command(subcommand)]
+        action: ImportCommand,
     },
 
     /// Manage Docker Compose stacks, diagnostics, and autofix patches
@@ -452,6 +470,11 @@ pub enum ContainerCommand {
         cmd: Vec<String>,
     },
 
+    /// Deterministically diagnose why a stopped/exited container failed (< 5ms offline)
+    Diagnose {
+        id: String,
+    },
+
     /// Run a new container from an image
     Run {
         image: String,
@@ -516,6 +539,80 @@ pub enum ImageCommand {
     /// Load an image from a tar archive (`docker load -i <input_tar>`)
     Load {
         input_tar: String,
+    },
+
+    /// Inspect image entrypoint & heuristics for required env vars, ports, and volumes
+    Needs {
+        image: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DomainsCommand {
+    /// List active *.colima.localhost container routes
+    #[command(visible_alias = "ls")]
+    List,
+
+    /// Show reverse proxy status, step_aside state, and CA summary
+    Status,
+
+    /// Start the *.colima.localhost reverse proxy on loopback
+    Start {
+        #[arg(long = "http-port")]
+        http_port: Option<u16>,
+        #[arg(long = "https-port")]
+        https_port: Option<u16>,
+        #[arg(long = "tls")]
+        tls: Option<bool>,
+    },
+
+    /// Stop the *.colima.localhost reverse proxy
+    Stop,
+
+    /// Refresh container routes and run step_aside conflict checks
+    Refresh,
+
+    /// Manage the constrained NameConstraints local Root CA
+    Ca {
+        #[command(subcommand)]
+        action: Option<DomainsCaAction>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DomainsCaAction {
+    /// Inspect constrained local Root CA status
+    Status,
+    /// Initialize or load the local constrained Root CA
+    Init,
+    /// Trust the local Root CA in the OS user trust store
+    Install,
+    /// Remove the local Root CA from the OS trust store and disk
+    Uninstall,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ImportCommand {
+    /// Detect external container engine sockets (Docker Desktop, OrbStack, Podman, Rancher Desktop)
+    Detect,
+
+    /// Inspect images and volumes on an external engine socket (read-only)
+    Inspect {
+        socket_path: String,
+    },
+
+    /// Stream selected images and read-only tar volumes into Colima
+    Run {
+        #[arg(long = "from", visible_alias = "engine")]
+        from: String,
+        #[arg(long = "profile", default_value = "default")]
+        profile: String,
+        #[arg(long = "image")]
+        images: Vec<String>,
+        #[arg(long = "volume")]
+        volumes: Vec<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
     },
 }
 

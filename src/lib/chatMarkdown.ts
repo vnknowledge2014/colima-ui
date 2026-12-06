@@ -76,11 +76,32 @@ export function escapeHtml(str: string | null | undefined): string {
 }
 
 export function sanitizeUrl(url: string | null | undefined): string {
-  const trimmed = (url || "").trim();
-  if (/^(?:javascript|vbscript|data):/i.test(trimmed)) {
-    return "#";
+  // Strip ASCII C0/DEL control characters and surrounding whitespace before
+  // scheme evaluation so leading `\x01javascript:` or embedded tabs cannot
+  // bypass validation when the browser normalizes the href.
+  // eslint-disable-next-line no-control-regex
+  const cleaned = (url || "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!cleaned) return "#";
+
+  // Allow in-page fragment anchors and single-leading-slash relative paths (never protocol-relative `//`)
+  if (cleaned.startsWith("#")) return cleaned;
+  if (cleaned.startsWith("/") && !cleaned.startsWith("//")) return cleaned;
+
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === "https:" || parsed.protocol === "mailto:") {
+      return cleaned;
+    }
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]")
+    ) {
+      return cleaned;
+    }
+  } catch {
+    // Reject malformed or unknown-scheme URLs
   }
-  return trimmed;
+  return "#";
 }
 
 function applyInlineFormatting(text: string): string {

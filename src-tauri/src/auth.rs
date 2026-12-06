@@ -92,10 +92,10 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
         return false;
     }
     let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= std::hint::black_box(x) ^ std::hint::black_box(y);
     }
-    diff == 0
+    std::hint::black_box(diff) == 0
 }
 
 /// Extract the value of the `token` query parameter.

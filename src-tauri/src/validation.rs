@@ -3,9 +3,9 @@
 //! Input sanitization for shell commands, container IDs, Kubernetes resource names,
 //! and AppleScript injection prevention.
 
-/// Banned shell metacharacters for container/VM exec commands (Fix #2)
+/// Banned shell metacharacters for container/VM exec commands (Fix #2, hardened).
 pub fn contains_shell_injection(input: &str) -> bool {
-    let banned_chars = [';', '`', '$'];
+    let banned_chars = [';', '`', '$', '|', '&', '\n', '\r', '<', '>', '\0'];
     let banned_seqs = ["&&", "||", "$(", "${", "..", ">/"];
     for ch in &banned_chars {
         if input.contains(*ch) {
@@ -20,13 +20,67 @@ pub fn contains_shell_injection(input: &str) -> bool {
     false
 }
 
-/// Validate container_id format (hex string, 1-128 chars)
+/// Validate container_id format (alphanumeric leading char, 1-128 chars).
+/// Rejects leading `-` or `.` so a container ID can never be parsed as a CLI flag.
 pub fn is_valid_container_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
+        && id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && !id.contains("..")
         && id.chars().all(|c| {
             c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' || c == '/' || c == ':'
         })
+}
+
+/// Validate an OCI/Docker image reference (rejects empty, leading `-`, traversal, whitespace).
+pub fn is_valid_image_ref(image: &str) -> bool {
+    let trimmed = image.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 256
+        && trimmed
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && !trimmed.contains("..")
+        && trimmed.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '@')
+        })
+}
+
+/// Validate a Docker port mapping specification (e.g. `8080:80`, `127.0.0.1:8080:80/tcp`).
+pub fn is_valid_port_spec(spec: &str) -> bool {
+    !spec.is_empty()
+        && spec.len() <= 128
+        && !spec.starts_with('-')
+        && spec.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '/' | '-' | '[' | ']')
+        })
+}
+
+/// Validate a CIDR or subnet specification (e.g. `172.20.0.0/16`, `fd00::/64`).
+pub fn is_valid_subnet(subnet: &str) -> bool {
+    !subnet.is_empty()
+        && subnet.len() <= 64
+        && !subnet.starts_with('-')
+        && subnet
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || matches!(c, '.' | ':' | '/'))
+}
+
+/// Validate a Lima built-in template identifier (e.g. `default`, `docker`, `ubuntu-lts`).
+/// Rejects URLs (`://`), leading flags (`-`), and path traversal (`..`).
+pub fn is_valid_lima_template(template: &str) -> bool {
+    !template.is_empty()
+        && template.len() <= 128
+        && template
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && !template.contains("..")
+        && !template.contains("://")
+        && template
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
 }
 
 /// Dangerous docker run flags that could lead to container escape (Fix #10)
@@ -37,11 +91,213 @@ pub const BANNED_DOCKER_FLAGS: &[&str] = &[
     "host",
     "--net=host",
     "--network=host",
+    "--ipc=host",
+    "--uts=host",
+    "--userns=host",
+    "--cgroupns=host",
     "--cap-add=SYS_ADMIN",
     "--cap-add=ALL",
     "--security-opt=apparmor:unconfined",
     "--security-opt=seccomp:unconfined",
+    "--security-opt=apparmor=unconfined",
+    "--security-opt=seccomp=unconfined",
 ];
+
+/// Validate `extra_args` passed to `docker run` against both combined (`--flag=val`)
+/// and split (`["--flag", "val"]`) container-escape, host-namespace, device, and mount flags.
+pub fn validate_docker_extra_args(extra_args: &[String]) -> Result<(), String> {
+    const ALWAYS_BANNED_FLAGS: &[&str] = &[
+        "--privileged",
+        "--cap-add",
+        "--security-opt",
+        "--device",
+        "--gpus",
+        "--mount",
+        "-v",
+        "--volume",
+        "--volumes-from",
+        "--volume-driver",
+        "--env-file",
+        "--cidfile",
+        "--cgroup-parent",
+        "--group-add",
+        "--sysctl",
+    ];
+    const NAMESPACE_FLAGS: &[&str] = &[
+        "--pid",
+        "--net",
+        "--network",
+        "--ipc",
+        "--uts",
+        "--userns",
+        "--cgroupns",
+    ];
+
+    let mut i = 0;
+    while i < extra_args.len() {
+        let raw = extra_args[i].trim();
+        if raw.chars().any(|c| c.is_control()) {
+            return Err("Control characters are not allowed in docker extra_args".to_string());
+        }
+        let lower = raw.to_ascii_lowercase();
+
+        for banned in ALWAYS_BANNED_FLAGS {
+            if lower == *banned || lower.starts_with(&format!("{banned}=")) {
+                return Err(format!("Flag '{}' is blocked for security reasons", raw));
+            }
+        }
+        // Catch combined short flags like `-v/:/mnt`
+        if raw.starts_with("-v") && raw.len() > 2 && !raw.starts_with("--") {
+            return Err(format!("Flag '{}' is blocked for security reasons", raw));
+        }
+
+        for ns_flag in NAMESPACE_FLAGS {
+            if let Some(val) = lower.strip_prefix(&format!("{ns_flag}=")) {
+                if val == "host" || val.starts_with("container:") {
+                    return Err(format!("Flag '{}' is blocked for security reasons", raw));
+                }
+            } else if lower == *ns_flag {
+                if let Some(next) = extra_args.get(i + 1) {
+                    let next_l = next.trim().to_ascii_lowercase();
+                    if next_l == "host" || next_l.starts_with("container:") {
+                        return Err(format!(
+                            "Flag '{} {}' is blocked for security reasons",
+                            raw, next
+                        ));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Normalize a host path lexically (resolving `.` and `..`) and canonicalizing
+/// when it already exists on disk, expanding a leading `~` against `$HOME`.
+fn normalize_host_path(raw: &str) -> std::path::PathBuf {
+    let expanded = if raw == "~" {
+        std::env::var("HOME").unwrap_or_else(|_| raw.to_string())
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        match std::env::var("HOME") {
+            Ok(home) if !home.is_empty() => format!("{home}/{rest}"),
+            _ => raw.to_string(),
+        }
+    } else {
+        raw.to_string()
+    };
+
+    let p = std::path::PathBuf::from(&expanded);
+    if let Ok(canon) = p.canonicalize() {
+        return canon;
+    }
+    let mut normalized = std::path::PathBuf::new();
+    for comp in p.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+/// Returns `true` if `path` points at the root filesystem, a sensitive OS directory,
+/// a runtime socket, or a sensitive user credential directory (`~/.ssh`, `~/.aws`, etc.).
+pub fn is_sensitive_host_path(path: &std::path::Path) -> bool {
+    let resolved = normalize_host_path(&path.to_string_lossy());
+    let s = resolved.to_string_lossy();
+
+    if resolved == std::path::Path::new("/") || s == "/" {
+        return true;
+    }
+    if s.ends_with(".sock") || s.contains("/docker.sock") || s.contains("/containerd.sock") {
+        return true;
+    }
+
+    const FORBIDDEN_SYSTEM_PREFIXES: &[&str] = &[
+        "/etc",
+        "/private/etc",
+        "/var",
+        "/private/var",
+        "/System",
+        "/Library",
+        "/proc",
+        "/sys",
+        "/dev",
+        "/boot",
+        "/root",
+    ];
+    for prefix in FORBIDDEN_SYSTEM_PREFIXES {
+        let pp = std::path::Path::new(prefix);
+        if resolved == pp || resolved.starts_with(pp) {
+            // Allow /var/folders and /private/var/folders (macOS user temp dirs)
+            if resolved.starts_with("/var/folders")
+                || resolved.starts_with("/private/var/folders")
+            {
+                continue;
+            }
+            return true;
+        }
+    }
+
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            let home_norm = normalize_host_path(&home);
+            const SENSITIVE_HOME_DIRS: &[&str] = &[
+                ".ssh",
+                ".gnupg",
+                ".aws",
+                ".kube",
+                ".colima-ui",
+                ".config/gcloud",
+                ".docker",
+                "Library/Keychains",
+                "Library/LaunchAgents",
+            ];
+            for rel in SENSITIVE_HOME_DIRS {
+                let forbidden = home_norm.join(rel);
+                if resolved == forbidden || resolved.starts_with(&forbidden) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    false
+}
+
+/// Validate a Docker `-v` or Colima `--mount` specification (blocks root, OS dirs,
+/// runtime sockets, and sensitive user credential directories).
+pub fn validate_bind_mount_spec(spec: &str) -> Result<(), String> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.chars().any(|c| c.is_control()) {
+        return Err(format!("Invalid mount specification: {:?}", spec));
+    }
+
+    // Extract the host path before the first ':' (for both `host:container[:opts]`
+    // and Colima's `host[:w]`).
+    let host_part = trimmed.split(':').next().unwrap_or("");
+    if host_part.is_empty() {
+        return Err(format!("Invalid mount specification: {:?}", spec));
+    }
+
+    // Named Docker volumes have no path separators or home-tilde prefix.
+    let looks_like_host_path = host_part.starts_with('/')
+        || host_part.starts_with('~')
+        || host_part.starts_with('.')
+        || host_part.contains('/');
+
+    if looks_like_host_path && is_sensitive_host_path(std::path::Path::new(host_part)) {
+        return Err(format!(
+            "Mounting sensitive host path '{}' is not permitted",
+            host_part
+        ));
+    }
+    Ok(())
+}
 
 /// Whitelist of resource types allowed for deletion (Fix #5)
 pub const K8S_DELETABLE_RESOURCES: &[&str] = &[
@@ -197,20 +453,27 @@ pub fn assert_path_within(base: &std::path::Path, candidate: &std::path::Path) -
         .canonicalize()
         .map_err(|e| format!("Cannot resolve base directory {}: {}", base.display(), e))?;
 
-    let resolved = if candidate.exists() {
-        candidate
+    // Use `symlink_metadata` (lstat) instead of `exists()` (stat) so a dangling
+    // symlink pointing outside `base` is rejected instead of falling through to
+    // the non-existent-file branch.
+    let resolved = match std::fs::symlink_metadata(candidate) {
+        Ok(_) => candidate
             .canonicalize()
-            .map_err(|e| format!("Cannot resolve path {}: {}", candidate.display(), e))?
-    } else {
-        let parent = candidate
-            .parent()
-            .ok_or_else(|| format!("Path has no parent: {}", candidate.display()))?;
-        let parent = parent
-            .canonicalize()
-            .map_err(|e| format!("Cannot resolve directory {}: {}", parent.display(), e))?;
-        match candidate.file_name() {
-            Some(name) => parent.join(name),
-            None => parent,
+            .map_err(|e| format!("Cannot resolve path {}: {}", candidate.display(), e))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let parent = candidate
+                .parent()
+                .ok_or_else(|| format!("Path has no parent: {}", candidate.display()))?;
+            let parent = parent
+                .canonicalize()
+                .map_err(|e| format!("Cannot resolve directory {}: {}", parent.display(), e))?;
+            match candidate.file_name() {
+                Some(name) => parent.join(name),
+                None => parent,
+            }
+        }
+        Err(e) => {
+            return Err(format!("Cannot inspect path {}: {}", candidate.display(), e));
         }
     };
 
@@ -220,6 +483,36 @@ pub fn assert_path_within(base: &std::path::Path, candidate: &std::path::Path) -
         Err(format!(
             "Path {} escapes {}",
             resolved.display(),
+            base.display()
+        ))
+    }
+}
+
+/// Assert that `candidate`'s parent directory resolves inside `base`, while
+/// permitting the leaf file itself to be a symlink to an external location
+/// (e.g., a dotfiles-managed `colima.yaml` inside `~/.colima/<profile>/`).
+///
+/// Rejects `..` traversal and symlinked parent directories pointing outside `base`.
+pub fn assert_parent_within(
+    base: &std::path::Path,
+    candidate: &std::path::Path,
+) -> Result<(), String> {
+    let base = base
+        .canonicalize()
+        .map_err(|e| format!("Cannot resolve base directory {}: {}", base.display(), e))?;
+    let parent = candidate
+        .parent()
+        .ok_or_else(|| format!("Path has no parent: {}", candidate.display()))?;
+    let parent = parent
+        .canonicalize()
+        .map_err(|e| format!("Cannot resolve directory {}: {}", parent.display(), e))?;
+
+    if parent.starts_with(&base) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Directory {} escapes {}",
+            parent.display(),
             base.display()
         ))
     }
@@ -319,5 +612,109 @@ mod tests {
         assert!(is_valid_k8s_name("kube-system"));
         assert!(is_valid_k8s_name("my-pod-123"));
         assert!(is_valid_k8s_name("custom.crd.example.io"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn assert_path_within_rejects_dangling_symlink_escape() {
+        let nonce = crate::path_util::random_hex_u64();
+        let base = std::env::temp_dir().join(format!("cui-dangling-base-{nonce}"));
+        let outside = std::env::temp_dir().join(format!("cui-dangling-out-{nonce}.txt"));
+        std::fs::create_dir_all(&base).unwrap();
+        let link = base.join("escape.yaml");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+        assert!(
+            assert_path_within(&base, &link).is_err(),
+            "dangling symlink escaping base must be rejected"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn assert_parent_within_allows_leaf_symlink_and_rejects_dir_symlink() {
+        let nonce = crate::path_util::random_hex_u64();
+        let base = std::env::temp_dir().join(format!("cui-parent-base-{nonce}"));
+        let external = std::env::temp_dir().join(format!("cui-parent-ext-{nonce}"));
+        let profile = base.join("default");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+
+        let target = external.join("colima.yaml");
+        std::fs::write(&target, "cpu: 4\n").unwrap();
+        let leaf_link = profile.join("colima.yaml");
+        std::os::unix::fs::symlink(&target, &leaf_link).unwrap();
+
+        // Leaf symlink inside real profile dir: allowed.
+        assert!(assert_parent_within(&base, &leaf_link).is_ok());
+        // Not-yet-created leaf inside real profile dir: allowed.
+        assert!(assert_parent_within(&base, &profile.join("other.yaml")).is_ok());
+
+        // Symlinked profile dir pointing outside base: rejected.
+        let dir_link = base.join("escaped-profile");
+        std::os::unix::fs::symlink(&external, &dir_link).unwrap();
+        assert!(assert_parent_within(&base, &dir_link.join("colima.yaml")).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&external);
+    }
+
+    #[test]
+    fn shell_injection_catches_pipes_newlines_and_redirects() {
+        for bad in [
+            "echo hi\nid",
+            "echo hi\rid",
+            "ls | sh",
+            "ls & id",
+            "cat < /etc/passwd",
+            "echo x > /tmp/pwn",
+            "id\0extra",
+        ] {
+            assert!(contains_shell_injection(bad), "must flag: {bad:?}");
+        }
+        assert!(!contains_shell_injection("ps aux"));
+    }
+
+    #[test]
+    fn container_id_and_docker_extra_args_block_bypasses() {
+        assert!(!is_valid_container_id("-u"));
+        assert!(!is_valid_container_id("--privileged"));
+        assert!(!is_valid_container_id("../evil"));
+        assert!(is_valid_container_id("a1b2c3d4e5f6"));
+        assert!(is_valid_container_id("my_app-1.prod"));
+
+        let split_cap = vec!["--cap-add".to_string(), "SYS_ADMIN".to_string()];
+        assert!(validate_docker_extra_args(&split_cap).is_err());
+
+        let split_ipc = vec!["--ipc".to_string(), "host".to_string()];
+        assert!(validate_docker_extra_args(&split_ipc).is_err());
+
+        let short_vol = vec!["-v/:/mnt".to_string()];
+        assert!(validate_docker_extra_args(&short_vol).is_err());
+
+        let sec_opt = vec!["--security-opt=seccomp=unconfined".to_string()];
+        assert!(validate_docker_extra_args(&sec_opt).is_err());
+
+        let safe = vec!["--memory=512m".to_string(), "--restart=unless-stopped".to_string()];
+        assert!(validate_docker_extra_args(&safe).is_ok());
+    }
+
+    #[test]
+    fn bind_mount_validation_blocks_root_and_sensitive_dirs() {
+        for bad in [
+            "/:w",
+            "//:/mnt",
+            "/./:/mnt",
+            "/etc:/host-etc",
+            "/var/run/docker.sock:/var/run/docker.sock",
+            "~/.ssh:/root/.ssh",
+            "~/.colima-ui:/data",
+        ] {
+            assert!(validate_bind_mount_spec(bad).is_err(), "must reject mount: {bad}");
+        }
+        assert!(validate_bind_mount_spec("my_named_vol:/data").is_ok());
+        assert!(validate_bind_mount_spec("/tmp/my-app-data:/data:ro").is_ok());
     }
 }

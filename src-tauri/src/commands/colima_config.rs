@@ -11,7 +11,7 @@
 //! release adds would be deleted from the user's file. Writing that atomically
 //! only guarantees the deletion is not interrupted.
 //!
-//! So the whole read/modify/write path here works on `serde_yml::Value`. We
+//! So the whole read/modify/write path here works on `serde_norway::Value`. We
 //! mutate the specific keys the UI owns and hand the rest of the document back
 //! untouched. `round_trip_preserves_unmanaged_fields` in the tests below is the
 //! executable form of that promise.
@@ -24,7 +24,7 @@
 //! path is unreachable without a successfully parsed document.
 
 use serde::{Deserialize, Serialize};
-use serde_yml::Value;
+use serde_norway::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -151,20 +151,52 @@ fn config_path(home: &Path, profile: &str) -> Result<PathBuf, ColimaError> {
     Ok(home.join(profile).join("colima.yaml"))
 }
 
-/// As [`config_path`], but the file must exist — so the containment check can
-/// resolve symlinks for real.
+/// As [`config_path`], but the file must exist and its profile directory must
+/// resolve inside `home` (permitting `colima.yaml` itself to be a symlink into
+/// a dotfiles repo — GitHub #107).
 fn existing_config_path(home: &Path, profile: &str) -> Result<PathBuf, ColimaError> {
     let path = config_path(home, profile)?;
-    if !path.exists() {
-        return Err(ColimaError::new(
-            ErrorCode::NotFound,
-            format!(
-                "No config for profile {:?}. Start the instance once to create it.",
-                profile
-            ),
-        ));
+
+    match std::fs::symlink_metadata(&path) {
+        Ok(sym_meta) => {
+            if sym_meta.file_type().is_symlink() && std::fs::metadata(&path).is_err() {
+                return Err(ColimaError::new(
+                    ErrorCode::NotFound,
+                    format!(
+                        "colima.yaml for profile {:?} is a broken symlink.",
+                        profile
+                    ),
+                ));
+            }
+        }
+        Err(_) => {
+            return Err(ColimaError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "No config for profile {:?}. Start the instance once to create it.",
+                    profile
+                ),
+            ));
+        }
     }
-    crate::validation::assert_path_within(home, &path).map_err(ColimaError::validation)?;
+
+    crate::validation::assert_parent_within(home, &path).map_err(ColimaError::validation)?;
+
+    let meta = std::fs::metadata(&path)
+        .map_err(|e| ColimaError::internal(format!("Cannot stat {}: {}", path.display(), e)))?;
+    if !meta.is_file() {
+        return Err(ColimaError::validation(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    if meta.len() > crate::instance_reader::MAX_CONFIG_FILE_BYTES {
+        return Err(ColimaError::validation(format!(
+            "{} exceeds maximum size of {} bytes",
+            path.display(),
+            crate::instance_reader::MAX_CONFIG_FILE_BYTES
+        )));
+    }
     Ok(path)
 }
 
@@ -185,14 +217,17 @@ fn mtime_of(path: &Path) -> Result<i64, ColimaError> {
 
 /// Parse a profile's colima.yaml into an untyped document.
 ///
-/// Hard-fails on a malformed file. serde_yml reports the line and column in its
+/// Hard-fails on a malformed file. serde_norway reports the line and column in its
 /// `Display`, so the message the user sees points at the broken line.
 pub fn read_raw(home: &Path, profile: &str) -> Result<(Value, i64), ColimaError> {
     let path = existing_config_path(home, profile)?;
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| ColimaError::internal(format!("Cannot read {}: {}", path.display(), e)))?;
+    let text = crate::instance_reader::read_bounded_file(
+        &path,
+        crate::instance_reader::MAX_CONFIG_FILE_BYTES,
+    )
+    .map_err(|e| ColimaError::internal(format!("Cannot read {}: {}", path.display(), e)))?;
 
-    let value: Value = serde_yml::from_str(&text).map_err(|e| {
+    let value: Value = serde_norway::from_str(&text).map_err(|e| {
         ColimaError::validation(format!("{} is not valid YAML: {}", path.display(), e))
     })?;
 
@@ -233,7 +268,7 @@ fn set_path(doc: &mut Value, dotted: &str, new_value: Value) {
             *cur = Value::Mapping(Default::default());
         }
         let map = cur.as_mapping_mut().expect("just ensured mapping");
-        let key = (*segment).to_string();
+        let key = Value::String((*segment).to_string());
         cur = map
             .entry(key)
             .or_insert_with(|| Value::Mapping(Default::default()));
@@ -244,7 +279,7 @@ fn set_path(doc: &mut Value, dotted: &str, new_value: Value) {
     cur.as_mapping_mut()
         .expect("just ensured mapping")
         .insert(
-            segments[segments.len() - 1].to_string(),
+            Value::String(segments[segments.len() - 1].to_string()),
             new_value,
         );
 }
@@ -260,7 +295,7 @@ fn render(value: Option<&Value>) -> Option<String> {
         Value::String(s) => s.clone(),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
-        other => serde_yml::to_string(other)
+        other => serde_norway::to_string(other)
             .unwrap_or_default()
             .trim()
             .replace('\n', ", "),
@@ -512,29 +547,122 @@ pub fn write_atomic(home: &Path, profile: &str, doc: &Value) -> Result<String, C
         .parent()
         .ok_or_else(|| ColimaError::internal("config path has no parent"))?;
 
-    let serialized = serde_yml::to_string(doc)
+    let is_symlink = std::fs::symlink_metadata(&path)
+        .is_ok_and(|m| m.file_type().is_symlink());
+
+    // If `colima.yaml` is a symlink (e.g. to a dotfiles repo), write through to
+    // the canonical target so the symlink itself stays intact.
+    let dest = if is_symlink {
+        let resolved = std::fs::canonicalize(&path).map_err(|e| {
+            ColimaError::internal(format!(
+                "Cannot resolve symlink target for {}: {}",
+                path.display(),
+                e
+            ))
+        })?;
+        let dest_meta = std::fs::metadata(&resolved).map_err(|e| {
+            ColimaError::internal(format!(
+                "Cannot stat symlink target {}: {}",
+                resolved.display(),
+                e
+            ))
+        })?;
+        if !dest_meta.is_file() {
+            return Err(ColimaError::validation(format!(
+                "Symlink target {} is not a regular file",
+                resolved.display()
+            )));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let home_uid = std::fs::metadata(home)
+                .map_err(|e| {
+                    ColimaError::internal(format!("Cannot stat {}: {}", home.display(), e))
+                })?
+                .uid();
+            if dest_meta.uid() != home_uid {
+                return Err(ColimaError::validation(format!(
+                    "Refusing to write through symlink target {} owned by a different user",
+                    resolved.display()
+                )));
+            }
+        }
+        resolved
+    } else {
+        path.clone()
+    };
+
+    let dest_meta = std::fs::metadata(&dest).ok();
+    let dest_dir = dest
+        .parent()
+        .ok_or_else(|| ColimaError::internal("destination config path has no parent"))?;
+    let dest_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("colima.yaml");
+
+    let serialized = serde_norway::to_string(doc)
         .map_err(|e| ColimaError::internal(format!("Cannot serialize config: {}", e)))?;
 
+    // Keep backups inside `<colima_home>/<profile>/` with owner-only `0600` mode
+    // so external dotfiles directories are never polluted with `.bak` files.
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let backup = dir.join(format!("colima.yaml.{}.bak", stamp));
     crate::validation::assert_path_within(home, &backup).map_err(ColimaError::validation)?;
-    std::fs::copy(&path, &backup)
+    let existing_raw = crate::instance_reader::read_bounded_file(
+        &path,
+        crate::instance_reader::MAX_CONFIG_FILE_BYTES,
+    )
+    .map_err(|e| ColimaError::internal(format!("Cannot read config for backup: {}", e)))?;
+    crate::path_util::write_private_file(&backup, existing_raw.as_bytes())
         .map_err(|e| ColimaError::internal(format!("Cannot write backup: {}", e)))?;
 
-    let tmp = dir.join(format!("colima.yaml.{}.tmp", stamp));
-    crate::validation::assert_path_within(home, &tmp).map_err(ColimaError::validation)?;
-    {
-        let mut file = std::fs::File::create(&tmp)
-            .map_err(|e| ColimaError::internal(format!("Cannot create temp file: {}", e)))?;
-        file.write_all(serialized.as_bytes())
-            .map_err(|e| ColimaError::internal(format!("Cannot write temp file: {}", e)))?;
-        file.sync_all()
-            .map_err(|e| ColimaError::internal(format!("Cannot fsync temp file: {}", e)))?;
+    // Stage the new contents beside `dest` (same filesystem for atomic rename)
+    // using an unpredictable nonce, `create_new(true)`, `0600` initial mode, and `O_NOFOLLOW`.
+    let nonce = crate::path_util::random_hex_u64();
+    let tmp = dest_dir.join(format!(
+        ".{}.{}.{}.tmp",
+        dest_name,
+        std::process::id(),
+        nonce
+    ));
+    if !is_symlink {
+        crate::validation::assert_path_within(home, &tmp).map_err(ColimaError::validation)?;
     }
 
-    std::fs::rename(&tmp, &path).map_err(|e| {
+    let write_res = (|| -> std::io::Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(serialized.as_bytes())?;
+        #[cfg(unix)]
+        if let Some(ref orig_meta) = dest_meta {
+            use std::os::unix::fs::PermissionsExt;
+            // Preserve the target's mode bits while ensuring it is never world-writable.
+            let safe_mode = orig_meta.permissions().mode() & 0o775;
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(safe_mode));
+        }
+        file.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(ColimaError::internal(format!(
+            "Cannot write temp config file: {}",
+            e
+        )));
+    }
+
+    std::fs::rename(&tmp, &dest).map_err(|e| {
         // Leave nothing half-written behind if the rename itself failed.
         let _ = std::fs::remove_file(&tmp);
         ColimaError::internal(format!("Cannot replace config: {}", e))
@@ -731,7 +859,7 @@ customFutureKey: preserved
     }
 
     fn parse(text: &str) -> Value {
-        serde_yml::from_str(text).expect("fixture must parse")
+        serde_norway::from_str(text).expect("fixture must parse")
     }
 
     fn temp_home(config: &str) -> tempdir::Home {
@@ -1096,5 +1224,86 @@ customFutureKey: preserved
         );
         assert_eq!(get_path(&doc, "network.address"), Some(&Value::Bool(true)));
         assert_eq!(doc.get("cpu").and_then(|v| v.as_u64()), Some(2));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn symlinked_colima_yaml_reads_and_writes_through_preserving_link_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let nonce = crate::path_util::random_hex_u64();
+        let home = std::env::temp_dir().join(format!("cui-cfg-sym-home-{nonce}"));
+        let dotfiles = std::env::temp_dir().join(format!("cui-cfg-sym-dot-{nonce}"));
+        let profile_dir = home.join("default");
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        std::fs::create_dir_all(&dotfiles).unwrap();
+
+        let target = dotfiles.join("colima.yaml");
+        std::fs::write(&target, FULL_CONFIG).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+        let link = profile_dir.join("colima.yaml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let (mut doc, _) = read_raw(&home, "default").expect("read through symlink");
+        apply_changes(
+            &mut doc,
+            &ConfigChanges {
+                cpu: Some(8),
+                ..Default::default()
+            },
+        );
+        let backup = write_atomic(&home, "default", &doc).expect("write through symlink");
+
+        // Symlink itself must remain a symlink!
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        // Target file must have updated content and preserved 0640 permissions.
+        let (re_read, _) = read_raw(&home, "default").unwrap();
+        assert_eq!(re_read.get("cpu").and_then(|v| v.as_u64()), Some(8));
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        // Backup must live inside the profile dir with 0600 permissions, never in dotfiles.
+        let backup_path = PathBuf::from(&backup);
+        assert!(backup_path.starts_with(&profile_dir));
+        assert_eq!(
+            std::fs::metadata(&backup_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let dot_entries: Vec<_> = std::fs::read_dir(&dotfiles).unwrap().collect();
+        assert_eq!(dot_entries.len(), 1, "dotfiles dir must not contain backups or temp files");
+
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&dotfiles);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn symlinked_profile_dir_and_broken_symlink_are_rejected() {
+        let nonce = crate::path_util::random_hex_u64();
+        let home = std::env::temp_dir().join(format!("cui-cfg-rej-home-{nonce}"));
+        let external = std::env::temp_dir().join(format!("cui-cfg-rej-ext-{nonce}"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+
+        // Symlinked profile directory -> rejected
+        std::fs::write(external.join("colima.yaml"), FULL_CONFIG).unwrap();
+        std::os::unix::fs::symlink(&external, home.join("escape")).unwrap();
+        assert!(read_raw(&home, "escape").is_err());
+
+        // Broken colima.yaml symlink -> clear NotFound error
+        let broken_prof = home.join("broken");
+        std::fs::create_dir_all(&broken_prof).unwrap();
+        std::os::unix::fs::symlink(external.join("does-not-exist.yaml"), broken_prof.join("colima.yaml"))
+            .unwrap();
+        let err = read_raw(&home, "broken").unwrap_err();
+        assert!(
+            err.to_string().contains("broken symlink"),
+            "unexpected error: {err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&external);
     }
 }

@@ -28,11 +28,18 @@
 //! off-thread rather than weakening the rules.
 
 use regex_lite::Regex;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 /// What replaces a redacted value. Keeps the parameter/header name visible so
 /// the message stays useful for debugging.
 const MASK: &str = "<redacted>";
+
+/// Replacement token for JWT credentials detected by shape.
+const JWT_MASK: &str = "<redacted-jwt>";
+
+/// Replacement token for email addresses detected in logs or error strings.
+const EMAIL_MASK: &str = "<redacted-email>";
 
 /// Credential-bearing query parameters: `?key=`, `&api_key=`, `?access_token=` …
 static QUERY_PARAM: LazyLock<Regex> = LazyLock::new(|| {
@@ -205,6 +212,23 @@ static HOME_PATH: LazyLock<Regex> = LazyLock::new(|| {
 /// misleading edit rather than a privacy win.
 const NON_ACCOUNT_HOME_DIRS: &[&str] = &["Shared", "Guest"];
 
+/// JWT tokens (`header.payload.signature`) with base64url segments of at least 8
+/// characters each, matching standard `eyJ...` JOSE headers and JSON payloads.
+static JWT_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+        .expect("JWT_TOKEN regex is valid")
+});
+
+/// Standard email addresses (`local@domain.tld`).
+///
+/// Requires at least one domain label plus an ASCII alphabetic TLD of 2+ chars
+/// so Docker image digests (`nginx@sha256:abc...`), bare SSH host targets
+/// (`root@prod-01`), and host-port/IP patterns (`user@10.0.0.1`) never match.
+static EMAIL_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b[A-Za-z0-9._%+\-]+@(?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,}\b")
+        .expect("EMAIL_ADDRESS regex is valid")
+});
+
 /// Provider key shapes. Deliberately conservative: patterns must be distinctive
 /// enough that they cannot match legitimate output.
 ///
@@ -212,36 +236,237 @@ const NON_ACCOUNT_HOME_DIRS: &[&str] = &["Shared", "Guest"];
 /// hex pattern would also match Docker image digests, which we must keep
 /// readable — a false positive there would break diagnostics for every user to
 /// protect a minority of providers. Rule 1 (position) covers those keys instead.
-static KEY_SHAPES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+///
+/// Paired with each pattern's required ASCII literal trigger so `redact()` skips
+/// regex evaluation completely when a pattern cannot possibly match.
+static KEY_SHAPES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
         // OpenAI, Anthropic (sk-ant-), OpenRouter (sk-or-), DeepSeek, Together
-        r"sk-[A-Za-z0-9._\-]{16,}",
+        ("sk-", r"sk-[A-Za-z0-9._\-]{16,}"),
         // Google AI Studio / Gemini
-        r"AIza[A-Za-z0-9_\-]{20,}",
+        ("AIza", r"AIza[A-Za-z0-9_\-]{20,}"),
         // Groq
-        r"gsk_[A-Za-z0-9]{20,}",
+        ("gsk_", r"gsk_[A-Za-z0-9]{20,}"),
         // Hugging Face
-        r"hf_[A-Za-z0-9]{16,}",
+        ("hf_", r"hf_[A-Za-z0-9]{16,}"),
         // GitHub tokens, in case one ends up in a diagnostic bundle
-        r"gh[pousr]_[A-Za-z0-9]{16,}",
+        ("gh", r"gh[pousr]_[A-Za-z0-9]{16,}"),
         // This app's own HTTP API bearer token (see auth::get_api_token)
-        r"colima-[0-9a-f]{64}",
+        ("colima-", r"colima-[0-9a-f]{64}"),
         // AWS access key id. The 40-char secret key that accompanies it has no
         // distinctive prefix and is deliberately absent — matching bare base64
         // runs is exactly the false-positive class this list refuses. In
         // practice the secret arrives as `AWS_SECRET_ACCESS_KEY=…`, which
         // ENV_ASSIGNMENT covers by position.
-        r"AKIA[0-9A-Z]{16}",
-        // JWT: three base64url segments. Long minimums keep it from matching
-        // ordinary dotted identifiers.
-        r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+        ("AKIA", r"AKIA[0-9A-Z]{16}"),
+        // JWT tokens are handled by `JWT_TOKEN` (with `<redacted-jwt>`).
         // PEM blocks are NOT here — see PEM_BLOCK, which must run before the
         // assignment rules rather than after them.
     ]
     .iter()
-    .map(|p| Regex::new(p).expect("key shape regex is valid"))
+    .map(|(trigger, p)| (*trigger, Regex::new(p).expect("key shape regex is valid")))
     .collect()
 });
+
+fn is_trivial_home_root(trimmed: &str) -> bool {
+    trimmed.len() < 4
+        || matches!(
+            trimmed,
+            "/" | "/tmp"
+                | "/private/tmp"
+                | "/var/tmp"
+                | "/private/var/tmp"
+                | "/Users"
+                | "/home"
+                | "/Users/Shared"
+                | "/Users/Guest"
+                | "/var"
+                | "/etc"
+                | "/usr"
+                | "/opt"
+        )
+}
+
+fn is_canonical_two_segment_home(trimmed: &str) -> bool {
+    trimmed
+        .strip_prefix("/Users/")
+        .or_else(|| trimmed.strip_prefix("/home/"))
+        .is_some_and(|rest| {
+            !rest.is_empty()
+                && !rest.contains('/')
+                && !rest.chars().any(char::is_whitespace)
+                && !NON_ACCOUNT_HOME_DIRS.contains(&rest)
+                && !rest
+                    .chars()
+                    .any(|c| matches!(c, ':' | ',' | ';' | '"' | '\'' | ')' | ']'))
+        })
+}
+
+fn replace_home_literal(input: &str, home: &str, replacement: &str) -> String {
+    if home.is_empty() || !input.contains(home) {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(idx) = rest.find(home) {
+        let after_idx = idx + home.len();
+        let prev_char = rest[..idx].chars().next_back();
+        let next_char = rest[after_idx..].chars().next();
+
+        let left_ok = prev_char.is_none_or(|c| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '=' | ':' | '"' | '\'' | '(' | '[' | '{' | ',' | ';' | '<'
+                )
+        }) || rest[..idx].ends_with("://");
+        let right_ok = next_char.is_none_or(|c| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '/' | '\\' | ':' | ',' | ';' | '"' | '\'' | ')' | ']' | '}' | '>'
+                )
+        });
+
+        if left_ok && right_ok {
+            out.push_str(&rest[..idx]);
+            out.push_str(replacement);
+            rest = &rest[after_idx..];
+        } else {
+            let step = rest[idx..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&rest[..idx + step]);
+            rest = &rest[idx + step..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn mask_home_caps(caps: &regex_lite::Captures) -> String {
+    let root = &caps[1];
+    let name = &caps[2];
+    if NON_ACCOUNT_HOME_DIRS.contains(&name) {
+        format!("/{root}/{name}")
+    } else {
+        format!("/{root}/<user>")
+    }
+}
+
+fn current_home_dir() -> Option<String> {
+    std::env::var("HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("USERPROFILE").ok().filter(|s| !s.is_empty()))
+}
+
+fn redact_home_cow<'a>(input: Cow<'a, str>, home_dir: Option<&str>) -> Cow<'a, str> {
+    let mut out = input;
+
+    if let Some(raw_home) = home_dir {
+        let trimmed = raw_home.trim_end_matches(['/', '\\']);
+        if !is_trivial_home_root(trimmed)
+            && !is_canonical_two_segment_home(trimmed)
+            && out.contains(trimmed)
+        {
+            let replacement = if trimmed
+                .strip_prefix("/Users/")
+                .is_some_and(|rest| !rest.contains('/'))
+            {
+                "/Users/<user>"
+            } else if trimmed
+                .strip_prefix("/home/")
+                .is_some_and(|rest| !rest.contains('/'))
+            {
+                "/home/<user>"
+            } else {
+                "<home>"
+            };
+            let replaced = replace_home_literal(&out, trimmed, replacement);
+            if replaced != out.as_ref() {
+                out = Cow::Owned(replaced);
+            }
+        }
+    }
+
+    if out.contains("/Users/") || out.contains("/home/") {
+        out = match out {
+            Cow::Borrowed(s) => HOME_PATH.replace_all(s, mask_home_caps),
+            Cow::Owned(s) => match HOME_PATH.replace_all(&s, mask_home_caps) {
+                Cow::Borrowed(_) => Cow::Owned(s),
+                Cow::Owned(next) => Cow::Owned(next),
+            },
+        };
+    }
+
+    out
+}
+
+#[cfg(test)]
+fn redact_home_with(input: &str, home_dir: Option<&str>) -> String {
+    redact_home_cow(Cow::Borrowed(input), home_dir).into_owned()
+}
+
+/// Scrub host `$HOME` paths and `/Users/<account>` / `/home/<account>` segments
+/// while keeping `/Users/Shared`, `/Users/Guest`, and directory structure intact.
+pub fn redact_home(input: &str) -> String {
+    let home = current_home_dir();
+    redact_home_cow(Cow::Borrowed(input), home.as_deref()).into_owned()
+}
+
+fn replace_cow<'a>(buf: Cow<'a, str>, re: &Regex, rep: &str) -> Cow<'a, str> {
+    match buf {
+        Cow::Borrowed(s) => re.replace_all(s, rep),
+        Cow::Owned(s) => match re.replace_all(&s, rep) {
+            Cow::Borrowed(_) => Cow::Owned(s),
+            Cow::Owned(next) => Cow::Owned(next),
+        },
+    }
+}
+
+fn contains_ascii_icase(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    if haystack.len() < needle_lower.len() {
+        return false;
+    }
+    let first_lower = needle_lower[0];
+    let first_upper = first_lower.to_ascii_uppercase();
+    for i in 0..=(haystack.len() - needle_lower.len()) {
+        let b = haystack[i];
+        if (b == first_lower || b == first_upper)
+            && haystack[i..i + needle_lower.len()].eq_ignore_ascii_case(needle_lower)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` if `bytes` contains any ASCII case-insensitive substring
+/// required by `HEADER_KEY` or `SECRET_WORDS` (`ASSIGN_*`).
+fn contains_secret_or_header_keyword(bytes: &[u8]) -> bool {
+    const NEEDLES: &[&[u8]] = &[
+        b"pass",
+        b"secret",
+        b"token",
+        b"key",
+        b"credential",
+        b"salt",
+        b"dsn",
+        b"authorization",
+    ];
+    for i in 0..bytes.len() {
+        let first = bytes[i].to_ascii_lowercase();
+        if !matches!(first, b'p' | b's' | b't' | b'k' | b'c' | b'd' | b'a') {
+            continue;
+        }
+        let rest = &bytes[i..];
+        for needle in NEEDLES {
+            if rest.len() >= needle.len() && rest[..needle.len()].eq_ignore_ascii_case(needle) {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 /// Strip credentials from a string before it is shown, logged, or reported.
 ///
@@ -253,49 +478,79 @@ static KEY_SHAPES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 /// - [`PEM_BLOCK`] runs **first**. It is the only rule whose match contains
 ///   spaces, so any assignment rule running earlier truncates it and prevents it
 ///   from matching at all.
-/// - [`HOME_PATH`] runs **last**. It is identity rather than credentials, and
+/// - [`redact_home`] runs **last**. It is identity rather than credentials, and
 ///   running it earlier could cut into a value another rule was still matching.
 ///
 /// Everything between is order-independent, because [`SECRET_VALUE`] excludes
 /// the characters [`MASK`] is made of — a rule cannot re-match another rule's
 /// output and extend past it.
 pub fn redact(input: &str) -> String {
-    let keep_group_1 = format!("${{1}}{}", MASK);
+    let mut out = Cow::Borrowed(input);
 
-    let mut out = PEM_BLOCK.replace_all(input, MASK).into_owned();
-
-    for re in [
-        &*QUERY_PARAM,
-        &*BEARER,
-        &*HEADER_KEY,
-        &*ASSIGN_EQ,
-        &*ASSIGN_FLAG,
-        &*ASSIGN_JSON,
-        &*ASSIGN_YAML_UPPER,
-        &*ASSIGN_YAML_LOWER,
-    ] {
-        out = re.replace_all(&out, keep_group_1.as_str()).into_owned();
+    if out.contains("-----BEGIN ") {
+        out = replace_cow(out, &PEM_BLOCK, MASK);
     }
 
-    out = URL_CREDENTIAL
-        .replace_all(&out, format!("${{1}}{}@", MASK).as_str())
-        .into_owned();
+    let has_eq = out.contains('=');
+    let has_colon = out.contains(':');
+    let has_keyword =
+        (has_eq || has_colon || out.contains('-')) && contains_secret_or_header_keyword(out.as_bytes());
+    let has_bearer = out.len() >= 15 && contains_ascii_icase(out.as_bytes(), b"bearer");
 
-    for re in KEY_SHAPES.iter() {
-        out = re.replace_all(&out, MASK).into_owned();
-    }
-
-    HOME_PATH
-        .replace_all(&out, |caps: &regex_lite::Captures| {
-            let root = &caps[1];
-            let name = &caps[2];
-            if NON_ACCOUNT_HOME_DIRS.contains(&name) {
-                format!("/{root}/{name}")
-            } else {
-                format!("/{root}/<user>")
+    if (has_eq && (out.contains('?') || out.contains('&')))
+        || has_bearer
+        || (has_keyword && (has_eq || has_colon || out.contains('-')))
+    {
+        let keep_group_1 = format!("${{1}}{}", MASK);
+        if has_eq && (out.contains('?') || out.contains('&')) {
+            out = replace_cow(out, &QUERY_PARAM, keep_group_1.as_str());
+        }
+        if has_bearer {
+            out = replace_cow(out, &BEARER, keep_group_1.as_str());
+        }
+        if has_keyword {
+            if has_colon || has_eq {
+                out = replace_cow(out, &HEADER_KEY, keep_group_1.as_str());
             }
-        })
-        .into_owned()
+            if has_eq {
+                out = replace_cow(out, &ASSIGN_EQ, keep_group_1.as_str());
+            }
+            if out.contains('-') && (out.contains(' ') || out.contains('\t')) {
+                out = replace_cow(out, &ASSIGN_FLAG, keep_group_1.as_str());
+            }
+            if has_colon {
+                if out.contains('"') {
+                    out = replace_cow(out, &ASSIGN_JSON, keep_group_1.as_str());
+                }
+                out = replace_cow(out, &ASSIGN_YAML_UPPER, keep_group_1.as_str());
+                if contains_ascii_icase(out.as_bytes(), b"pass") {
+                    out = replace_cow(out, &ASSIGN_YAML_LOWER, keep_group_1.as_str());
+                }
+            }
+        }
+    }
+
+    if out.contains('@') && out.contains("://") {
+        let url_rep = format!("${{1}}{}@", MASK);
+        out = replace_cow(out, &URL_CREDENTIAL, url_rep.as_str());
+    }
+
+    if out.contains("eyJ") && out.contains('.') {
+        out = replace_cow(out, &JWT_TOKEN, JWT_MASK);
+    }
+
+    for (trigger, re) in KEY_SHAPES.iter() {
+        if out.contains(trigger) {
+            out = replace_cow(out, re, MASK);
+        }
+    }
+
+    if out.contains('@') && out.contains('.') {
+        out = replace_cow(out, &EMAIL_ADDRESS, EMAIL_MASK);
+    }
+
+    let home = current_home_dir();
+    redact_home_cow(out, home.as_deref()).into_owned()
 }
 
 /// Convenience wrapper for the common `map_err(|e| format!("...: {}", e))`
@@ -575,5 +830,113 @@ mod tests {
         let out = redact_err("Request failed", "url https://x.test/v1?key=AIzaSy0123456789abcdefghijkl");
         assert!(!out.contains("AIzaSy0123456789abcdefghijkl"), "key leaked: {out}");
         assert!(out.starts_with("Request failed:"));
+    }
+
+    #[test]
+    fn redacts_jwt_with_distinct_mask_including_8_char_segments() {
+        let jwt = "eyJ12345678.eyJabcdefgh.sig12345";
+        let out = redact(&format!("token={jwt} and bare {jwt}"));
+        assert!(!out.contains(jwt), "jwt leaked: {out}");
+        assert!(
+            out.contains("<redacted-jwt>"),
+            "expected <redacted-jwt> mask in: {out}"
+        );
+        assert_eq!(redact(&out), out, "jwt redaction must be idempotent");
+    }
+
+    #[test]
+    fn redacts_email_addresses_without_false_positives() {
+        let out = redact("notify alice.dev+ci@sub.example.co.uk or \"ops@company.io\"");
+        assert!(!out.contains("alice.dev+ci@sub.example.co.uk"), "email leaked: {out}");
+        assert!(!out.contains("ops@company.io"), "email leaked: {out}");
+        assert_eq!(
+            out,
+            "notify <redacted-email> or \"<redacted-email>\"",
+            "unexpected email mask output: {out}"
+        );
+        assert_eq!(redact(&out), out, "email redaction must be idempotent");
+    }
+
+    #[test]
+    fn preserves_docker_digests_ssh_hosts_and_url_hosts_near_at_sign() {
+        let digest = "nginx:1.27@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+        let ghcr = "ghcr.io/my.org/app:latest@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let ssh_host = "ssh deploy@prod-db-01 failed";
+        let ssh_ip = "ssh ubuntu@10.0.1.25 timed out";
+        let npm_ver = "vitest@3.0.0";
+
+        for intact in [digest, ghcr, ssh_host, ssh_ip, npm_ver] {
+            assert_eq!(redact(intact), intact, "false-positive redaction on: {intact}");
+        }
+
+        // URL userinfo is masked by URL_CREDENTIAL, while the host stays intact.
+        let url_out = redact("https://alice@example.com/v1/status");
+        assert!(!url_out.contains("alice"), "userinfo leaked: {url_out}");
+        assert!(
+            url_out.contains("example.com/v1/status"),
+            "host was eaten: {url_out}"
+        );
+    }
+
+    #[test]
+    fn redact_home_scrubs_standard_and_custom_home_paths_safely() {
+        let std_out = redact_home("unix:///Users/alice/.colima/default/docker.sock");
+        assert!(!std_out.contains("alice"));
+        assert_eq!(std_out, "unix:///Users/<user>/.colima/default/docker.sock");
+
+        let custom = redact_home_with(
+            "reading /opt/ci-runners/alice/.colima/colima.yaml and unix:///opt/ci-runners/alice/s.sock",
+            Some("/opt/ci-runners/alice"),
+        );
+        assert!(!custom.contains("alice"), "custom home leaked: {custom}");
+        assert_eq!(
+            custom,
+            "reading <home>/.colima/colima.yaml and unix://<home>/s.sock"
+        );
+
+        // Partial prefix/suffix matches must not be corrupted.
+        let boundary = redact_home_with(
+            "/opt/ci-runners/alice_backup/file /mnt/opt/ci-runners/alice/file",
+            Some("/opt/ci-runners/alice"),
+        );
+        assert_eq!(
+            boundary,
+            "/opt/ci-runners/alice_backup/file /mnt/opt/ci-runners/alice/file"
+        );
+
+        // Windows home path support.
+        let win = redact_home_with(
+            r"C:\Users\alice\.colima\config",
+            Some(r"C:\Users\alice"),
+        );
+        assert_eq!(win, r"<home>\.colima\config");
+
+        // Trivial OS roots like /tmp must never be scrubbed.
+        let tmp_safe = redact_home_with("socket /tmp/colima.sock", Some("/tmp"));
+        assert_eq!(tmp_safe, "socket /tmp/colima.sock");
+
+        // Live $HOME from environment is scrubbed when present in input.
+        if let Ok(live_home) = std::env::var("HOME") {
+            let trimmed = live_home.trim_end_matches('/');
+            if !is_trivial_home_root(trimmed) {
+                let live_out = redact_home(&format!("{trimmed}/.colima-ui/crashes"));
+                assert!(
+                    !live_out.contains(trimmed),
+                    "live $HOME leaked into output: {live_out}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn redact_is_idempotent_across_all_new_rules() {
+        let sample = concat!(
+            "bearer=eyJ12345678.eyJabcdefgh.sig12345 ",
+            "contact=dev@example.org ",
+            "path=/Users/alice/.colima/default/docker.sock ",
+            "digest=nginx@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        );
+        let once = redact(sample);
+        assert_eq!(redact(&once), once);
     }
 }

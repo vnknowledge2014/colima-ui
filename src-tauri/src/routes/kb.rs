@@ -13,7 +13,14 @@ pub async fn api_get_settings(
 ) -> (StatusCode, Json<ApiResponse<serde_json::Value>>) {
     if let Some(key) = params.get("key") {
         match knowledge_bank::get_setting(key.clone()).await {
-            Ok(Some(val)) => ok(serde_json::Value::String(val)),
+            Ok(Some(val)) => {
+                let safe = if knowledge_bank::is_secret_setting_key(key) && !val.is_empty() {
+                    "[REDACTED]".to_string()
+                } else {
+                    val
+                };
+                ok(serde_json::Value::String(safe))
+            }
             Ok(None) => ok(serde_json::Value::Null),
             Err(e) => err(e),
         }
@@ -22,7 +29,14 @@ pub async fn api_get_settings(
             Ok(settings) => {
                 let obj: serde_json::Map<String, serde_json::Value> = settings
                     .into_iter()
-                    .map(|(k, v)| (k, serde_json::Value::String(v)))
+                    .map(|(k, v)| {
+                        let safe = if knowledge_bank::is_secret_setting_key(&k) && !v.is_empty() {
+                            "[REDACTED]".to_string()
+                        } else {
+                            v
+                        };
+                        (k, serde_json::Value::String(safe))
+                    })
                     .collect();
                 ok(serde_json::Value::Object(obj))
             }

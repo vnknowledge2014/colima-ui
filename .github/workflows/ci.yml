@@ -49,6 +49,16 @@ jobs:
       - name: i18n key gate (locales must agree)
         run: npm run check:i18n
 
+      - name: UI security diff scan
+        run: |
+          python3 scripts/ci/ui-diff-scan.py --all
+          python3 scripts/ci/ui-diff-scan.py --self-test
+
+      - name: PR regression & fix-registry gate
+        run: |
+          python3 scripts/ci/check-pr-gates.py
+          python3 scripts/ci/check-pr-gates.py --self-test
+
       # The suite exists and is fast; without this it was never enforced
       # anywhere — not here, not in the pre-push hook.
       - name: Unit tests (vitest)
