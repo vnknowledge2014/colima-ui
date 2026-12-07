@@ -95,18 +95,19 @@
   <SettingsSection title="System Dependencies">
     <div style="display: flex; flex-direction: column; gap: 0;">
       {#each deps as dep, i (dep.name)}
-        <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: {i < deps.length - 1 ? '1px solid var(--border-subtle)' : 'none'};">
-          <div>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-bottom: {i < deps.length - 1 ? '1px solid var(--border-subtle)' : 'none'};">
+          <div style="min-width: 140px; flex: 1;">
             <div style="font-weight: 500;">{dep.name}</div>
             <div style="font-size: var(--text-xs); color: var(--text-muted);">{dep.desc}</div>
           </div>
-          <div style="text-align: right;">
+          <div style="text-align: right; max-width: 100%; min-width: 0;">
             <span class="badge {dep.installed ? 'badge-running' : 'badge-stopped'}">
               {dep.installed ? "INSTALLED" : "NOT FOUND"}
             </span>
             {#if dep.version}
-              <div style="font-size: var(--text-xs); color: var(--text-muted); font-family: var(--font-mono); margin-top: 4px;">
-                {dep.version.split("\n")[0]}
+              {@const verLine = dep.version.split("\n")[0]}
+              <div style="font-size: var(--text-xs); color: var(--text-muted); font-family: var(--font-mono); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px;" title={verLine}>
+                {verLine}
               </div>
             {/if}
           </div>

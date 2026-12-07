@@ -296,11 +296,10 @@
   max-height: calc(100vh - 260px);
 }
 
-/* The table's own scrollbar hugs the right edge and reads as a thick border;
-   keep scrolling but render the bar invisible. */
+/* Slim subtle scrollbars so horizontal table overflow remains discoverable. */
 .vtable-x::-webkit-scrollbar {
-  width: 0;
-  height: 0;
+  width: 6px;
+  height: 6px;
 }
 
 .vtable-header {

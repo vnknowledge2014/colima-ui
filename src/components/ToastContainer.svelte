@@ -38,7 +38,7 @@
             {toast.type === 'success' ? '✓' : toast.type === 'error' ? '✕' : 'ℹ'}
           </span>
           <div class="toast-body">
-            <span class="toast-text">
+            <span class="toast-text" title={toast.text}>
               {toast.text}{#if toast.count > 1}<span class="toast-count">×{toast.count}</span>{/if}
             </span>
             {#if toast.hint}
@@ -95,6 +95,11 @@
   }
   .toast-text {
     word-break: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    line-clamp: 3;
+    overflow: hidden;
   }
   .toast-hint {
     font-size: 0.85em;

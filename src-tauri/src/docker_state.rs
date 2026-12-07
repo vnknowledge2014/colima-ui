@@ -508,7 +508,7 @@ pub(crate) async fn update_cache(
         }
     };
 
-    let images = match tokio::time::timeout(
+    let images_opt = match tokio::time::timeout(
         std::time::Duration::from_secs(5),
         docker.list_images(Some(ListImagesOptions {
             all: false,
@@ -517,26 +517,32 @@ pub(crate) async fn update_cache(
     )
     .await
     {
-        Ok(Ok(i)) => i,
+        Ok(Ok(i)) => Some(i),
         Ok(Err(e)) => {
-            eprintln!("[DockerWatcher] list_images error: {}", e);
-            return Err(format!("update_cache: list_images error: {}", e));
+            eprintln!("[DockerWatcher] list_images error (continuing with containers): {}", e);
+            None
         }
         Err(_) => {
-            return Err("update_cache: list_images timed out".to_string());
+            eprintln!("[DockerWatcher] list_images timed out (continuing with containers)");
+            None
         }
     };
 
     let mapped_containers = map_containers(&containers);
-    let mapped_images = map_images(&images);
 
     let mut lock = state.write().await;
     lock.containers_cache = mapped_containers.clone();
-    lock.images_cache = mapped_images.clone();
+    let final_images = if let Some(images) = images_opt {
+        let mapped = map_images(&images);
+        lock.images_cache = mapped.clone();
+        mapped
+    } else {
+        lock.images_cache.clone()
+    };
 
     Ok(serde_json::json!({
         "containers": mapped_containers,
-        "images": mapped_images
+        "images": final_images
     }))
 }
 

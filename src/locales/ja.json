@@ -151,7 +151,8 @@
     "inspect": "詳細を表示",
     "hide_details": "詳細を隠す",
     "error_boundary_title": "アプリケーションでエラーが発生しました",
-    "reload_app": "アプリケーションを再読み込み"
+    "reload_app": "アプリケーションを再読み込み",
+    "retry": "再試行"
   },
   "capabilities": {
     "missing": {
@@ -201,6 +202,7 @@
     "unpause": "Unpause",
     "restart": "Restart",
     "no_containers": "No containers",
+    "load_failed_title": "コンテナを更新できませんでした",
     "empty_text": "「Run」をクリックしてイメージからコンテナを起動します。",
     "open_terminal": "ターミナルを開く",
     "open_interactive_terminal": "対話型ターミナルを開く (PTY)",
@@ -811,7 +813,8 @@
     "refresh": "Refresh",
     "error_title": "Error loading topology",
     "no_nodes": "No K3s Nodes Found",
-    "empty_text": "Enable Kubernetes on your Colima instances to view topology."
+    "empty_text": "Enable Kubernetes on your Colima instances to view topology.",
+    "unattached": "未接続"
   },
   "transfer": {
     "export_title": "イメージをエクスポート",
@@ -858,7 +861,8 @@
     "id": "Image ID",
     "created": "Created",
     "size": "Size",
-    "actions": "Actions"
+    "actions": "Actions",
+    "load_failed_title": "Docker イメージを読み込めませんでした"
   },
   "activity": {
     "title": "アクティビティ",
@@ -1027,6 +1031,7 @@
     "scanner_missing_text": "ColimaUI は Trivy を同梱せず呼び出します。脆弱性データベースだけで約 1.2 GB あり、毎日更新されます。",
     "no_images": "スキャンできるローカルイメージがありません",
     "no_images_text": "イメージを pull またはビルドしてから戻ってください。",
+    "images_load_failed": "ローカルイメージを読み込めませんでした",
     "pick_image": "左のイメージを選んでスキャンしてください。",
     "not_scanned": "未スキャンです。スキャンはローカルでイメージを読むだけで、内容が外部へ送られることはありません。",
     "scan": "スキャン",

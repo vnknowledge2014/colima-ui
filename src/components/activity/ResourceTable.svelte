@@ -113,6 +113,7 @@
     text-align: left;
     color: var(--text-muted);
     font-weight: 500;
+    white-space: nowrap;
     border-bottom: 1px solid var(--border-primary);
     position: sticky;
     top: 0;

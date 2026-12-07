@@ -305,4 +305,22 @@ describe("AiChatPanel.svelte Integration", () => {
 
     expect(screen.queryByText("Network timeout connecting to Colima daemon")).not.toBeInTheDocument();
   });
+
+  it("skips auto-trigger diagnostic spam for update-check and AI provider connect errors", async () => {
+    const { runAgent } = await import("../lib/agentCore");
+    const { setAppSetting } = await import("../lib/settingsStore.svelte");
+    setAppSetting("ai_diag_auto_trigger", "true");
+    render(AiChatPanel);
+
+    errorListener?.("Could not check for updates. Could not fetch a valid release JSON from the remote");
+    errorListener?.("Error in the hyper legacy client: client error (Connect)");
+    errorListener?.("Not authorized: no API token.");
+
+    await Promise.resolve();
+    expect(runAgent).not.toHaveBeenCalled();
+    expect(aiState.messages.some((m) => m.content.includes("Could not check for updates"))).toBe(false);
+    expect(aiState.messages.some((m) => m.content.includes("hyper legacy client"))).toBe(false);
+
+    setAppSetting("ai_diag_auto_trigger", "false");
+  });
 });

@@ -52,6 +52,9 @@ export const ELK_LAYOUT_OPTIONS: Record<string, string> = {
   // row of chips is drawn under the network's own name.
   "elk.padding": "[top=38,left=20,bottom=20,right=20]",
   "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+  "elk.separateConnectedComponents": "true",
+  "elk.aspectRatio": "1.6",
+  "elk.spacing.componentComponent": "24",
 };
 
 export interface ElkNode {

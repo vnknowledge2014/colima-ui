@@ -78,6 +78,7 @@
   let panning: { startX: number; startY: number; originX: number; originY: number } | null = null;
   /** Guards against an earlier ELK run resolving after a later one. */
   let runId = 0;
+  let prevNodeCount = 0;
 
   /**
    * Identity of the graph's *shape*. Status flips and label changes must not
@@ -110,16 +111,18 @@
    */
   async function rebuild() {
     const id = ++runId;
+    const count = nodes.length;
     const next = await layoutTopology(nodes, edges);
     // A newer run started while this one was in the Worker; its result is the
     // current one and this stale layout must not overwrite it.
     if (id !== runId) return;
     const first = !laidOut;
+    const countChanged = count !== prevNodeCount;
+    prevNodeCount = count;
     layout = next;
     laidOut = true;
-    // Only re-frame the first time. Refitting on every poll would throw away a
-    // viewport the user had panned and zoomed.
-    if (first) fitToView();
+    // Re-frame on initial render or filter toggle that changes node count.
+    if (first || countChanged) fitToView();
   }
 
   /** Edges ELK actually laid out — already deduped and filtered by the adapter. */
@@ -170,16 +173,17 @@
       view = { x: 0, y: 0, scale: 1 };
       return;
     }
-    const pad = 60;
+    const pad = 40;
     const rect = svgEl.getBoundingClientRect();
     // ELK lays out from the origin, so the drawing spans 0..width/height.
     const w = layout.width + pad * 2;
     const h = layout.height + pad * 2;
-    const scale = Math.min(rect.width / w, rect.height / h, 1.5);
+    const scale = Math.max(0.42, Math.min(rect.width / w, rect.height / h, 1.5));
+    const scaledH = layout.height * scale;
     view = {
       scale,
-      x: rect.width / 2 - (layout.width / 2) * scale,
-      y: rect.height / 2 - (layout.height / 2) * scale,
+      x: Math.max(24, rect.width / 2 - (layout.width / 2) * scale),
+      y: scaledH > rect.height ? 24 : rect.height / 2 - scaledH / 2,
     };
   }
 

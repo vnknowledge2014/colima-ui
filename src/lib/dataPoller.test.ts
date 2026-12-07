@@ -86,7 +86,7 @@ vi.mock("../store.svelte", () => {
     "help",
   ]);
   return {
-    dockerState: { containers: [], images: [], loading: true },
+    dockerState: { containers: [], images: [], loading: true, containersError: null, imagesError: null },
     resourceState: { volumes: [], networks: [], volumesLoading: true, networksLoading: true },
     dashboardState: { colimaInstances: [], systemInfo: {}, instancesLoaded: false },
     uiState: { currentPage: "dashboard" },
@@ -312,9 +312,26 @@ describe("disconnect error handling and backoff", () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(listContainers.mock.calls.length).toBe(calls);
     await vi.advanceTimersByTimeAsync(1000);
+    // Advances past the last retry check
     expect(listContainers.mock.calls.length).toBe(calls + 1);
 
     stop();
+  });
+
+  it("preserves dockerState.containers and records imagesError when only listImages fails", async () => {
+    const activeContainer = { Id: "c-live", Names: "surrealdb", State: "running" };
+    listContainers.mockResolvedValue([activeContainer]);
+    listImages.mockRejectedValue(new Error("Docker responded with status code 500: input/output error"));
+
+    const { dockerState } = await import("../store.svelte");
+    const { refetchAllResources } = await import("./dataPoller");
+
+    await refetchAllResources();
+
+    expect(dockerState.containers).toEqual([activeContainer]);
+    expect(dockerState.containersError).toBeNull();
+    expect(dockerState.imagesError).toContain("input/output error");
+    expect(dockerState.loading).toBe(false);
   });
 });
 

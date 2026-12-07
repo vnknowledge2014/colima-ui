@@ -7,6 +7,7 @@ import { getAppSetting } from "./settingsStore.svelte";
 import { setVisibleInterval } from "./visibleInterval";
 import { globalToast } from "./globalToast";
 import { t } from "./i18n.svelte";
+import { normalizeError, errorMessage } from "./errors";
 
 import { isRunningInTauri } from "./env";
 let _refetchRetryCount = 0;
@@ -54,27 +55,37 @@ export async function refreshManual() {
 export async function refetchAllResources() {
   if (disposed) return;
   let fetchFailed = false;
-  try {
-    const [c, i] = await Promise.all([
-      dockerApi.listContainers(true),
-      dockerApi.listImages(),
-    ]);
-    dockerState.containers = c;
-    dockerState.images = i;
+  const [containersRes, imagesRes] = await Promise.allSettled([
+    dockerApi.listContainers(true),
+    dockerApi.listImages(),
+  ]);
+
+  if (containersRes.status === "fulfilled") {
+    dockerState.containers = containersRes.value;
+    dockerState.containersError = null;
     dockerState.loading = false;
-  } catch {
+  } else {
     fetchFailed = true;
     dockerState.containers = [];
+    dockerState.containersError = errorMessage(normalizeError(containersRes.reason));
     refreshManual();
   }
-  
+
+  if (imagesRes.status === "fulfilled") {
+    dockerState.images = imagesRes.value;
+    dockerState.imagesError = null;
+  } else {
+    fetchFailed = true;
+    dockerState.imagesError = errorMessage(normalizeError(imagesRes.reason));
+  }
+
   try {
     resourceState.volumes = await volumesApi.listVolumes();
     resourceState.volumesLoading = false;
   } catch {
     fetchFailed = true;
   }
-  
+
   try {
     resourceState.networks = await networksApi.listNetworks();
     resourceState.networksLoading = false;
@@ -86,6 +97,10 @@ export async function refetchAllResources() {
     // Checked before the retry branch below: a teardown mid-flight must not
     // schedule retries when it never got to retry at all.
     if (disposed) return;
+    if (refetchRetryTimeout) {
+      clearTimeout(refetchRetryTimeout);
+      refetchRetryTimeout = null;
+    }
     _refetchRetryCount++;
     const delay = _refetchRetryCount < MAX_REFETCH_RETRIES ? 5000 : 15000;
     refetchRetryTimeout = setTimeout(() => {
@@ -110,6 +125,7 @@ function handleDockerStateUpdated(data: { containers?: unknown[]; images?: unkno
 
   dockerState.containers = (data.containers || []).map((c) => normalizeContainer(c as Record<string, unknown>));
   dockerState.images = (data.images || []).map((i) => normalizeImage(i as Record<string, unknown>));
+  dockerState.containersError = null;
   dockerState.loading = false;
   
   setTimeout(() => {

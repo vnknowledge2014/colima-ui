@@ -53,6 +53,7 @@ export interface EngineResources {
   memoryUsedBytes: number;
   diskUsedBytes: number;
   diskReclaimableBytes: number;
+  diskAvailable?: boolean;
   containersRunning: number;
 }
 

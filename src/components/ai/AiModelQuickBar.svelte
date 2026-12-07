@@ -472,13 +472,22 @@
     position: relative;
     z-index: 20;
     user-select: none;
+    container-type: inline-size;
   }
 
-  .ai-quickbar-left,
-  .ai-quickbar-right {
+  .ai-quickbar-left {
     display: flex;
     align-items: center;
     gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .ai-quickbar-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
     min-width: 0;
   }
 
@@ -495,7 +504,8 @@
     font-size: var(--text-xs);
     cursor: pointer;
     transition: all var(--transition-fast);
-    max-width: 170px;
+    max-width: 100%;
+    min-width: 0;
     text-align: left;
   }
 
@@ -563,7 +573,7 @@
     font-size: var(--text-xs);
     cursor: pointer;
     transition: all var(--transition-fast);
-    max-width: 110px;
+    max-width: 96px;
   }
 
   .ai-context-chip:hover {
@@ -615,7 +625,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 65px;
+    max-width: 56px;
+  }
+
+  @container (max-width: 350px) {
+    .ai-vm-label {
+      display: none;
+    }
   }
 
   /* Settings Button */

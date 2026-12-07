@@ -154,8 +154,9 @@
     try {
       const list = await dockerApi.listContainers(true);
       dockerState.containers = list;
-    } catch {
-      dockerState.containers = [];
+      dockerState.containersError = null;
+    } catch (e) {
+      dockerState.containersError = errorMessage(normalizeError(e));
     }
   }
 
@@ -992,6 +993,17 @@
 </div>
 
 <div class="content-body">
+  {#if dockerState.containersError}
+    <div class="card" role="alert" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; margin-bottom: 12px; border-color: var(--accent-red);">
+      <div style="min-width: 0; font-size: var(--text-xs); color: var(--accent-red);">
+        <strong>{t('containers.load_failed_title', { default: 'Could not refresh containers' })}:</strong>
+        <span style="color: var(--text-secondary); margin-left: 6px; word-break: break-word;">{dockerState.containersError}</span>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" style="flex-shrink: 0;" onclick={refreshContainers}>
+        {t('common.retry', { default: 'Retry' })}
+      </button>
+    </div>
+  {/if}
   {#if activePreset && activePreset !== "custom" && presetMap.size > 0}
     <div style="display: flex; align-items: center; gap: 10px; padding: 8px 14px; margin-bottom: 12px; border-radius: var(--radius-md); background: {PRESET_COLORS[activePreset] || PRESET_COLORS.custom}08; border: 1px solid {PRESET_COLORS[activePreset] || PRESET_COLORS.custom}20;">
       <span style="font-size: var(--text-xs); color: var(--text-secondary);">{t('containers.active_workspace', { default: 'Active Workspace' })}: {PRESET_LABELS[activePreset] || activePreset}</span>
@@ -1013,7 +1025,7 @@
   {/if}
 
   {#if filtered.length > 0}
-    <div class="vtable" use:columnResize style="--cols: 44px var(--col-1, minmax(180px,1.5fr)) var(--col-2, minmax(150px,1fr)) var(--col-3, minmax(170px,200px)) var(--col-4, minmax(130px,1fr)) 156px;">
+    <div class="vtable" use:columnResize style="--cols: 40px var(--col-1, minmax(140px,1.5fr)) var(--col-2, minmax(115px,1fr)) var(--col-3, minmax(135px,175px)) var(--col-4, minmax(85px,0.8fr)) 144px;">
       <div class="vtable-x">
       <div class="vtable-header" style="display: grid; grid-template-columns: var(--cols);">
         <div class="vtable-header-cell" style="text-align: center;">
@@ -1079,7 +1091,7 @@
                 {/if}
               </div>
             </div>
-            <div class="vtable-cell" style="color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs);">{c.Image}</div>
+            <div class="vtable-cell" style="color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={c.Image}>{c.Image}</div>
             <div class="vtable-cell">
               <span class="badge badge-{isPaused ? 'stopped' : isRunning ? 'running' : 'stopped'}" title={c.Status}>
                 <span class="badge-dot"></span>
@@ -1087,7 +1099,7 @@
                 <span class="badge-detail">{c.Status.replace(/^\S+\s*/, "")}</span>
               </span>
             </div>
-            <div class="vtable-cell" style="font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted);" title={c.Ports || ""}>{c.Ports || "—"}</div>
+            <div class="vtable-cell" style="font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={c.Ports || ""}>{c.Ports || "—"}</div>
             <div role="button" tabindex="0" class="vtable-cell" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <div class="table-actions" style="justify-content: flex-end;">
                 <!-- One lifecycle button reflecting the state the row is actually

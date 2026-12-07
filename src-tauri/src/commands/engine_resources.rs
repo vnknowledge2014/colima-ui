@@ -29,6 +29,8 @@ pub struct EngineResources {
     pub memory_used_bytes: u64,
     pub disk_used_bytes: u64,
     pub disk_reclaimable_bytes: u64,
+    #[serde(default)]
+    pub disk_available: bool,
     pub containers_running: u32,
 }
 
@@ -145,19 +147,23 @@ fn collect_stats(res: &mut EngineResources) {
 /// `docker system df` — disk occupied by images, containers, volumes, build cache.
 fn collect_disk(res: &mut EngineResources) {
     let Some(raw) = run(&["system", "df", "--format", "json"]) else {
+        res.disk_available = false;
         return;
     };
 
+    let mut parsed_any = false;
     for line in raw.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
+        parsed_any = true;
         res.disk_used_bytes += entry["Size"].as_str().and_then(parse_size_to_bytes).unwrap_or(0);
         res.disk_reclaimable_bytes += entry["Reclaimable"]
             .as_str()
             .and_then(parse_size_to_bytes)
             .unwrap_or(0);
     }
+    res.disk_available = parsed_any;
 }
 
 fn detect_engine_resources() -> EngineResources {
@@ -228,5 +234,13 @@ mod tests {
         assert_eq!(parse_percent("12.34%"), 12.34);
         assert_eq!(parse_percent("0.00%"), 0.0);
         assert_eq!(parse_percent("--"), 0.0);
+    }
+
+    #[test]
+    fn engine_resources_default_marks_disk_unavailable() {
+        let res = EngineResources::default();
+        assert!(!res.available);
+        assert!(!res.disk_available);
+        assert_eq!(res.disk_used_bytes, 0);
     }
 }

@@ -347,9 +347,9 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
         <div class="overview-value">{kindLoading ? "…" : kindClusters.length}</div>
       </div>
     </div>
-    <div style="display: grid; grid-template-columns: 320px 1fr; gap: 0; min-height: calc(100vh - 140px);">
+    <div class="instances-split">
       <!-- Left: Item List -->
-      <div style="border-right: 1px solid var(--border-primary); overflow-y: auto;">
+      <div class="instances-list-pane">
         <div style="padding: 10px 14px 6px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted);">
           Colima Instances ({dashboardState.colimaInstances.length})
         </div>
@@ -401,7 +401,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
       </div>
 
       <!-- Right: Detail Panel -->
-      <div style="padding: 20px; overflow-y: auto;">
+      <div class="instances-detail-pane">
         <div class="detail-card">
         {#if !selected}
           <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 320px; color: var(--text-muted);">
@@ -417,9 +417,9 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
           {@const isUnhealthy = statusLower === "unhealthy"}
           {@const isLoading = actionLoading?.startsWith(profileId)}
           
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px;">
-            <div>
-            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px;">
+          <div class="detail-header">
+            <div style="min-width: 0;">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap;">
               <span class="status-pill {isRunning ? 'pill-running' : isStarting ? 'pill-starting' : isUnhealthy ? 'pill-unhealthy' : 'pill-stopped'}">
                 <span class="status-dot"></span>
                 {inst.status || "Stopped"}
@@ -433,7 +433,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
                 Profile: <span style="font-family: var(--font-mono); color: var(--accent-blue);">{profileId}</span>
               </div>
             </div>
-            <div style="display: flex; gap: 6px;">
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0;">
               {#if isRunning}
                 <button class="btn btn-ghost" disabled={!!isLoading} onclick={() => handleAction(profileId, "stop")} style="font-size: var(--text-xs);">Stop</button>
                 <button class="btn btn-ghost" disabled={!!isLoading} onclick={() => handleAction(profileId, "restart")} style="font-size: var(--text-xs);">Restart</button>
@@ -848,13 +848,60 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
     box-shadow: var(--shadow-sm);
     padding: 24px;
     min-height: 100%;
+    min-inline-size: 0;
+  }
+  .instances-split {
+    display: grid;
+    grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+    gap: 0;
+    min-height: calc(100vh - 180px);
+  }
+  .instances-list-pane {
+    border-right: 1px solid var(--border-primary);
+    overflow-y: auto;
+    min-inline-size: 0;
+  }
+  .instances-detail-pane {
+    padding: 20px;
+    overflow-y: auto;
+    min-inline-size: 0;
+  }
+  .detail-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  @media (max-width: 1120px) {
+    .instances-split {
+      grid-template-columns: 1fr;
+      min-height: auto;
+    }
+    .instances-list-pane {
+      border-right: none;
+      border-bottom: 1px solid var(--border-primary);
+      max-height: 260px;
+    }
+  }
+  @container main-pane (inline-size < 820px) {
+    .instances-split {
+      grid-template-columns: 1fr;
+      min-height: auto;
+    }
+    .instances-list-pane {
+      border-right: none;
+      border-bottom: 1px solid var(--border-primary);
+      max-height: 260px;
+    }
   }
   .mono {
     font-family: var(--font-mono);
   }
   .stat-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
     gap: 12px;
     margin-bottom: 20px;
   }
@@ -865,6 +912,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
     background: var(--bg-card);
     border: 1px solid var(--border-subtle);
     overflow: hidden;
+    min-inline-size: 0;
   }
   .stat-card::after {
     content: "";
@@ -889,6 +937,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
     font-size: var(--text-lg);
     font-weight: 700;
     font-family: var(--font-mono);
+    white-space: nowrap;
   }
   .inst-item {
     transition: background 0.12s ease;

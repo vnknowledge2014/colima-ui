@@ -204,4 +204,17 @@ describe("readElkResult", () => {
     expect(layout.width).toBe(240);
     expect(layout.height).toBe(120);
   });
+
+  it("packs disconnected components with separateConnectedComponents and aspectRatio", () => {
+    const graph = buildElkGraph(
+      [
+        node("volume:v1", "volume"),
+        node("volume:v2", "volume"),
+        node("container:c1", "container"),
+      ],
+      []
+    );
+    expect(graph.layoutOptions?.["elk.separateConnectedComponents"]).toBe("true");
+    expect(graph.layoutOptions?.["elk.aspectRatio"]).toBe("1.6");
+  });
 });

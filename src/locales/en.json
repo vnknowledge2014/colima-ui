@@ -151,7 +151,8 @@
     "inspect": "Inspect",
     "hide_details": "Hide details",
     "error_boundary_title": "Application encountered an error",
-    "reload_app": "Reload application"
+    "reload_app": "Reload application",
+    "retry": "Retry"
   },
   "capabilities": {
     "missing": {
@@ -201,6 +202,7 @@
     "unpause": "Unpause",
     "restart": "Restart",
     "no_containers": "No containers",
+    "load_failed_title": "Could not refresh containers",
     "empty_text": "Click \"Run\" to start a container from an image.",
     "open_terminal": "Open terminal",
     "open_interactive_terminal": "Open Interactive Terminal (PTY)",
@@ -811,7 +813,8 @@
     "refresh": "Refresh",
     "error_title": "Error loading topology",
     "no_nodes": "No K3s Nodes Found",
-    "empty_text": "Enable Kubernetes on your Colima instances to view topology."
+    "empty_text": "Enable Kubernetes on your Colima instances to view topology.",
+    "unattached": "Unattached"
   },
   "transfer": {
     "export_title": "Export images",
@@ -858,7 +861,8 @@
     "id": "Image ID",
     "created": "Created",
     "size": "Size",
-    "actions": "Actions"
+    "actions": "Actions",
+    "load_failed_title": "Could not load Docker images"
   },
   "activity": {
     "title": "Activity",
@@ -1027,6 +1031,7 @@
     "scanner_missing_text": "ColimaUI drives Trivy rather than bundling it — its vulnerability database alone is about 1.2 GB and changes daily.",
     "no_images": "No local images to scan",
     "no_images_text": "Pull or build an image, then come back.",
+    "images_load_failed": "Could not load local images",
     "pick_image": "Pick an image on the left, then scan it.",
     "not_scanned": "Not scanned yet. Scanning reads the image locally; nothing about it is sent anywhere.",
     "scan": "Scan",

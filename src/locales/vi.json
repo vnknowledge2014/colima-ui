@@ -151,7 +151,8 @@
     "inspect": "Xem chi tiết",
     "hide_details": "Ẩn chi tiết",
     "error_boundary_title": "Ứng dụng đã gặp lỗi",
-    "reload_app": "Tải lại ứng dụng"
+    "reload_app": "Tải lại ứng dụng",
+    "retry": "Thử lại"
   },
   "capabilities": {
     "missing": {
@@ -201,6 +202,7 @@
     "unpause": "Unpause",
     "restart": "Restart",
     "no_containers": "No containers",
+    "load_failed_title": "Không thể làm mới danh sách container",
     "empty_text": "Nhấn \"Run\" để khởi chạy một container từ image.",
     "open_terminal": "Mở terminal",
     "open_interactive_terminal": "Mở Terminal tương tác (PTY)",
@@ -811,7 +813,8 @@
     "refresh": "Refresh",
     "error_title": "Error loading topology",
     "no_nodes": "No K3s Nodes Found",
-    "empty_text": "Enable Kubernetes on your Colima instances to view topology."
+    "empty_text": "Enable Kubernetes on your Colima instances to view topology.",
+    "unattached": "Chưa gắn kết"
   },
   "transfer": {
     "export_title": "Xuất image",
@@ -858,7 +861,8 @@
     "id": "Image ID",
     "created": "Created",
     "size": "Size",
-    "actions": "Actions"
+    "actions": "Actions",
+    "load_failed_title": "Không thể tải danh sách Docker images"
   },
   "activity": {
     "title": "Hoạt động",
@@ -1027,6 +1031,7 @@
     "scanner_missing_text": "ColimaUI gọi Trivy chứ không đóng gói sẵn — riêng cơ sở dữ liệu lỗ hổng đã khoảng 1.2 GB và đổi mỗi ngày.",
     "no_images": "Không có image cục bộ nào để quét",
     "no_images_text": "Pull hoặc build một image rồi quay lại.",
+    "images_load_failed": "Không thể tải danh sách image cục bộ",
     "pick_image": "Chọn một image bên trái rồi bấm quét.",
     "not_scanned": "Chưa quét. Việc quét đọc image ngay trên máy; không có gì về nó được gửi đi đâu.",
     "scan": "Quét",

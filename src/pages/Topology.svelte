@@ -40,6 +40,7 @@
   let loading = $state(true);
   let searchTerm = $state("");
   let enabledKinds = $state<Set<TopologyNodeKind>>(new Set(KINDS));
+  let showUnattached = $state(false);
   let selectedId = $state<string | null>(null);
   // No handle on the canvas component: it owns its own viewport controls now
   // (zoom, fit and reset live in the floating cluster on the canvas itself).
@@ -66,7 +67,13 @@
     // Arriving from another page's "View in topology". A node that no longer
     // exists is ignored rather than leaving a selection pointing at nothing.
     const focus = consumeFocus("topology");
-    if (focus && graph.nodes.some((n) => n.id === focus)) selectedId = focus;
+    if (focus) {
+      const target = graph.nodes.find((n) => n.id === focus);
+      if (target) {
+        if (isUnattached(target)) showUnattached = true;
+        selectedId = focus;
+      }
+    }
   });
 
   function toggleKind(kind: TopologyNodeKind) {
@@ -76,6 +83,21 @@
     enabledKinds = next;
   }
 
+  const connectedIds = $derived.by(() => {
+    const set = new Set<string>();
+    for (const e of graph.edges) {
+      set.add(e.from);
+      set.add(e.to);
+    }
+    return set;
+  });
+
+  function isUnattached(n: { id: string; kind: TopologyNodeKind }): boolean {
+    return (n.kind === "volume" || n.kind === "network" || n.kind === "image") && !connectedIds.has(n.id);
+  }
+
+  const unattachedCount = $derived(graph.nodes.filter(isUnattached).length);
+
   /**
    * Search narrows to matching nodes *plus their neighbours*, so a hit never
    * appears as an orphan dot with its context filtered away.
@@ -83,7 +105,10 @@
   const visibleNodes = $derived.by(() => {
     const byKind = graph.nodes.filter((n) => enabledKinds.has(n.kind));
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return byKind;
+    if (!term) {
+      if (showUnattached || connectedIds.size === 0) return byKind;
+      return byKind.filter((n) => !isUnattached(n));
+    }
 
     const allowed = new Set(byKind.map((n) => n.id));
     const matched = new Set(
@@ -166,6 +191,18 @@
           <span class="count">{counts.get(kind) ?? 0}</span>
         </button>
       {/each}
+      {#if unattachedCount > 0 && connectedIds.size > 0}
+        <button
+          type="button"
+          class="kind-chip"
+          class:off={!showUnattached}
+          aria-pressed={showUnattached}
+          onclick={() => (showUnattached = !showUnattached)}
+        >
+          <span>{t("topology.unattached", { default: "Unattached" })}</span>
+          <span class="count">{unattachedCount}</span>
+        </button>
+      {/if}
     </div>
 
     <div class="legend">

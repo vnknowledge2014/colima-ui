@@ -235,16 +235,21 @@ pub(crate) async fn fetch_docker_state(docker: &bollard::Docker) -> Option<serde
         .await
         .ok()?;
 
-    let images = docker
+    let mapped_images = match docker
         .list_images(Some(ListImagesOptions {
             all: false,
             ..Default::default()
         }))
         .await
-        .ok()?;
+    {
+        Ok(images) => crate::docker_state::map_images(&images),
+        Err(e) => {
+            eprintln!("[SSE] list_images failed (continuing with containers): {}", e);
+            Vec::new()
+        }
+    };
 
     let mapped_containers = crate::docker_state::map_containers(&containers);
-    let mapped_images = crate::docker_state::map_images(&images);
 
     Some(serde_json::json!({
         "containers": mapped_containers,

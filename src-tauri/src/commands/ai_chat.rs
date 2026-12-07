@@ -566,7 +566,10 @@ async fn list_ollama_models(base_url: &str, api_key: &str) -> Result<String, Str
         req = req.header("Authorization", format!("Bearer {}", api_key));
     }
 
-    let resp = req.send().await.map_err(|e| crate::redact::redact_err("Request failed", e))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format_provider_send_error("ollama", &url, e, api_key))?;
     if !resp.status().is_success() {
         return Err(format!("Provider returned HTTP {}", resp.status()));
     }
@@ -606,7 +609,7 @@ async fn list_gemini_models(api_key: &str, endpoint: &str) -> Result<String, Str
         .header("x-goog-api-key", api_key)
         .send()
         .await
-        .map_err(|e| crate::redact::redact_err("Request failed", e))?;
+        .map_err(|e| format_provider_send_error("gemini", &url, e, api_key))?;
     if !resp.status().is_success() {
         return Err(format!("Provider returned HTTP {}", resp.status()));
     }
@@ -663,7 +666,7 @@ async fn list_anthropic_models(api_key: &str, endpoint: &str) -> Result<String, 
         .header("anthropic-version", "2023-06-01")
         .send()
         .await
-        .map_err(|e| crate::redact::redact_err("Request failed", e))?;
+        .map_err(|e| format_provider_send_error("anthropic", &url, e, api_key))?;
     if !resp.status().is_success() {
         return Err(format!("Provider returned HTTP {}", resp.status()));
     }
@@ -717,7 +720,7 @@ async fn list_openai_models(
     let resp = req
         .send()
         .await
-        .map_err(|e| crate::redact::redact_err("Request failed", e))?;
+        .map_err(|e| format_provider_send_error("openai", &url, e, api_key))?;
     if !resp.status().is_success() {
         return Err(format!("Provider returned HTTP {}", resp.status()));
     }
@@ -820,7 +823,7 @@ async fn call_anthropic(req: &AiChatRequest) -> Result<String, String> {
         .json(&body)
         .send()
         .await
-        .map_err(|e| crate::redact::redact_err("Request failed", e))?;
+        .map_err(|e| format_provider_send_error(&req.provider, &url, e, &req.api_key))?;
 
     let resp_body: serde_json::Value = resp
         .json()
@@ -870,7 +873,7 @@ async fn call_openai(req: &AiChatRequest) -> Result<String, String> {
         .json(&body)
         .send()
         .await
-        .map_err(|e| crate::redact::redact_err("Request failed", e))?;
+        .map_err(|e| format_provider_send_error(&req.provider, &url, e, &req.api_key))?;
 
     let resp_body: serde_json::Value = resp
         .json()
@@ -941,7 +944,7 @@ async fn call_gemini(req: &AiChatRequest) -> Result<String, String> {
         .json(&body)
         .send()
         .await
-        .map_err(|e| crate::redact::redact_err("Request failed", e))?;
+        .map_err(|e| format_provider_send_error(&req.provider, &url, e, &req.api_key))?;
 
     let resp_body: serde_json::Value = resp
         .json()
@@ -994,7 +997,7 @@ async fn call_ollama(req: &AiChatRequest, base_url: &str) -> Result<String, Stri
         .json(&body)
         .send()
         .await
-        .map_err(|e| crate::redact::redact_err("Request failed (is the server running?)", e))?;
+        .map_err(|e| format_provider_send_error(&req.provider, &url, e, &req.api_key))?;
 
     let resp_text = resp.text().await.map_err(|e| crate::redact::redact_err("Read error", e))?;
 
@@ -1052,6 +1055,29 @@ fn scrub_secret_and_redact(text: &str, api_key: &str) -> String {
         text.to_string()
     };
     crate::redact::redact(&scrubbed)
+}
+
+fn format_provider_send_error(
+    provider: &str,
+    safe_url: &str,
+    err: reqwest::Error,
+    api_key: &str,
+) -> String {
+    let detail = if err.is_connect() {
+        format!(
+            "Cannot connect to {} at {}. Make sure the service is running or update the Endpoint URL in Settings → AI Provider.",
+            provider, safe_url
+        )
+    } else {
+        crate::redact::redact_err(
+            &format!(
+                "Could not reach {} at {}. Check the Endpoint URL in Settings",
+                provider, safe_url
+            ),
+            err,
+        )
+    };
+    scrub_secret_and_redact(&detail, api_key)
 }
 
 fn strip_think_tags_ci(input: &str) -> String {
@@ -1511,14 +1537,7 @@ pub async fn stream_chat_to_channel(
     let mut resp = match builder.send().await {
         Ok(r) => r,
         Err(err) => {
-            let detail = crate::redact::redact_err(
-                &format!(
-                    "Could not reach {} at {}. Check the Endpoint URL in Settings",
-                    req.provider, safe_url
-                ),
-                err,
-            );
-            let message = scrub_secret_and_redact(&detail, &req.api_key);
+            let message = format_provider_send_error(&req.provider, safe_url, err, &req.api_key);
             let _ = tx.send(AiStreamEvent::Error { message }).await;
             return;
         }

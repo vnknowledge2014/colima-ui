@@ -5,6 +5,7 @@
   import { dockerState } from "../store.svelte";
   import * as Icons from "../components/Icons.svelte";
   import { t } from "../lib/i18n.svelte";
+  import { normalizeError, errorMessage } from "../lib/errors";
   import { formatTimestamp, formatSize, truncateId } from "../lib/formatters";
   import { viewInTopology } from "../lib/topology-link";
   import { columnResize } from "../lib/columnResize";
@@ -33,8 +34,9 @@
     try {
       const list = await dockerApi.listImages();
       dockerState.images = list;
-    } catch {
-      dockerState.images = [];
+      dockerState.imagesError = null;
+    } catch (e) {
+      dockerState.imagesError = errorMessage(normalizeError(e));
     }
   }
 
@@ -308,7 +310,7 @@
   {/if}
 
   {#if filteredImages.length > 0}
-    <div class="vtable" use:columnResize style="--cols: 44px var(--col-1, minmax(180px,1.6fr)) var(--col-2, 110px) var(--col-3, 130px) var(--col-4, minmax(120px,0.9fr)) var(--col-5, 130px) 260px;">
+    <div class="vtable" use:columnResize style="--cols: 40px var(--col-1, minmax(140px,1.5fr)) var(--col-2, 88px) var(--col-3, 108px) var(--col-4, minmax(96px,0.8fr)) var(--col-5, 92px) 220px;">
       <div class="vtable-x">
       <div class="vtable-header" style="display: grid; grid-template-columns: var(--cols);">
         <div class="vtable-header-cell" style="text-align: center;">
@@ -330,7 +332,7 @@
             <div role="button" tabindex="0" class="vtable-cell" style="text-align: center;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <input type="checkbox" class="checkbox" checked={selected.has(img.Id)} onchange={() => toggleSelect(img.Id)} />
             </div>
-            <div class="vtable-cell" style="font-weight: 500;">{img.Repository}</div>
+            <div class="vtable-cell" style="font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={img.Repository}>{img.Repository}</div>
             <div class="vtable-cell">
               <span style="padding: 2px 8px; border-radius: var(--radius-sm); background: {img.Tag === 'latest' ? 'rgba(63,185,80,0.1)' : 'rgba(88,166,255,0.1)'}; color: {img.Tag === 'latest' ? 'var(--accent-green)' : 'var(--accent-blue)'}; font-size: var(--text-xs); font-weight: 500;">{img.Tag}</span>
             </div>
@@ -373,6 +375,10 @@
       {#if blocked}
         <div class="empty-state-title">{capabilityNotice(blocked).title}</div>
         <div class="empty-state-text">{capabilityNotice(blocked).text}</div>
+      {:else if dockerState.imagesError}
+        <div class="empty-state-title" style="color: var(--accent-red);">{t('images.load_failed_title', { default: 'Could not load Docker images' })}</div>
+        <div class="empty-state-text" style="max-width: 560px; word-break: break-word;">{dockerState.imagesError}</div>
+        <button type="button" class="btn btn-primary" onclick={refreshImages}>{t('common.retry', { default: 'Retry' })}</button>
       {:else}
         <div class="empty-state-title">{searchTerm ? "No matching images" : "No Docker images"}</div>
         <div class="empty-state-text">{searchTerm ? "Try a different search term." : "Click \"Pull Image\" to download your first image."}</div>

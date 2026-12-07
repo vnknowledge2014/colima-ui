@@ -502,6 +502,21 @@
   }
 
   let detectedSystemError = $state<string | null>(null);
+  let lastAutoErrorText = "";
+  let lastAutoErrorAt = 0;
+
+  function isNonDiagnosticBackgroundError(msg: string): boolean {
+    const lower = msg.toLowerCase();
+    return (
+      lower.includes("could not check for updates") ||
+      lower.includes("valid release json") ||
+      lower.includes("not authorized: no api token") ||
+      lower.includes("could not reach") ||
+      lower.includes("cannot connect to") ||
+      lower.includes("hyper legacy client") ||
+      lower.includes("api key not configured")
+    );
+  }
 
   function handleDiagnoseError() {
     if (!detectedSystemError) return;
@@ -523,7 +538,18 @@
     aiApi.getAppContext().then(ctx => appContext = ctx).catch(() => {});
 
     return onError((errorText) => {
+      if (isNonDiagnosticBackgroundError(errorText)) {
+        return;
+      }
       if (isAutoTrigger()) {
+        const now = Date.now();
+        if (!isConfigured || (errorText === lastAutoErrorText && now - lastAutoErrorAt < 60_000)) {
+          detectedSystemError = errorText;
+          if (!uiState.aiPanelOpen) aiState.errorCount++;
+          return;
+        }
+        lastAutoErrorText = errorText;
+        lastAutoErrorAt = now;
         pushAiMessage({
           id: newId(), role: "system", content: `⚠️ Error detected: ${errorText}`
         });
@@ -1397,6 +1423,7 @@
 
   .ai-panel-messages {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
     padding: 16px;
     display: flex;
@@ -1543,6 +1570,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    flex-shrink: 0;
     padding: 8px 12px;
     margin: 4px 12px;
     background: var(--bg-card);

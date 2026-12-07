@@ -78,9 +78,9 @@
       <div tabindex="0" role="region" aria-labelledby="env-duality-heading" class="card env-table-wrap">
         <table class="data-table env-table">
           <colgroup>
-            <col style="width: 20%" />
-            <col style="width: 40%" />
-            <col style="width: 40%" />
+            <col style="width: 185px" />
+            <col />
+            <col />
           </colgroup>
           <thead>
             <tr>
@@ -115,10 +115,10 @@
       <div tabindex="0" role="region" aria-labelledby="env-resolution-heading" class="card env-table-wrap">
         <table class="data-table env-table">
           <colgroup>
-            <col style="width: 18%" />
-            <col style="width: 14%" />
-            <col style="width: 34%" />
-            <col style="width: 34%" />
+            <col style="width: 165px" />
+            <col style="width: 120px" />
+            <col />
+            <col />
           </colgroup>
           <thead>
             <tr>
@@ -189,6 +189,7 @@
 
   .env-table {
     table-layout: fixed;
+    min-width: 620px;
     width: 100%;
   }
 
@@ -210,6 +211,9 @@
     letter-spacing: normal;
     background: transparent;
     border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap !important;
+    word-break: normal;
+    overflow-wrap: normal;
   }
 
   .env-table tbody tr:last-child th.row-key,
@@ -220,7 +224,8 @@
   .mono {
     font-family: var(--font-mono);
     font-size: var(--text-xs);
-    word-break: break-all;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .env-spin {

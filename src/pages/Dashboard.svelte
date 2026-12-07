@@ -26,16 +26,19 @@
    * on those engines even while containers were running.
    */
   let resources = $derived.by(() => {
+    const allocatedVmDisk = runningInstances.reduce((sum, i) => sum + i.disk, 0);
     if (engine?.available) {
+      const diskLive = engine.diskAvailable ?? engine.diskUsedBytes > 0;
       return {
         source: engine.engineName || "engine",
         cpuCores: engine.cpuCores,
         cpuPercent: engine.cpuPercent,
         memoryTotal: engine.memoryTotalBytes,
         memoryUsed: engine.memoryUsedBytes,
-        diskUsed: engine.diskUsedBytes,
+        diskUsed: diskLive ? engine.diskUsedBytes : allocatedVmDisk,
         diskReclaimable: engine.diskReclaimableBytes,
         live: true,
+        diskLive,
       };
     }
     return {
@@ -44,9 +47,10 @@
       cpuPercent: 0,
       memoryTotal: runningInstances.reduce((sum, i) => sum + i.memory, 0),
       memoryUsed: 0,
-      diskUsed: runningInstances.reduce((sum, i) => sum + i.disk, 0),
+      diskUsed: allocatedVmDisk,
       diskReclaimable: 0,
       live: false,
+      diskLive: false,
     };
   });
 
@@ -288,7 +292,7 @@
           <div class="metric-body">
             <span class="metric-value">{formatSize(resources.diskUsed)}</span>
             <span class="metric-sub">
-              {resources.live
+              {resources.live && resources.diskLive
                 ? `${formatSize(resources.diskReclaimable)} ${t('dashboard.reclaimable', { default: 'reclaimable' })}`
                 : t('dashboard.allocated_disk', { default: 'Allocated disk' })}
             </span>

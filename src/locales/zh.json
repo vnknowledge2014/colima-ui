@@ -151,7 +151,8 @@
     "inspect": "查看详情",
     "hide_details": "隐藏详情",
     "error_boundary_title": "应用程序遇到错误",
-    "reload_app": "重新加载应用程序"
+    "reload_app": "重新加载应用程序",
+    "retry": "重试"
   },
   "capabilities": {
     "missing": {
@@ -201,6 +202,7 @@
     "unpause": "Unpause",
     "restart": "Restart",
     "no_containers": "No containers",
+    "load_failed_title": "无法刷新容器列表",
     "empty_text": "点击“Run”从镜像启动一个容器。",
     "open_terminal": "打开终端",
     "open_interactive_terminal": "打开交互式终端 (PTY)",
@@ -811,7 +813,8 @@
     "refresh": "Refresh",
     "error_title": "Error loading topology",
     "no_nodes": "No K3s Nodes Found",
-    "empty_text": "Enable Kubernetes on your Colima instances to view topology."
+    "empty_text": "Enable Kubernetes on your Colima instances to view topology.",
+    "unattached": "未关联"
   },
   "transfer": {
     "export_title": "导出镜像",
@@ -858,7 +861,8 @@
     "id": "Image ID",
     "created": "Created",
     "size": "Size",
-    "actions": "Actions"
+    "actions": "Actions",
+    "load_failed_title": "无法加载 Docker 镜像"
   },
   "activity": {
     "title": "活动",
@@ -1027,6 +1031,7 @@
     "scanner_missing_text": "ColimaUI 调用 Trivy 而不内置它——仅漏洞数据库就约 1.2 GB，且每天更新。",
     "no_images": "没有可扫描的本地镜像",
     "no_images_text": "先拉取或构建一个镜像，然后回到这里。",
+    "images_load_failed": "无法加载本地镜像",
     "pick_image": "在左侧选择一个镜像，然后扫描。",
     "not_scanned": "尚未扫描。扫描只在本地读取镜像，不会把任何相关信息发送出去。",
     "scan": "扫描",

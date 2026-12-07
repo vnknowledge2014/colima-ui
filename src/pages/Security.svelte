@@ -41,6 +41,7 @@
   import { blockingCapability, capability, capabilityNotice } from "../store/capabilities.svelte";
   import { globalToast } from "../lib/globalToast";
   import { t } from "../lib/i18n.svelte";
+  import { normalizeError, errorMessage } from "../lib/errors";
   import { openHelpArticle } from "../store.svelte";
   import PostureHeader from "../components/security/PostureHeader.svelte";
   import NextActions from "../components/security/NextActions.svelte";
@@ -82,6 +83,7 @@
    */
   let scanning = $state<Record<string, true>>({});
   let scanErrors = $state<Record<string, string>>({});
+  let imagesLoadError = $state<string | null>(null);
   /** True while `changeLevel` is re-scoring; it must not be re-entered. */
   let rescoring = $state(false);
 
@@ -146,6 +148,7 @@
   }
 
   async function loadImages() {
+    imagesLoadError = null;
     try {
       images = (await dockerApi.listImages()).filter((i) => i.Repository && i.Repository !== "<none>");
       // An image that is gone cannot keep the detail pane: the score on screen
@@ -160,7 +163,8 @@
       suggestions = pick(suggestions, present);
       scanErrors = pick(scanErrors, present);
     } catch (e) {
-      globalToast("error", String(e));
+      imagesLoadError = errorMessage(normalizeError(e));
+      globalToast("error", imagesLoadError);
     }
   }
 
@@ -281,6 +285,10 @@
       {#if blocked}
         <div class="empty-state-title">{capabilityNotice(blocked).title}</div>
         <div class="empty-state-text">{capabilityNotice(blocked).text}</div>
+      {:else if imagesLoadError}
+        <div class="empty-state-title" style="color: var(--accent-red);">{t("security.images_load_failed", { default: "Could not load local images" })}</div>
+        <div class="empty-state-text" style="max-width: 560px; word-break: break-word;">{imagesLoadError}</div>
+        <button type="button" class="btn btn-primary" onclick={loadImages}>{t("common.retry", { default: "Retry" })}</button>
       {:else}
         <div class="empty-state-title">{t("security.no_images", { default: "No local images to scan" })}</div>
         <div class="empty-state-text">

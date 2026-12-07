@@ -4,6 +4,8 @@ export const dockerState = $state({
   containers: [] as DockerContainer[],
   images: [] as DockerImage[],
   loading: true,
+  containersError: null as string | null,
+  imagesError: null as string | null,
   eventCooldownUntil: 0,
 });
 
