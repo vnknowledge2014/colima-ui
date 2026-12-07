@@ -68,6 +68,47 @@ pub async fn run_stdio_server() -> Result<(), String> {
         .map_err(|e| format!("MCP stdio transport error: {e}"))
 }
 
+/// Entrypoint invoked by `cui mcp --gap` and `colimaui mcp --gap`.
+pub async fn run_stdio_server_gap() -> Result<(), String> {
+    crate::cli_engine::init_process_env();
+
+    let stdin = tokio::io::stdin();
+    let stdout = tokio::io::stdout();
+    serve_gap_mcp_stream(stdin, stdout)
+        .await
+        .map_err(|e| format!("GAP MCP stdio transport error: {e}"))
+}
+
+/// Serve GraphProtocol (`GAP v1.2.4`) MCP requests over `reader` and write JSON-RPC responses to `writer`.
+pub async fn serve_gap_mcp_stream<R, W>(reader: R, mut writer: W) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let mut buf_reader = BufReader::new(reader);
+    while let Some((raw_payload, style)) = read_mcp_frame(&mut buf_reader).await? {
+        let req_val = match serde_json::from_str::<Value>(raw_payload.trim()) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_resp = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": {
+                        "code": -32700,
+                        "message": format!("Invalid JSON-RPC payload: {e}"),
+                    }
+                });
+                write_mcp_frame(&mut writer, &err_resp, style).await?;
+                continue;
+            }
+        };
+        if let Some(response) = crate::gap::mcp_facade::handle_mcp_jsonrpc(req_val).await {
+            write_mcp_frame(&mut writer, &response, style).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Serve MCP requests from `reader` and write JSON-RPC responses to `writer`.
 pub async fn serve_mcp_stream<R, W>(reader: R, mut writer: W) -> io::Result<()>
 where

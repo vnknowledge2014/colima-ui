@@ -1,21 +1,30 @@
 <script lang="ts">
   import { isRunningInTauri } from "../../lib/env";
   import { globalToast } from "../../lib/globalToast";
+  import { openExternal, REPO_URL } from "../../lib/external-links";
   import { t } from "../../lib/i18n.svelte";
   import SettingsSection from "./SettingsSection.svelte";
 
   const inApp = isRunningInTauri();
+  const RELEASES_URL = `${REPO_URL}/releases`;
 
   let checking = $state(false);
   let installing = $state(false);
   // null = not checked yet; false = up to date; object = update available
   let available = $state<{ version: string; notes: string } | null | false>(null);
+  let checkError = $state<string | null>(null);
   // The updater Update handle, kept so we can install what we just found.
   let pending: { version: string; body?: string; downloadAndInstall: () => Promise<void> } | null = null;
+
+  const isMissingManifestError = $derived(
+    checkError !== null &&
+      /release\s+json|latest\.json|404/i.test(checkError),
+  );
 
   async function check() {
     checking = true;
     available = null;
+    checkError = null;
     try {
       const { check } = await import("@tauri-apps/plugin-updater");
       const update = await check();
@@ -29,6 +38,7 @@
       // No manifest hosted yet, offline, or signature mismatch — report, don't crash.
       // Keep `available = null` (unknown) so we don't falsely claim "up to date" (Issue #108).
       available = null;
+      checkError = String(e);
       globalToast("error", t('updates.check_failed', { default: 'Could not check for updates.' }) + " " + String(e));
     } finally {
       checking = false;
@@ -74,6 +84,27 @@
         <button class="btn btn-primary" style="margin-top: 12px;" disabled={installing} onclick={install}>
           {installing ? t('updates.installing', { default: 'Installing…' }) : t('updates.install', { default: 'Download & install' })}
         </button>
+      </div>
+    {:else if checkError}
+      <div class="card" style="margin-top: 12px; border-color: var(--accent-yellow);">
+        <div style="font-weight: 600; font-size: var(--text-sm); color: var(--accent-yellow);">
+          {t('updates.check_failed', { default: 'Could not check for updates.' })}
+        </div>
+        <div style="font-size: var(--text-xs); color: var(--text-secondary); margin-top: 6px; word-break: break-word;">
+          {checkError}
+        </div>
+        {#if isMissingManifestError}
+          <div style="font-size: var(--text-xs); color: var(--text-muted); margin-top: 8px;">
+            {t('updates.unsigned_hint', { default: 'This release build does not publish a signed updater manifest (latest.json) yet. You can check and download releases manually on GitHub.' })}
+          </div>
+          <button
+            class="btn btn-ghost"
+            style="margin-top: 10px;"
+            onclick={() => void openExternal(RELEASES_URL)}
+          >
+            {t('updates.open_releases', { default: 'Open GitHub Releases' })}
+          </button>
+        {/if}
       </div>
     {/if}
   {/if}

@@ -1,0 +1,2025 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import {
+    gapApi,
+    type GapApprovalDecisionResponse,
+    type GapExecuteResponse,
+    type GapExplainReport,
+    type GapMetaBranch,
+    type GapMetaGraph,
+    type GapSearchHit,
+    type GapSearchResult,
+    type GapStatusSummary,
+    type PendingApprovalItem,
+    type ReceiptVerifyReport,
+    type StoredReceiptSummary,
+  } from "../../lib/api/gap";
+  import { globalToast } from "../../lib/globalToast";
+  import { t } from "../../lib/i18n.svelte";
+  import Icon from "../Icon.svelte";
+
+  export type GapExplorerTab = "playground" | "approvals" | "receipts" | "clients";
+
+  interface Props {
+    open?: boolean;
+    initialTab?: GapExplorerTab;
+    onClose: () => void;
+  }
+
+  let { open = false, initialTab = "playground", onClose }: Props = $props();
+
+  const PRESETS = {
+    metagraph: `query MetaGraphSummary {
+  __metaGraph {
+    generation
+    branchSetHash
+    groupCount
+    tokensEstimate
+    branches {
+      id
+      protocol
+      trust
+      status
+      operationCount
+    }
+  }
+}`,
+    traverse: `query LiveTopologyTraverse {
+  gap {
+    traverse(input: { from: "vm:default", direction: BOTH, maxDepth: 3, first: 25 }) {
+      nodes {
+        id
+        kind
+        label
+        branch
+      }
+      edges {
+        from
+        to
+        predicate
+      }
+    }
+  }
+}`,
+    resolve: `query ResolveContainerIntent {
+  gap {
+    resolve(input: { intent: "list running containers and inspect images", maxSideEffect: NONE, maxCandidates: 5 }) {
+      outcome
+      abstentionReason
+      tokensEstimate
+      candidates {
+        operationId
+        branch
+        score
+        sideEffect
+        skeleton
+      }
+    }
+  }
+}`,
+  } as const;
+
+  let activeTab = $state<GapExplorerTab>("playground");
+  let status = $state<GapStatusSummary | null>(null);
+  let metaGraph = $state<GapMetaGraph | null>(null);
+  let loadingOverview = $state(false);
+  let modalError = $state("");
+
+  // Tab 1: Playground
+  let searchQuery = $state("");
+  let searching = $state(false);
+  let searchResult = $state<GapSearchResult | null>(null);
+  let queryText = $state<string>(PRESETS.metagraph);
+  let includeReceipt = $state(false);
+  let explaining = $state(false);
+  let executing = $state(false);
+  let explainReport = $state<GapExplainReport | null>(null);
+  let executeResult = $state<GapExecuteResponse | null>(null);
+  let playgroundError = $state("");
+
+  // Tab 2: Approvals
+  let approvals = $state<PendingApprovalItem[]>([]);
+  let loadingApprovals = $state(false);
+  let approvalNotes = $state<Record<string, string>>({});
+  let decidingId = $state<string | null>(null);
+  let lastApprovalSignature = $state<Record<string, string>>({});
+  let approvalsError = $state("");
+
+  // Tab 3: Receipts & Verifier
+  let receipts = $state<StoredReceiptSummary[]>([]);
+  let loadingReceipts = $state(false);
+  let selectedReceiptId = $state<string | null>(null);
+  let verifierInput = $state("");
+  let expectedPolicy = $state("");
+  let requirePqc = $state(false);
+  let verifying = $state(false);
+  let verifyReport = $state<ReceiptVerifyReport | null>(null);
+  let receiptsError = $state("");
+  let exporting = $state(false);
+  let exportPreviewTitle = $state("");
+  let exportPreviewJson = $state("");
+
+  const pendingCount = $derived(
+    approvals.filter((a) => (a.status || "").toUpperCase() === "PENDING").length ||
+      status?.pendingApprovals ||
+      0,
+  );
+
+  const policyCostGapExt = $derived(executeResult?.extensions?.gap ?? null);
+  const executedReceipt = $derived(policyCostGapExt?.receipt ?? null);
+  const pendingApprovalExt = $derived(policyCostGapExt?.pendingApproval ?? null);
+
+  const resolvedEndpoints = $derived({
+    graphql: status?.endpoints?.graphql ?? "http://127.0.0.1:11420/graphql",
+    mcpGap: status?.endpoints?.mcpGap ?? "http://127.0.0.1:11420/mcp/gap",
+    agUi: status?.endpoints?.agUi ?? "http://127.0.0.1:11420/ag-ui",
+    agUiCapabilities:
+      status?.endpoints?.agUiCapabilities ??
+      "http://127.0.0.1:11420/ag-ui/capabilities",
+    agentCard:
+      status?.endpoints?.agentCard ??
+      "http://127.0.0.1:11420/.well-known/agent-card.json",
+    jwks:
+      status?.endpoints?.jwks ??
+      "http://127.0.0.1:11420/.well-known/gap-jwks.json",
+  });
+
+  const clientConfigs = $derived([
+    {
+      id: "stdio-mcp",
+      title: t("gap.clients.stdio_mcp_title", {
+        default: "Stdio MCP (`cui mcp --gap`)",
+      }),
+      desc: t("gap.clients.stdio_mcp_desc", {
+        default:
+          "5 static meta-tools (<= 1,200 tokens) for Claude Desktop, Cursor, and MCP hosts.",
+      }),
+      snippet: JSON.stringify(
+        {
+          mcpServers: {
+            "colima-ui-gap": {
+              command: "cui",
+              args: ["mcp", "--gap"],
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    },
+    {
+      id: "http-mcp",
+      title: t("gap.clients.http_mcp_title", {
+        default: "HTTP MCP 2026-07-28 (/mcp/gap)",
+      }),
+      desc: t("gap.clients.http_mcp_desc", {
+        default:
+          "Stateless streamable HTTP MCP endpoint with TTL & cache-scope metadata.",
+      }),
+      snippet: [
+        `curl -sS -X POST "${resolvedEndpoints.mcpGap}" \\`,
+        `  -H "Content-Type: application/json" \\`,
+        `  -H "MCP-Protocol-Version: 2026-07-28" \\`,
+        `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`,
+      ].join("\n"),
+    },
+    {
+      id: "graphql",
+      title: t("gap.clients.graphql_title", {
+        default: "GraphQL / GAP-QL (/graphql)",
+      }),
+      desc: t("gap.clients.graphql_desc", {
+        default:
+          "Direct GraphQL endpoint with cost limits and opt-in W3C VC v2.0 receipts.",
+      }),
+      snippet: [
+        `curl -sS -X POST "${resolvedEndpoints.graphql}" \\`,
+        `  -H "Content-Type: application/json" \\`,
+        `  -d '${JSON.stringify({
+          query: "query { __metaGraph { generation branchSetHash tokensEstimate } }",
+          extensions: { gap: { features: ["executionReceipt"] } },
+        })}'`,
+      ].join("\n"),
+    },
+    {
+      id: "ag-ui",
+      title: t("gap.clients.agui_title", {
+        default: "AG-UI v1.0 SSE (/ag-ui)",
+      }),
+      desc: t("gap.clients.agui_desc", {
+        default:
+          "Server-Sent Events agent stream with interrupt/resume for four-eyes approvals.",
+      }),
+      snippet: [
+        `# Capabilities: GET ${resolvedEndpoints.agUiCapabilities}`,
+        `curl -N -X POST "${resolvedEndpoints.agUi}" \\`,
+        `  -H "Content-Type: application/json" \\`,
+        `  -d '${JSON.stringify({
+          threadId: "gap-thread-1",
+          runId: "run-1",
+          messages: [
+            {
+              id: "m1",
+              role: "user",
+              content: "query { vmInstances { name status } }",
+            },
+          ],
+        })}'`,
+      ].join("\n"),
+    },
+    {
+      id: "a2a",
+      title: t("gap.clients.a2a_title", {
+        default: "A2A v1.0 Agent Card (/.well-known/agent-card.json)",
+      }),
+      desc: t("gap.clients.a2a_desc", {
+        default:
+          "Signed AgentCard discovery metadata and public JWKS verification endpoint.",
+      }),
+      snippet: [
+        `curl -sS "${resolvedEndpoints.agentCard}"`,
+        `curl -sS "${resolvedEndpoints.jwks}"`,
+      ].join("\n"),
+    },
+    {
+      id: "cli",
+      title: t("gap.clients.cli_title", {
+        default: "CLI Receipt Query (cui gap query --receipt)",
+      }),
+      desc: t("gap.clients.cli_desc", {
+        default:
+          "Run a single GAP query from the terminal and output its signed hybrid receipt.",
+      }),
+      snippet: `cui gap query 'query { vmInstances { name status } }' --receipt --json`,
+    },
+  ]);
+
+  let wasOpen = false;
+  $effect(() => {
+    if (open && !wasOpen) {
+      wasOpen = true;
+      untrack(() => {
+        activeTab = initialTab;
+        modalError = "";
+        void loadAll();
+      });
+    } else if (!open && wasOpen) {
+      wasOpen = false;
+    }
+  });
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (open && e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+    }
+  }
+
+  async function loadAll() {
+    loadingOverview = true;
+    modalError = "";
+    const [statusRes, metaRes, approvalsRes, receiptsRes] =
+      await Promise.allSettled([
+        gapApi.getStatus(),
+        gapApi.getMetaGraph(),
+        gapApi.listApprovals(),
+        gapApi.listReceipts(20),
+      ]);
+
+    if (statusRes.status === "fulfilled") {
+      status = statusRes.value;
+    } else {
+      modalError = String(statusRes.reason);
+    }
+
+    if (metaRes.status === "fulfilled") {
+      metaGraph = metaRes.value;
+    }
+
+    if (approvalsRes.status === "fulfilled") {
+      approvals = approvalsRes.value;
+    }
+
+    if (receiptsRes.status === "fulfilled") {
+      receipts = receiptsRes.value;
+    }
+
+    loadingOverview = false;
+  }
+
+  async function runSearch(overrideQuery?: string) {
+    const q = (overrideQuery ?? searchQuery).trim();
+    if (!q) return;
+    if (overrideQuery !== undefined) {
+      searchQuery = overrideQuery;
+    }
+    searching = true;
+    playgroundError = "";
+    try {
+      searchResult = await gapApi.search(q, 8);
+    } catch (e) {
+      playgroundError = String(e);
+    } finally {
+      searching = false;
+    }
+  }
+
+  function buildQueryFromHit(hit: GapSearchHit): string {
+    const sk = (hit.skeleton || "").trim();
+    if (!sk) return `query { ${hit.id} }`;
+    if (sk.startsWith("query") || sk.startsWith("mutation")) return sk;
+    if ((hit.kind || "").toUpperCase() === "MUTATION") {
+      return `mutation {\n  ${sk}\n}`;
+    }
+    return `query {\n  ${sk}\n}`;
+  }
+
+  function applyPreset(key: keyof typeof PRESETS) {
+    queryText = PRESETS[key];
+    playgroundError = "";
+    explainReport = null;
+  }
+
+  function selectBranch(branch: GapMetaBranch) {
+    void runSearch(branch.id);
+  }
+
+  async function handleExplain() {
+    if (!queryText.trim()) return;
+    explaining = true;
+    playgroundError = "";
+    try {
+      explainReport = await gapApi.explain(queryText);
+    } catch (e) {
+      playgroundError = String(e);
+      explainReport = null;
+    } finally {
+      explaining = false;
+    }
+  }
+
+  async function handleExecute() {
+    if (!queryText.trim()) return;
+    executing = true;
+    playgroundError = "";
+    try {
+      const res = await gapApi.execute({
+        query: queryText,
+        includeReceipt,
+      });
+      executeResult = res;
+      if (includeReceipt || res?.extensions?.gap?.receipt) {
+        await refreshReceipts();
+      }
+      if (res?.extensions?.gap?.pendingApproval) {
+        await refreshApprovals();
+      }
+      void gapApi
+        .getStatus()
+        .then((s) => {
+          status = s;
+        })
+        .catch(() => {
+          // Status refresh is best-effort after query execution.
+        });
+    } catch (e) {
+      playgroundError = String(e);
+    } finally {
+      executing = false;
+    }
+  }
+
+  function inspectExecutedReceipt() {
+    if (!executedReceipt) return;
+    verifierInput = JSON.stringify(executedReceipt, null, 2);
+    verifyReport = null;
+    receiptsError = "";
+    activeTab = "receipts";
+  }
+
+  async function refreshApprovals() {
+    loadingApprovals = true;
+    approvalsError = "";
+    try {
+      approvals = await gapApi.listApprovals();
+    } catch (e) {
+      approvalsError = String(e);
+    } finally {
+      loadingApprovals = false;
+    }
+  }
+
+  function extractSignatureHash(
+    res: GapApprovalDecisionResponse,
+    approvalId: string,
+  ): string | null {
+    const hash =
+      res.approval?.approvalSignatureHash ?? res.approvalSignatureHash ?? null;
+    if (hash) return hash;
+    const found = approvals.find((a) => a.id === approvalId);
+    return found?.approvalSignatureHash ?? null;
+  }
+
+  async function handleDecideApproval(
+    item: PendingApprovalItem,
+    decision: "APPROVE" | "DENY",
+  ) {
+    decidingId = item.id;
+    approvalsError = "";
+    try {
+      const note = approvalNotes[item.id];
+      const res = await gapApi.decideApproval(item.id, decision, note);
+      const sigHash = extractSignatureHash(res, item.id);
+      if (sigHash) {
+        lastApprovalSignature = {
+          ...lastApprovalSignature,
+          [item.id]: sigHash,
+        };
+      }
+      const updated = res.approval;
+      if (updated && updated.id) {
+        approvals = approvals.map((a) => (a.id === updated.id ? updated : a));
+      } else {
+        approvals = approvals.map((a) =>
+          a.id === item.id
+            ? {
+                ...a,
+                status: decision === "APPROVE" ? "APPROVED" : "DENIED",
+                note: note ?? a.note ?? null,
+                approvalSignatureHash: sigHash ?? a.approvalSignatureHash,
+              }
+            : a,
+        );
+      }
+      globalToast(
+        "success",
+        decision === "APPROVE"
+          ? t("gap.approvals.approved_toast", {
+              default: "Approval recorded ({id})",
+              id: item.id,
+            })
+          : t("gap.approvals.denied_toast", {
+              default: "Request denied ({id})",
+              id: item.id,
+            }),
+      );
+      await Promise.allSettled([refreshApprovals(), refreshReceipts(), refreshStatus()]);
+    } catch (e) {
+      approvalsError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      decidingId = null;
+    }
+  }
+
+  async function refreshStatus() {
+    try {
+      status = await gapApi.getStatus();
+    } catch {
+      // Keep previous status snapshot if refresh fails.
+    }
+  }
+
+  async function refreshReceipts() {
+    loadingReceipts = true;
+    receiptsError = "";
+    try {
+      receipts = await gapApi.listReceipts(20);
+    } catch (e) {
+      receiptsError = String(e);
+    } finally {
+      loadingReceipts = false;
+    }
+  }
+
+  function loadReceiptIntoVerifier(item: StoredReceiptSummary) {
+    selectedReceiptId = item.id;
+    verifierInput = JSON.stringify(item.receiptJson, null, 2);
+    verifyReport = null;
+    receiptsError = "";
+  }
+
+  async function handleVerifyReceipt() {
+    const raw = verifierInput.trim();
+    if (!raw) return;
+    verifying = true;
+    receiptsError = "";
+    try {
+      verifyReport = await gapApi.verifyReceipt(
+        raw,
+        requirePqc,
+        expectedPolicy.trim() || undefined,
+      );
+    } catch (e) {
+      receiptsError = String(e);
+      verifyReport = null;
+    } finally {
+      verifying = false;
+    }
+  }
+
+  function triggerJsonDownload(filename: string, content: string) {
+    if (
+      typeof document === "undefined" ||
+      typeof URL === "undefined" ||
+      typeof URL.createObjectURL !== "function"
+    ) {
+      return;
+    }
+    try {
+      const blob = new Blob([content], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    } catch {
+      // Fallback preview remains visible on screen even if browser blocks download.
+    }
+  }
+
+  async function handleExportJwks() {
+    exporting = true;
+    receiptsError = "";
+    try {
+      const data = await gapApi.exportPubkeys();
+      const formatted = JSON.stringify(data, null, 2);
+      exportPreviewTitle = "JWKs (Ed25519 + ML-DSA-65)";
+      exportPreviewJson = formatted;
+      triggerJsonDownload("colimaui-gap-jwks.json", formatted);
+      globalToast(
+        "success",
+        t("gap.receipts.exported_jwks_toast", { default: "Gateway JWKs exported" }),
+      );
+    } catch (e) {
+      receiptsError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      exporting = false;
+    }
+  }
+
+  async function handleExportProvO() {
+    exporting = true;
+    receiptsError = "";
+    try {
+      const data = await gapApi.exportProvO(20);
+      const formatted = JSON.stringify(data, null, 2);
+      exportPreviewTitle = "W3C PROV-O JSON-LD";
+      exportPreviewJson = formatted;
+      triggerJsonDownload("colimaui-gap-provo.jsonld", formatted);
+      globalToast(
+        "success",
+        t("gap.receipts.exported_provo_toast", {
+          default: "W3C PROV-O provenance exported",
+        }),
+      );
+    } catch (e) {
+      receiptsError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      exporting = false;
+    }
+  }
+
+  async function copyText(text: string, label: string) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      globalToast(
+        "success",
+        t("gap.copied_toast", {
+          default: "Copied {label} to clipboard",
+          label,
+        }),
+      );
+    } catch (e) {
+      globalToast("error", String(e));
+    }
+  }
+
+  function shortHash(value: string | null | undefined, len = 12): string {
+    if (!value) return "—";
+    return value.length > len ? `${value.slice(0, len)}...` : value;
+  }
+
+  function formatFlag(val: boolean | null | undefined): string {
+    if (val === true) return t("gap.receipts.pass", { default: "PASS" });
+    if (val === false) return t("gap.receipts.fail", { default: "FAIL" });
+    return t("gap.receipts.not_present", { default: "N/A" });
+  }
+</script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
+
+{#if open}
+  <div
+    class="modal-overlay gap-overlay"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) onClose();
+    }}
+  >
+    <div
+      class="modal gap-explorer-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="gap-explorer-title"
+      tabindex="-1"
+      onclick={(e) => e.stopPropagation()}
+    >
+      <div class="modal-header gap-modal-header">
+        <div class="gap-title-group">
+          <div class="gap-title-row">
+            <Icon name="Network" size={18} color="var(--accent-blue)" />
+            <h2 id="gap-explorer-title" class="modal-title">
+              {t("gap.modal.title", { default: "GraphProtocol Explorer" })}
+            </h2>
+            <span class="badge gap-badge-blue">
+              GAP v{status?.protocolVersion ?? "1.2.4"}
+            </span>
+            {#if status}
+              <span class="badge gap-badge-purple">
+                {t("gap.pqc_badge", { default: "ML-DSA-65" })}
+              </span>
+            {/if}
+          </div>
+          <p class="gap-modal-subtitle">
+            {t("gap.modal.subtitle", {
+              default:
+                "GAP v1.2.4 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
+            })}
+          </p>
+        </div>
+        <div class="gap-header-actions">
+          <button
+            type="button"
+            class="btn btn-ghost gap-btn-sm"
+            disabled={loadingOverview}
+            onclick={loadAll}
+          >
+            <Icon name="Refresh" size={14} />
+            {t("gap.refresh", { default: "Refresh" })}
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon"
+            aria-label={t("gap.modal.close", { default: "Close" })}
+            onclick={onClose}
+          >
+            <Icon name="Close" size={16} />
+          </button>
+        </div>
+      </div>
+
+      <!-- 4 Tabs -->
+      <div
+        class="gap-tabs"
+        role="tablist"
+        aria-label={t("gap.modal.tabs_label", {
+          default: "GraphProtocol Explorer sections",
+        })}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "playground"}
+          class="gap-tab"
+          class:active={activeTab === "playground"}
+          onclick={() => (activeTab = "playground")}
+        >
+          <Icon name="Terminal" size={14} />
+          <span>{t("gap.modal.tab_playground", { default: "Playground" })}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "approvals"}
+          class="gap-tab"
+          class:active={activeTab === "approvals"}
+          onclick={() => (activeTab = "approvals")}
+        >
+          <Icon name="Warning" size={14} />
+          <span>{t("gap.modal.tab_approvals", { default: "Approvals" })}</span>
+          {#if pendingCount > 0}
+            <span class="gap-tab-count">{pendingCount}</span>
+          {/if}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "receipts"}
+          class="gap-tab"
+          class:active={activeTab === "receipts"}
+          onclick={() => (activeTab = "receipts")}
+        >
+          <Icon name="Shield" size={14} />
+          <span>
+            {t("gap.modal.tab_receipts", { default: "Receipts & Verifier" })}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "clients"}
+          class="gap-tab"
+          class:active={activeTab === "clients"}
+          onclick={() => (activeTab = "clients")}
+        >
+          <Icon name="Robot" size={14} />
+          <span>
+            {t("gap.modal.tab_clients", { default: "Agents & Clients" })}
+          </span>
+        </button>
+      </div>
+
+      {#if modalError}
+        <div class="gap-alert gap-alert-error" role="alert">
+          <Icon name="Warning" size={14} />
+          <span>{modalError}</span>
+        </div>
+      {/if}
+
+      <div class="gap-modal-body">
+        {#if activeTab === "playground"}
+          <div class="gap-playground">
+            <!-- Search Operations -->
+            <div class="gap-search-row">
+              <input
+                type="text"
+                class="input"
+                aria-label={t("gap.playground.search_label", {
+                  default: "Search operations",
+                })}
+                placeholder={t("gap.playground.search_placeholder", {
+                  default:
+                    "Search operations (e.g. containers, k8s, trivy, domain)…",
+                })}
+                bind:value={searchQuery}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void runSearch();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                class="btn btn-ghost"
+                disabled={searching || !searchQuery.trim()}
+                onclick={() => void runSearch()}
+              >
+                <Icon name="Search" size={14} />
+                {searching
+                  ? t("gap.playground.searching", { default: "Searching…" })
+                  : t("gap.playground.search_btn", { default: "Search" })}
+              </button>
+            </div>
+
+            {#if searchResult}
+              <div class="gap-panel">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {t("gap.playground.search_results", {
+                      default: "{count} hit(s) (~{tokens} tokens)",
+                      count: searchResult.totalHits,
+                      tokens: searchResult.tokensEstimate,
+                    })}
+                  </span>
+                </div>
+                <div class="gap-hits-list">
+                  {#each searchResult.hits as hit (hit.id)}
+                    <div class="gap-hit-row">
+                      <div class="gap-hit-meta">
+                        <div class="gap-hit-top">
+                          <code class="gap-mono">{hit.id}</code>
+                          <span class="badge gap-badge-blue">{hit.branch}</span>
+                          <span class="badge gap-badge-muted">{hit.kind}</span>
+                          <span class="badge gap-badge-yellow">
+                            {hit.sideEffect}
+                          </span>
+                          <span class="badge gap-badge-purple">{hit.trust}</span>
+                        </div>
+                        <div class="gap-hit-desc">{hit.description}</div>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn btn-ghost gap-btn-sm"
+                        onclick={() => {
+                          queryText = buildQueryFromHit(hit);
+                          explainReport = null;
+                        }}
+                      >
+                        {t("gap.playground.use_skeleton", {
+                          default: "Load Query",
+                        })}
+                      </button>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+
+            <!-- MetaGraph branch badges -->
+            {#if metaGraph && metaGraph.branches.length > 0}
+              <div class="gap-panel">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {t("gap.playground.metagraph_label", {
+                      default: "MetaGraph Branches",
+                    })}
+                  </span>
+                  <span class="gap-muted-text">
+                    {t("gap.playground.metagraph_summary", {
+                      default: "Gen #{gen} · {groups} branches · ~{tokens} tokens",
+                      gen: metaGraph.generation,
+                      groups: metaGraph.groupCount,
+                      tokens: metaGraph.tokensEstimate,
+                    })}
+                  </span>
+                </div>
+                <div class="gap-branch-pills">
+                  {#each metaGraph.branches as branch (branch.id)}
+                    <button
+                      type="button"
+                      class="gap-branch-pill"
+                      title={branch.synopsis}
+                      onclick={() => selectBranch(branch)}
+                    >
+                      <span class="gap-mono">{branch.id}</span>
+                      <span class="gap-branch-meta">
+                        {branch.trust} · {branch.operationCount}
+                      </span>
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+
+            <!-- Preset query buttons -->
+            <div class="gap-presets-row">
+              <span class="gap-muted-text">
+                {t("gap.playground.presets_label", { default: "Presets" })}:
+              </span>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                onclick={() => applyPreset("metagraph")}
+              >
+                {t("gap.playground.preset_metagraph", { default: "MetaGraph" })}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                onclick={() => applyPreset("traverse")}
+              >
+                {t("gap.playground.preset_traverse", {
+                  default: "Live Topology Traverse",
+                })}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                onclick={() => applyPreset("resolve")}
+              >
+                {t("gap.playground.preset_resolve", {
+                  default: "Resolve Container Intent",
+                })}
+              </button>
+            </div>
+
+            <!-- GraphQL textarea -->
+            <div class="form-group gap-editor-group">
+              <label class="form-label" for="gap-ql-editor">
+                {t("gap.playground.query_label", {
+                  default: "GAP-QL Query / Mutation",
+                })}
+              </label>
+              <textarea
+                id="gap-ql-editor"
+                class="input gap-textarea"
+                rows={8}
+                bind:value={queryText}
+              ></textarea>
+            </div>
+
+            <div class="gap-exec-controls">
+              <label class="gap-checkbox-row">
+                <input
+                  type="checkbox"
+                  class="checkbox"
+                  bind:checked={includeReceipt}
+                />
+                <span>
+                  {t("gap.playground.attach_receipt", {
+                    default: "Attach W3C VC v2.0 + ML-DSA-65 Receipt",
+                  })}
+                </span>
+              </label>
+
+              <div class="gap-exec-buttons">
+                <button
+                  type="button"
+                  class="btn btn-ghost"
+                  disabled={explaining || executing || !queryText.trim()}
+                  onclick={handleExplain}
+                >
+                  {explaining
+                    ? t("gap.playground.explaining", { default: "Explaining…" })
+                    : t("gap.playground.explain_btn", { default: "Explain" })}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  disabled={executing || explaining || !queryText.trim()}
+                  onclick={handleExecute}
+                >
+                  <Icon name="Play" size={13} />
+                  {executing
+                    ? t("gap.playground.executing", { default: "Executing…" })
+                    : t("gap.playground.execute_btn", { default: "Execute" })}
+                </button>
+              </div>
+            </div>
+
+            {#if playgroundError}
+              <div class="gap-alert gap-alert-error" role="alert">
+                <Icon name="Warning" size={14} />
+                <span>{playgroundError}</span>
+              </div>
+            {/if}
+
+            {#if explainReport}
+              <div class="gap-panel" data-testid="gap-explain-report">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {t("gap.playground.explain_heading", {
+                      default: "Cost & Policy Explain",
+                    })}
+                  </span>
+                  <span
+                    class="badge {explainReport.valid
+                      ? 'badge-running'
+                      : 'badge-stopped'}"
+                  >
+                    {explainReport.valid
+                      ? t("gap.playground.explain_valid", { default: "Valid" })
+                      : t("gap.playground.explain_invalid", {
+                          default: "Invalid",
+                        })}
+                  </span>
+                </div>
+                <div class="gap-policy-bar">
+                  <span>
+                    {t("gap.playground.decision_label", {
+                      default: "Decision",
+                    })}: <strong>{explainReport.decision}</strong>
+                  </span>
+                  <span>
+                    {t("gap.playground.cost_label", { default: "Cost" })}:
+                    <strong>{explainReport.estimatedCost}</strong>
+                  </span>
+                  <span>
+                    {t("gap.playground.depth_label", { default: "Depth" })}:
+                    <strong>{explainReport.maxDepth}</strong>
+                  </span>
+                  <span>
+                    {t("gap.playground.aliases_label", { default: "Aliases" })}:
+                    <strong>{explainReport.aliasCount}</strong>
+                  </span>
+                  <span>{explainReport.operationKind}</span>
+                  {#if explainReport.requiresApproval}
+                    <span class="badge gap-badge-yellow">
+                      {t("gap.playground.approval_required", {
+                        default: "Approval Required",
+                      })}
+                    </span>
+                  {/if}
+                </div>
+                {#if explainReport.warnings.length > 0}
+                  <div class="gap-warnings-list">
+                    {#each explainReport.warnings as warning (warning)}
+                      <div class="gap-warning-item">{warning}</div>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            {#if executeResult}
+              <div class="gap-panel" data-testid="gap-execute-result">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {t("gap.playground.result_label", { default: "Response" })}
+                  </span>
+                  <div class="gap-header-actions">
+                    {#if executedReceipt}
+                      <button
+                        type="button"
+                        class="btn btn-primary gap-btn-sm"
+                        onclick={inspectExecutedReceipt}
+                      >
+                        <Icon name="Shield" size={13} />
+                        {t("gap.playground.inspect_receipt", {
+                          default: "Inspect Receipt",
+                        })}
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+
+                {#if policyCostGapExt}
+                  <div class="gap-policy-bar" data-testid="gap-policy-cost-bar">
+                    <span>
+                      {t("gap.playground.policy_cost_bar", {
+                        default: "Policy & Cost",
+                      })}
+                    </span>
+                    {#if policyCostGapExt.decision}
+                      <span>
+                        {t("gap.playground.decision_label", {
+                          default: "Decision",
+                        })}: <strong>{policyCostGapExt.decision}</strong>
+                      </span>
+                    {/if}
+                    {#if policyCostGapExt.estimatedCost !== undefined}
+                      <span>
+                        {t("gap.playground.cost_label", { default: "Cost" })}:
+                        <strong>{policyCostGapExt.estimatedCost}</strong>
+                      </span>
+                    {/if}
+                    {#if policyCostGapExt.policyVersionHex}
+                      <span title={policyCostGapExt.policyVersionHex}>
+                        {t("gap.playground.policy_label", {
+                          default: "Policy",
+                        })}:
+                        <code class="gap-mono">
+                          {shortHash(policyCostGapExt.policyVersionHex)}
+                        </code>
+                      </span>
+                    {/if}
+                  </div>
+                {/if}
+
+                {#if pendingApprovalExt}
+                  <div class="gap-alert gap-alert-warn">
+                    <span>
+                      {t("gap.playground.pending_approval_notice", {
+                        default:
+                          "Mutation queued for four-eyes approval ({id}).",
+                        id: pendingApprovalExt.id,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      class="btn btn-ghost gap-btn-sm"
+                      onclick={() => (activeTab = "approvals")}
+                    >
+                      {t("gap.playground.open_approvals_tab", {
+                        default: "Review in Approvals",
+                      })}
+                    </button>
+                  </div>
+                {/if}
+
+                <pre class="gap-pre">{JSON.stringify(executeResult, null, 2)}</pre>
+              </div>
+            {/if}
+          </div>
+        {:else if activeTab === "approvals"}
+          <div class="gap-section-stack">
+            <div class="gap-panel-header">
+              <div>
+                <h3 class="gap-subheading">
+                  {t("gap.approvals.title", {
+                    default: "Four-Eyes Approval Queue",
+                  })}
+                </h3>
+                <p class="gap-muted-text">
+                  {t("gap.approvals.subtitle", {
+                    default:
+                      "Irreversible mutations pause here until a human operator approves or denies them.",
+                  })}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                disabled={loadingApprovals}
+                onclick={refreshApprovals}
+              >
+                <Icon name="Refresh" size={14} />
+                {t("gap.refresh", { default: "Refresh" })}
+              </button>
+            </div>
+
+            {#if approvalsError}
+              <div class="gap-alert gap-alert-error" role="alert">
+                <Icon name="Warning" size={14} />
+                <span>{approvalsError}</span>
+              </div>
+            {/if}
+
+            {#if approvals.length === 0}
+              <div class="gap-empty">
+                {t("gap.approvals.empty", {
+                  default: "No approval requests queued yet.",
+                })}
+              </div>
+            {:else}
+              <div class="gap-cards-list">
+                {#each approvals as item (item.id)}
+                  {@const isPending =
+                    (item.status || "").toUpperCase() === "PENDING"}
+                  {@const sigHash =
+                    item.approvalSignatureHash ||
+                    lastApprovalSignature[item.id]}
+                  <div class="gap-panel gap-approval-card">
+                    <div class="gap-panel-header">
+                      <div class="gap-hit-top">
+                        <code class="gap-mono">{item.operation}</code>
+                        <span class="badge gap-badge-blue">{item.branch}</span>
+                        <span class="badge gap-badge-yellow">
+                          {item.sideEffect}
+                        </span>
+                        <span
+                          class="badge {isPending
+                            ? 'badge-starting'
+                            : item.status.toUpperCase() === 'APPROVED'
+                              ? 'badge-running'
+                              : 'badge-stopped'}"
+                        >
+                          {item.status}
+                        </span>
+                      </div>
+                      <span class="gap-muted-text gap-mono">{item.id}</span>
+                    </div>
+
+                    <div class="gap-approval-summary">{item.summary}</div>
+
+                    <div class="gap-meta-grid">
+                      <span>
+                        {t("gap.approvals.args_hash", { default: "Args Hash" })}:
+                        <code class="gap-mono">{shortHash(item.argsHash)}</code>
+                      </span>
+                      <span>
+                        {t("gap.approvals.expires_at", { default: "Expires" })}:
+                        <code class="gap-mono">{item.expiresAt}</code>
+                      </span>
+                      {#if item.decidedBy}
+                        <span>
+                          {t("gap.approvals.decided_by", {
+                            default: "Decided by",
+                          })}: {item.decidedBy}
+                        </span>
+                      {/if}
+                      {#if sigHash}
+                        <span data-testid={`approval-sig-${item.id}`}>
+                          {t("gap.approvals.sig_hash", {
+                            default: "Approval Signature",
+                          })}:
+                          <code class="gap-mono">{sigHash}</code>
+                        </span>
+                      {/if}
+                    </div>
+
+                    {#if item.note && !isPending}
+                      <div class="gap-muted-text">{item.note}</div>
+                    {/if}
+
+                    {#if isPending}
+                      <div class="gap-approval-actions">
+                        <input
+                          type="text"
+                          class="input gap-note-input"
+                          placeholder={t("gap.approvals.note_placeholder", {
+                            default: "Optional decision note…",
+                          })}
+                          value={approvalNotes[item.id] ?? ""}
+                          oninput={(e) => {
+                            approvalNotes = {
+                              ...approvalNotes,
+                              [item.id]: (e.currentTarget as HTMLInputElement)
+                                .value,
+                            };
+                          }}
+                        />
+                        <button
+                          type="button"
+                          class="btn btn-primary gap-btn-sm"
+                          disabled={decidingId === item.id}
+                          onclick={() =>
+                            void handleDecideApproval(item, "APPROVE")}
+                        >
+                          <Icon name="Check" size={13} />
+                          {decidingId === item.id
+                            ? t("gap.approvals.deciding", {
+                                default: "Submitting…",
+                              })
+                            : t("gap.approvals.approve_btn", {
+                                default: "Approve",
+                              })}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-danger gap-btn-sm"
+                          disabled={decidingId === item.id}
+                          onclick={() => void handleDecideApproval(item, "DENY")}
+                        >
+                          <Icon name="Close" size={13} />
+                          {t("gap.approvals.deny_btn", { default: "Deny" })}
+                        </button>
+                      </div>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {:else if activeTab === "receipts"}
+          <div class="gap-section-stack">
+            <div class="gap-panel-header">
+              <h3 class="gap-subheading">
+                {t("gap.receipts.list_title", {
+                  default: "Recent Execution Receipts",
+                })}
+              </h3>
+              <div class="gap-header-actions">
+                <button
+                  type="button"
+                  class="btn btn-ghost gap-btn-sm"
+                  disabled={loadingReceipts}
+                  onclick={refreshReceipts}
+                >
+                  <Icon name="Refresh" size={14} />
+                  {t("gap.refresh", { default: "Refresh" })}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost gap-btn-sm"
+                  disabled={exporting}
+                  onclick={handleExportJwks}
+                >
+                  <Icon name="CopyOut" size={14} />
+                  {t("gap.receipts.export_jwks", { default: "Export JWKs" })}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost gap-btn-sm"
+                  disabled={exporting}
+                  onclick={handleExportProvO}
+                >
+                  <Icon name="CopyOut" size={14} />
+                  {t("gap.receipts.export_provo", {
+                    default: "Export W3C PROV-O",
+                  })}
+                </button>
+              </div>
+            </div>
+
+            {#if receiptsError}
+              <div class="gap-alert gap-alert-error" role="alert">
+                <Icon name="Warning" size={14} />
+                <span>{receiptsError}</span>
+              </div>
+            {/if}
+
+            <div class="gap-receipts-split">
+              <!-- Recent receipts list -->
+              <div class="gap-panel">
+                {#if receipts.length === 0}
+                  <div class="gap-empty">
+                    {t("gap.receipts.empty", {
+                      default:
+                        "No execution receipts issued yet. Run a query with receipt attachment enabled.",
+                    })}
+                  </div>
+                {:else}
+                  <div class="gap-cards-list">
+                    {#each receipts as item (item.id)}
+                      <button
+                        type="button"
+                        class="gap-receipt-row"
+                        class:selected={selectedReceiptId === item.id}
+                        onclick={() => loadReceiptIntoVerifier(item)}
+                      >
+                        <div class="gap-panel-header">
+                          <code class="gap-mono">{item.operation}</code>
+                          <span class="badge gap-badge-blue">
+                            {item.decision}
+                          </span>
+                        </div>
+                        <div class="gap-meta-grid">
+                          <span class="gap-mono">
+                            {t("gap.receipts.audit_seq", {
+                              default: "Audit #{seq}",
+                              seq: item.auditSeq,
+                            })}
+                          </span>
+                          <span>{item.createdAt}</span>
+                        </div>
+                        <div class="gap-suite-badges">
+                          {#each item.cryptosuites as suite (suite)}
+                            <span
+                              class="badge {suite.includes('mldsa')
+                                ? 'gap-badge-purple'
+                                : 'gap-badge-blue'}"
+                            >
+                              {suite}
+                            </span>
+                          {/each}
+                          {#if item.hasAnchor}
+                            <span class="badge gap-badge-green">
+                              {t("gap.receipts.anchor_badge", {
+                                default: "AuditAnchorV2",
+                              })}
+                            </span>
+                          {/if}
+                        </div>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+
+              <!-- Offline Verifier -->
+              <div class="gap-panel">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {t("gap.receipts.verifier_title", {
+                      default: "Offline PQC Receipt Verifier",
+                    })}
+                  </span>
+                </div>
+
+                <textarea
+                  class="input gap-textarea"
+                  rows={8}
+                  aria-label={t("gap.receipts.verifier_title", {
+                    default: "Offline PQC Receipt Verifier",
+                  })}
+                  placeholder={t("gap.receipts.verifier_placeholder", {
+                    default:
+                      "Select a receipt on the left or paste a W3C VC v2.0 receipt JSON payload…",
+                  })}
+                  bind:value={verifierInput}
+                ></textarea>
+
+                <input
+                  type="text"
+                  class="input gap-policy-input"
+                  placeholder={t("gap.receipts.expected_policy_placeholder", {
+                    default: "Optional expected Cedar policy hex…",
+                  })}
+                  bind:value={expectedPolicy}
+                />
+
+                <div class="gap-exec-controls">
+                  <label class="gap-checkbox-row">
+                    <input
+                      type="checkbox"
+                      class="checkbox"
+                      bind:checked={requirePqc}
+                    />
+                    <span>
+                      {t("gap.receipts.require_pqc", {
+                        default: "Require Post-Quantum ML-DSA-65",
+                      })}
+                    </span>
+                  </label>
+
+                  <button
+                    type="button"
+                    class="btn btn-primary"
+                    disabled={verifying || !verifierInput.trim()}
+                    onclick={handleVerifyReceipt}
+                  >
+                    <Icon name="Shield" size={14} />
+                    {verifying
+                      ? t("gap.receipts.verifying", { default: "Verifying…" })
+                      : t("gap.receipts.verify_btn", {
+                          default: "Verify Receipt",
+                        })}
+                  </button>
+                </div>
+
+                {#if verifyReport}
+                  <div
+                    class="gap-verify-report"
+                    class:is-valid={verifyReport.valid}
+                    data-testid="gap-verify-report"
+                  >
+                    <div class="gap-panel-header">
+                      <strong>
+                        {verifyReport.valid
+                          ? t("gap.receipts.verify_valid", {
+                              default: "Receipt Verified",
+                            })
+                          : t("gap.receipts.verify_invalid", {
+                              default: "Verification Failed",
+                            })}
+                      </strong>
+                      <span
+                        class="badge {verifyReport.valid
+                          ? 'badge-running'
+                          : 'badge-stopped'}"
+                      >
+                        {verifyReport.valid
+                          ? t("gap.receipts.pass", { default: "PASS" })
+                          : t("gap.receipts.fail", { default: "FAIL" })}
+                      </span>
+                    </div>
+
+                    <div class="gap-verify-grid">
+                      <div class="gap-verify-cell">
+                        <span class="gap-muted-text">
+                          {t("gap.receipts.classical_label", {
+                            default: "Ed25519 (classicalValid)",
+                          })}
+                        </span>
+                        <span class="gap-mono">
+                          {formatFlag(verifyReport.classicalValid)}
+                        </span>
+                      </div>
+                      <div class="gap-verify-cell">
+                        <span class="gap-muted-text">
+                          {t("gap.receipts.pqc_label", {
+                            default: "ML-DSA-65 (pqcValid)",
+                          })}
+                        </span>
+                        <span class="gap-mono">
+                          {formatFlag(verifyReport.pqcValid)}
+                        </span>
+                      </div>
+                      <div class="gap-verify-cell">
+                        <span class="gap-muted-text">
+                          {t("gap.receipts.anchor_label", {
+                            default: "AuditAnchorV2 (anchorValid)",
+                          })}
+                        </span>
+                        <span class="gap-mono">
+                          {formatFlag(verifyReport.anchorValid)}
+                        </span>
+                      </div>
+                      <div class="gap-verify-cell">
+                        <span class="gap-muted-text">
+                          {t("gap.receipts.seq_label", {
+                            default: "Audit Seq",
+                          })}
+                        </span>
+                        <span class="gap-mono">
+                          {verifyReport.auditSeq !== null &&
+                          verifyReport.auditSeq !== undefined
+                            ? `#${verifyReport.auditSeq}`
+                            : "—"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {#if verifyReport.error}
+                      <div class="gap-alert gap-alert-error">
+                        {verifyReport.error}
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            </div>
+
+            {#if exportPreviewJson}
+              <div class="gap-panel">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {exportPreviewTitle ||
+                      t("gap.receipts.export_preview", {
+                        default: "Export Preview",
+                      })}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn-ghost gap-btn-sm"
+                    onclick={() =>
+                      void copyText(exportPreviewJson, exportPreviewTitle)}
+                  >
+                    {t("gap.receipts.copy_export", { default: "Copy JSON" })}
+                  </button>
+                </div>
+                <pre class="gap-pre">{exportPreviewJson}</pre>
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <div class="gap-section-stack">
+            <div>
+              <h3 class="gap-subheading">
+                {t("gap.clients.title", {
+                  default: "Agent & Protocol Client Configurations",
+                })}
+              </h3>
+              <p class="gap-muted-text">
+                {t("gap.clients.subtitle", {
+                  default:
+                    "Connect MCP, GraphQL, AG-UI v1.0, A2A v1.0, or CLI workflows to ColimaUI's local GAP gateway.",
+                })}
+              </p>
+            </div>
+
+            <div class="gap-cards-list">
+              {#each clientConfigs as cfg (cfg.id)}
+                <div class="gap-panel">
+                  <div class="gap-panel-header">
+                    <div>
+                      <div class="gap-panel-title">{cfg.title}</div>
+                      <div class="gap-muted-text">{cfg.desc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn btn-ghost gap-btn-sm"
+                      onclick={() => void copyText(cfg.snippet, cfg.title)}
+                    >
+                      {t("gap.clients.copy_btn", { default: "Copy" })}
+                    </button>
+                  </div>
+                  <pre class="gap-pre">{cfg.snippet}</pre>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .gap-overlay {
+    z-index: 200;
+  }
+
+  .gap-explorer-modal {
+    width: min(980px, 95vw);
+    max-height: 90vh;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: hidden;
+  }
+
+  .gap-modal-header {
+    margin-bottom: 0;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .gap-title-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .gap-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .gap-modal-subtitle {
+    margin: 0;
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .gap-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .gap-tabs {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    flex-wrap: wrap;
+  }
+
+  .gap-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    font-family: var(--font-sans);
+    cursor: pointer;
+  }
+
+  .gap-tab:hover {
+    color: var(--text-primary);
+    background: var(--bg-card-hover);
+  }
+
+  .gap-tab.active {
+    color: var(--text-primary);
+    background: var(--bg-card);
+    border-color: var(--border-accent);
+  }
+
+  .gap-tab-count {
+    padding: 1px 6px;
+    border-radius: var(--radius-full);
+    background: var(--accent-yellow);
+    color: var(--bg-app);
+    font-size: var(--text-xs);
+    font-weight: 700;
+  }
+
+  .gap-modal-body {
+    overflow-y: auto;
+    padding-right: 2px;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .gap-playground,
+  .gap-section-stack,
+  .gap-cards-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .gap-search-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .gap-panel {
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .gap-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .gap-panel-title {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .gap-subheading {
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .gap-muted-text {
+    margin: 0;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+  }
+
+  .gap-mono {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+
+  .gap-btn-sm {
+    padding: 4px 10px;
+    font-size: var(--text-xs);
+  }
+
+  .gap-hits-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 200px;
+    overflow-y: auto;
+  }
+
+  .gap-hit-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .gap-hit-meta {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .gap-hit-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .gap-hit-desc {
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .gap-branch-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .gap-branch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+
+  .gap-branch-pill:hover {
+    border-color: var(--border-accent);
+    background: var(--bg-card-hover);
+  }
+
+  .gap-branch-meta {
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+  }
+
+  .gap-presets-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .gap-editor-group {
+    margin-bottom: 0;
+  }
+
+  .gap-textarea {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    resize: vertical;
+    min-height: 120px;
+  }
+
+  .gap-policy-input {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+
+  .gap-exec-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .gap-checkbox-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-xs);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .gap-exec-buttons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .gap-policy-bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .gap-pre {
+    margin: 0;
+    padding: 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-primary);
+    max-height: 240px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .gap-alert {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-xs);
+  }
+
+  .gap-alert-error {
+    background: var(--bg-secondary);
+    border: 1px solid var(--accent-red);
+    color: var(--accent-red);
+    justify-content: flex-start;
+  }
+
+  .gap-alert-warn {
+    background: var(--bg-secondary);
+    border: 1px solid var(--accent-yellow);
+    color: var(--accent-yellow);
+  }
+
+  .gap-warnings-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .gap-warning-item {
+    font-size: var(--text-xs);
+    color: var(--accent-yellow);
+  }
+
+  .gap-empty {
+    padding: 20px;
+    text-align: center;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    background: var(--bg-secondary);
+    border-radius: var(--radius-md);
+    border: 1px dashed var(--border-primary);
+  }
+
+  .gap-approval-summary {
+    font-size: var(--text-sm);
+    color: var(--text-primary);
+  }
+
+  .gap-meta-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .gap-approval-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .gap-note-input {
+    flex: 1;
+    min-width: 180px;
+  }
+
+  .gap-receipts-split {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 12px;
+  }
+
+  .gap-receipt-row {
+    width: 100%;
+    text-align: left;
+    padding: 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    cursor: pointer;
+    font-family: var(--font-sans);
+  }
+
+  .gap-receipt-row:hover,
+  .gap-receipt-row.selected {
+    border-color: var(--accent-blue);
+    background: var(--bg-card-hover);
+  }
+
+  .gap-suite-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .gap-verify-report {
+    padding: 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--accent-red);
+    background: var(--bg-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .gap-verify-report.is-valid {
+    border-color: var(--accent-green);
+  }
+
+  .gap-verify-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .gap-verify-cell {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+    font-size: var(--text-xs);
+  }
+
+  .gap-badge-blue {
+    background: var(--bg-secondary);
+    color: var(--accent-blue);
+    border: 1px solid var(--border-accent);
+  }
+
+  .gap-badge-purple {
+    background: var(--bg-secondary);
+    color: var(--accent-purple);
+    border: 1px solid var(--accent-purple);
+  }
+
+  .gap-badge-green {
+    background: var(--bg-secondary);
+    color: var(--accent-green);
+    border: 1px solid var(--accent-green);
+  }
+
+  .gap-badge-yellow {
+    background: var(--bg-secondary);
+    color: var(--accent-yellow);
+    border: 1px solid var(--accent-yellow);
+  }
+
+  .gap-badge-muted {
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-primary);
+  }
+</style>

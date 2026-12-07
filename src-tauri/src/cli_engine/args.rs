@@ -4,6 +4,8 @@
 //! `cui vm list --json`), `--format json` backward compatibility, and all 22
 //! first-class subcommand domains plus legacy `system` / `status` aliases.
 
+use std::path::PathBuf;
+
 use clap::{Args, Parser, Subcommand};
 
 /// Default isolated session ID for automated CLI / MCP / A2A turns.
@@ -53,6 +55,7 @@ pub const KNOWN_TOP_SUBCOMMANDS: &[&str] = &[
     "doctor",
     "chat",
     "mcp",
+    "gap",
     "system",
     "sys",
     "status",
@@ -257,7 +260,17 @@ pub enum Commands {
     Chat(ChatArgs),
 
     /// Start the native Model Context Protocol (MCP) server over stdio
-    Mcp,
+    Mcp {
+        /// Serve the progressive-discovery GraphProtocol (`GAP v1.2.4`) 5-meta-tool MCP gateway
+        #[arg(long)]
+        gap: bool,
+    },
+
+    /// Native GraphProtocol (`GAP v1.2.4`) supergraph, PQC receipts & four-eyes approval CLI
+    Gap {
+        #[command(subcommand)]
+        action: GapCommand,
+    },
 
     /// Host & container runtime system utilities (`check`, `df`, `prune`, `specs`)
     #[command(alias = "sys")]
@@ -1450,4 +1463,87 @@ pub enum SystemCommand {
 
     /// Show CLI version and active container runtime
     Info,
+}
+
+// ============================================================================
+// GraphProtocol (`GAP v1.2.4`)
+// ============================================================================
+
+#[derive(Debug, Subcommand)]
+pub enum GapCommand {
+    /// Show GraphProtocol gateway health, snapshot generation, policy hash, and signing key IDs
+    Status,
+
+    /// Print bounded GAP MetaGraph branch catalog (`generation`, `branchSetHash`, token budget)
+    Metagraph,
+
+    /// Search operations and types across the 8 ColimaUI GAP domain branches
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+
+    /// Execute a GAP-QL query or mutation (`@path/to/doc.graphql` supported)
+    Query {
+        document: String,
+        #[arg(long)]
+        receipt: bool,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+
+    /// Explain AST cost, depth, alias count, and Cedar policy decision without executing
+    Explain { document: String },
+
+    /// List or verify W3C VC v2.0 hybrid execution receipts
+    Receipts {
+        #[command(subcommand)]
+        action: GapReceiptsCommand,
+    },
+
+    /// Inspect or decide four-eyes IRREVERSIBLE approval requests
+    Approvals {
+        #[command(subcommand)]
+        action: GapApprovalsCommand,
+    },
+
+    /// Export gateway issuer DID, Ed25519 + ML-DSA-65 JWKs, and JWKS set
+    Pubkey,
+
+    /// Export W3C PROV-O JSON-LD lineage graph across recent execution receipts
+    Provo {
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GapReceiptsCommand {
+    /// List recent hybrid execution receipts from the BLAKE3 hash-chain log
+    List {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+
+    /// Verify classical Ed25519, PQC ML-DSA-65, and AuditAnchorV2 Merkle proofs of a receipt file
+    Verify {
+        file: PathBuf,
+        #[arg(long = "require-pqc")]
+        require_pqc: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GapApprovalsCommand {
+    /// List pending and decided four-eyes approval items
+    List,
+
+    /// Approve or deny a pending IRREVERSIBLE GAP execution request
+    Decide {
+        approval_id: String,
+        decision: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
 }

@@ -37,13 +37,17 @@ async-stream = "0.3"
 reqwest = { version = "0.13", features = ["json", "cookies"] }
 scraper = "0.29"
 html2md = "0.2"
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 regex-lite = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 tauri-plugin-http = "2.8.2"
 tauri-plugin-updater = "2"
 rand = "0.10"
 sha2 = "0.11.0"
+gap-core = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "e1c53f7d82259cab63c93acf9bd6e3783b7fef56" }
+gap-sec = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "e1c53f7d82259cab63c93acf9bd6e3783b7fef56" }
+gap-ql = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "e1c53f7d82259cab63c93acf9bd6e3783b7fef56" }
+gap-agui = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "e1c53f7d82259cab63c93acf9bd6e3783b7fef56" }
 # Real pseudo-terminal. Replaces the `script(1)` wrapper, which only bought
 # character echo — a PTY is what carries window size, signals and job control.
 portable-pty = "0.9"

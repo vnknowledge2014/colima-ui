@@ -26,3 +26,4 @@ export * from "./migration";
 export * from "./secrets";
 export * from "./shareTunnel";
 export * from "./watchFs";
+export * from "./gap";

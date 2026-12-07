@@ -42,5 +42,6 @@ pub mod detonation;
 pub mod system_capabilities;
 pub mod ui;
 pub mod a2a;
+pub mod gap;
 pub mod local_domains;
 pub mod p2;

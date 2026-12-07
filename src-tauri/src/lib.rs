@@ -1,6 +1,7 @@
 pub mod error;
 pub mod routes;
 mod api_server;
+pub use api_server::build_router;
 pub mod commands;
 pub mod pro;
 pub mod subscription;
@@ -19,6 +20,7 @@ pub mod services;
 pub mod mcp;
 pub mod cli_engine;
 pub mod a2a;
+pub mod gap;
 
 // Extracted from api_server.rs for single-responsibility
 pub mod auth;
@@ -511,6 +513,18 @@ pub fn run() {
             commands::container_fs::preview_container_file,
             commands::container_fs::open_container_fs_readonly,
             commands::container_fs::cleanup_container_fs_views,
+            // Native GraphProtocol (GAP v1.2.4)
+            commands::gap::gap_status,
+            commands::gap::gap_metagraph,
+            commands::gap::gap_search,
+            commands::gap::gap_execute,
+            commands::gap::gap_explain,
+            commands::gap::gap_list_receipts,
+            commands::gap::gap_verify_receipt,
+            commands::gap::gap_list_approvals,
+            commands::gap::gap_decide_approval,
+            commands::gap::gap_export_pubkey,
+            commands::gap::gap_export_provo,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

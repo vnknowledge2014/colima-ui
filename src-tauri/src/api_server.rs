@@ -493,6 +493,48 @@ pub fn build_router() -> Router {
         // Native A2A v0.2.1 Protocol
         .route("/.well-known/agent.json", get(crate::routes::a2a::api_a2a_agent_card))
         .route("/a2a", post(crate::routes::a2a::api_a2a_rpc))
+        // Native GraphProtocol (GAP v1.2.4): GraphQL, MCP 2026-07-28, AG-UI v1.0, A2A v1.0 & JWKS
+        .route("/graphql", post(crate::routes::gap::api_gap_graphql))
+        .route("/mcp/gap", post(crate::routes::gap::api_gap_mcp))
+        .route("/ag-ui", post(crate::routes::gap::api_gap_agui))
+        .route(
+            "/ag-ui/capabilities",
+            get(crate::routes::gap::api_gap_agui_capabilities),
+        )
+        .route(
+            "/.well-known/agent-card.json",
+            get(crate::routes::gap::api_gap_agent_card),
+        )
+        .route(
+            "/.well-known/gap-jwks.json",
+            get(crate::routes::gap::api_gap_jwks),
+        )
+        .route("/api/gap/status", get(crate::routes::gap::api_gap_status))
+        .route(
+            "/api/gap/metagraph",
+            get(crate::routes::gap::api_gap_metagraph),
+        )
+        .route("/api/gap/search", post(crate::routes::gap::api_gap_search))
+        .route("/api/gap/query", post(crate::routes::gap::api_gap_query))
+        .route("/api/gap/explain", post(crate::routes::gap::api_gap_explain))
+        .route(
+            "/api/gap/receipts",
+            get(crate::routes::gap::api_gap_receipts),
+        )
+        .route(
+            "/api/gap/receipts/verify",
+            post(crate::routes::gap::api_gap_receipts_verify),
+        )
+        .route(
+            "/api/gap/approvals",
+            get(crate::routes::gap::api_gap_approvals),
+        )
+        .route(
+            "/api/gap/approvals/decide",
+            post(crate::routes::gap::api_gap_approvals_decide),
+        )
+        .route("/api/gap/pubkey", get(crate::routes::gap::api_gap_pubkey))
+        .route("/api/gap/provo", get(crate::routes::gap::api_gap_provo))
         // Terminal sessions used to live here, over HTTP. They are Tauri
         // commands now: a shell endpoint reachable on a local port is arbitrary
         // code execution, and the safest version of that endpoint is one that

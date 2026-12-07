@@ -10,8 +10,9 @@ This skill enables external orchestrators and IDE agents to drive **ColimaUI `v0
 - **Inside App**: Desktop/Webview `AiChatPanel` + `agentCore.ts` + **130** symmetric App Event Bus operations (`62 SAFE` + `68 NORMAL/DANGEROUS`, shared 1-for-1 with Headless/A2A `cui`) + Internal Skills (`system_prompt.md`, `router.md`, `src-tauri/resources/skills/*`) + SQLite Knowledge Bank RAG + FTS5 Memories + Live UI Bridge (`ui-navigate` across 17 pages + `ai-chat` drawer, and `agent-external-chat-turn`).
 - **Outside App (`cui` `v0.3.3`, with `colimaui` preserved as a backward-compatible alias)**:
   1. **CLI-First Deterministic Subcommands (`< 5ms` over `:11420..11429` when Desktop is open, automatic standalone Rust fallback when Desktop is closed)** with global `--json` returning `{"ok": true, "data": ...}` or `{"ok": false, "error": "..."}`.
-  2. **22-Tool Native MCP Server (`cui mcp` / `colimaui mcp`)** over `stdio`.
-  3. **Agent Chat & Native HTTP A2A (`cui chat` / `POST /a2a`)** executing the same **130 symmetric App Event Bus operations** (`62 SAFE` + `68 NORMAL/DANGEROUS`), isolated to `colima-a2a-default-session` by default, with opt-in `--mirror-ui` live Desktop mirroring.
+  2. **22-Tool Legacy MCP Server (`cui mcp`) + Progressive GraphProtocol MCP Gateway (`cui mcp --gap`, 5 Meta-Tools)** over `stdio` / HTTP (`POST /mcp/gap`).
+  3. **Agent Chat & Native HTTP A2A (`cui chat` / `POST /a2a` + A2A v1.0 `GET /.well-known/agent-card.json`)** executing the same **130 symmetric App Event Bus operations** (`62 SAFE` + `68 NORMAL/DANGEROUS`), isolated to `colima-a2a-default-session` by default, with opt-in `--mirror-ui` live Desktop mirroring.
+  4. **Native GraphProtocol (`GAP v1.2.4`, `cui gap`)**: Supergraph GraphQL (`POST /graphql`), AG-UI v1.0 SSE (`POST /ag-ui`, `GET /ag-ui/capabilities`), Cedar default-deny + four-eyes `IRREVERSIBLE` approval gate, and W3C VC v2.0 hybrid receipts (`Ed25519` + PQC `ML-DSA-65` + `AuditAnchorV2` Merkle proofs) with `GET /.well-known/gap-jwks.json` & PROV-O export.
 
 ## 1. CLI-First Deterministic Subcommands (`cui <subcommand> --json`)
 
@@ -37,11 +38,12 @@ Always prefer direct `< 5ms` subcommands over LLM chat for deterministic operati
   - `cui models <list|pull|serve|delete> --json`
   - `cui alerts <rules|events> --json`
   - `cui self-heal <status|rules|log|enable|disable> --json`
-- **Knowledge Bank, Sessions, UI Bridge, Events & Doctor**:
+- **Knowledge Bank, Sessions, UI Bridge, Events, GraphProtocol & Doctor**:
   - `cui memories` (alias `cui kb`) `<query|search|list|add|delete|learn|articles> --json`
   - `cui sessions <list|history|clear|delete> --json`
   - `cui ui navigate <page> [--section <sec>] [--toast <msg>] --json`
   - `cui events [--topics <csv> | --filter <topic>] --limit <N> --json`
+  - `cui gap <status|metagraph|search|query|explain|receipts|approvals|pubkey|provo> --json` (`cui mcp --gap` for 5-meta-tool progressive MCP stdio)
   - `cui doctor --json`
 
 ## 2. Native MCP Server (`cui mcp` / `colimaui mcp` — 22 Typed Tools)
@@ -144,7 +146,8 @@ curl -s -N "http://127.0.0.1:${PORT}/api/events?token=${TOKEN}&topics=instances-
 ## 6. Key REST & Protocol Domains
 
 All JSON routes below require `-H "Authorization: Bearer ${TOKEN}"`:
-- **Native A2A & UI Remote Control Bridge**: `GET /.well-known/agent.json`, `POST /a2a` (`message/send`, `tasks/send`, `tasks/get`, `tasks/cancel`), `GET /api/ui/state`, `POST /api/ui/navigate`, `GET /api/ai/reference?path=...`, `POST /api/cli/chat`
+- **Native A2A & UI Remote Control Bridge**: `GET /.well-known/agent.json`, `GET /.well-known/agent-card.json` (signed A2A v1.0), `GET /.well-known/gap-jwks.json`, `POST /a2a` (`message/send`, `tasks/send`, `tasks/get`, `tasks/cancel`), `GET /api/ui/state`, `POST /api/ui/navigate`, `GET /api/ai/reference?path=...`, `POST /api/cli/chat`
+- **Native GraphProtocol (`GAP v1.2.4`) Facades & REST API**: `POST /graphql` (`application/graphql-response+json`, `GQL-063`/`GQL-064` anti-harvesting), `POST /mcp/gap` (`MCP 2026-07-28` 5-tool gateway), `POST /ag-ui` (`text/event-stream` SSE), `GET /ag-ui/capabilities`, `GET /api/gap/status|metagraph|receipts|approvals|pubkey|provo`, `POST /api/gap/search|query|explain|receipts/verify|approvals/decide`
 - **Instances, Worker Nodes, Presets & Colima Config**: `GET /api/instances`, `GET /api/instances/status?profile=default`, `POST /api/instances/start|stop|delete|k8s|create-worker`, `GET /api/instances/ssh|config`, `POST /api/instances/config/preview|apply`, `GET|POST /api/presets`, `POST /api/presets/delete`, `GET|POST /api/presets/snapshot`, `GET /api/presets/snapshots`
 - **Containers, Images, Volumes, Networks, Topology & Transfers**: `GET /api/containers`, `GET /api/containers/logs|inspect|stats|stats/all|top`, `POST /api/containers/start|stop|restart|remove|pause|unpause|rename|exec|run`, `GET /api/images`, `POST /api/images/pull|remove|prune|tag|save|load`, `GET /api/images/inspect`, `GET /api/volumes`, `POST /api/volumes/create|remove|prune`, `GET /api/volumes/inspect`, `GET /api/networks`, `POST /api/networks/create|remove|prune`, `GET /api/networks/inspect`, `GET /api/docker/df`, `POST /api/docker/prune`, `GET /api/topology`, `POST /api/containers/cp/to|from`, `GET /api/transfers`, `POST /api/transfers/cancel`
 - **Compose, Diagnose & Autofix**: `GET /api/compose`, `POST /api/compose/up|down|restart|stop|start|diagnose`, `GET /api/compose/logs|ps`, `POST /api/compose/autofix/propose|apply|undo`, `GET /api/compose/autofix/history`

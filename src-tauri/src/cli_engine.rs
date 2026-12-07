@@ -14,6 +14,7 @@
 
 pub mod args;
 pub mod client;
+pub(crate) mod handlers_gap;
 pub(crate) mod handlers_infra;
 pub(crate) mod handlers_kiri;
 pub(crate) mod handlers_ops;
@@ -24,7 +25,10 @@ use std::sync::Once;
 
 use clap::{CommandFactory, FromArgMatches};
 
-use self::args::{ChatArgs, Cli, Commands, DEFAULT_A2A_SESSION_ID, KNOWN_TOP_SUBCOMMANDS};
+use self::args::{
+    ChatArgs, Cli, Commands, GapApprovalsCommand, GapCommand, GapReceiptsCommand,
+    DEFAULT_A2A_SESSION_ID, KNOWN_TOP_SUBCOMMANDS,
+};
 use self::client::DesktopClient;
 use self::output::{print_json_err, I18n};
 
@@ -470,8 +474,12 @@ pub async fn run_from_env(bin_name: &str) -> i32 {
 }
 
 async fn execute_command(command: Commands, use_json: bool) -> Result<(), String> {
-    if matches!(command, Commands::Mcp) {
-        return handlers_ops::handle_mcp().await;
+    if let Commands::Mcp { gap } = command {
+        return if gap {
+            crate::mcp::run_stdio_server_gap().await
+        } else {
+            handlers_ops::handle_mcp().await
+        };
     }
 
     let desktop_client = DesktopClient::discover().await;
@@ -546,7 +554,57 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
         Commands::Events(args) => handlers_ops::handle_events(args, client_ref, use_json).await,
         Commands::Doctor => handlers_ops::handle_doctor(client_ref, use_json).await,
         Commands::Chat(args) => handlers_ops::handle_chat(args, client_ref, use_json).await,
-        Commands::Mcp => handlers_ops::handle_mcp().await,
+        Commands::Mcp { .. } => unreachable!("handled above"),
+        Commands::Gap { action } => match action {
+            GapCommand::Status => handlers_gap::handle_gap_status(client_ref, use_json).await,
+            GapCommand::Metagraph => handlers_gap::handle_gap_metagraph(client_ref, use_json).await,
+            GapCommand::Search { query, limit } => {
+                handlers_gap::handle_gap_search(query, limit, client_ref, use_json).await
+            }
+            GapCommand::Query {
+                document,
+                receipt,
+                dry_run,
+            } => {
+                handlers_gap::handle_gap_query(document, receipt, dry_run, client_ref, use_json)
+                    .await
+            }
+            GapCommand::Explain { document } => {
+                handlers_gap::handle_gap_explain(document, client_ref, use_json).await
+            }
+            GapCommand::Receipts { action } => match action {
+                GapReceiptsCommand::List { limit } => {
+                    handlers_gap::handle_gap_receipts_list(limit, client_ref, use_json).await
+                }
+                GapReceiptsCommand::Verify { file, require_pqc } => {
+                    handlers_gap::handle_gap_receipts_verify(file, require_pqc, client_ref, use_json)
+                        .await
+                }
+            },
+            GapCommand::Approvals { action } => match action {
+                GapApprovalsCommand::List => {
+                    handlers_gap::handle_gap_approvals_list(client_ref, use_json).await
+                }
+                GapApprovalsCommand::Decide {
+                    approval_id,
+                    decision,
+                    note,
+                } => {
+                    handlers_gap::handle_gap_approvals_decide(
+                        approval_id,
+                        decision,
+                        note,
+                        client_ref,
+                        use_json,
+                    )
+                    .await
+                }
+            },
+            GapCommand::Pubkey => handlers_gap::handle_gap_pubkey(client_ref, use_json).await,
+            GapCommand::Provo { limit } => {
+                handlers_gap::handle_gap_provo(limit, client_ref, use_json).await
+            }
+        },
         Commands::System { action } => {
             handlers_infra::handle_system(action, client_ref, use_json).await
         }

@@ -7,6 +7,7 @@
   import { setLanguage, getLanguage, t } from "../lib/i18n.svelte";
   import { dashboardState, uiState } from "../store.svelte";
   import AIPanelSettings from "../components/settings/AIPanelSettings.svelte";
+  import GraphProtocolSection from "../components/settings/GraphProtocolSection.svelte";
   import PrivacySettings from "../components/settings/PrivacySettings.svelte";
   import SettingsSection from "../components/settings/SettingsSection.svelte";
   import UpdateSettings from "../components/settings/UpdateSettings.svelte";
@@ -150,6 +151,7 @@
   <SelfHealing />
   <ResourceSaverSettings />
   <AIPanelSettings />
+  <GraphProtocolSection />
   <SettingsSection title={t('settings.tls_trust_title', { default: 'TLS Trust Store' })}>
     <div style="display: flex; flex-direction: column; gap: 12px;">
       <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">

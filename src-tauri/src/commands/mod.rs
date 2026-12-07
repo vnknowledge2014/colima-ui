@@ -23,6 +23,7 @@ pub mod engine_migration;
 pub mod engine_resources;
 pub mod file_transfer;
 pub mod file_watch_bridge;
+pub mod gap;
 pub mod image_needs;
 pub mod k8s_cluster;
 pub mod k8s_resources;
