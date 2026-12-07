@@ -1,4 +1,4 @@
-import { colimaApi, dockerApi, volumesApi, networksApi, sysMethods, getApiToken, type ColimaInstance } from "./api";
+import { colimaApi, dockerApi, volumesApi, networksApi, sysMethods, getApiToken, type ColimaInstance, type SystemInfo } from "./api";
 import { resolveApiBase } from "./api/client";
 import { loadCapabilities } from "../store/capabilities.svelte";
 import { normalizeContainer, normalizeImage } from "./normalizers";
@@ -36,6 +36,22 @@ function trackUnlisten(promise: Promise<() => void>) {
     .catch(() => {});
 }
 
+/**
+ * Keep a previously detected system probe if a later refresh returns an
+ * all-false timeout payload (all three core binaries missing simultaneously).
+ */
+export function mergeSystemInfo(prev: SystemInfo | null, next: SystemInfo): SystemInfo {
+  if (
+    prev?.colima_installed &&
+    !next.colima_installed &&
+    !next.docker_installed &&
+    !next.lima_installed
+  ) {
+    return prev;
+  }
+  return next;
+}
+
 export async function refreshManual() {
   try {
     const [instanceList, sysInfo] = await Promise.all([
@@ -44,7 +60,7 @@ export async function refreshManual() {
     ]);
     dashboardState.colimaInstances = instanceList;
     dashboardState.instancesLoaded = true;
-    if (sysInfo) dashboardState.systemInfo = sysInfo;
+    if (sysInfo) dashboardState.systemInfo = mergeSystemInfo(dashboardState.systemInfo, sysInfo);
   } catch (e) {
     uiState.globalError = String(e);
   } finally {
@@ -178,7 +194,14 @@ export function startDataPoller() {
   const rsMins = parseInt(getAppSetting("colimaui_auto_pause_mins") || "15", 10);
   sysMethods.setResourceSaver(rsEnabled, rsMins).catch(() => {});
 
-  stopSysPoll = setVisibleInterval(() => { sysMethods.checkSystem().then(s => dashboardState.systemInfo = s).catch(()=>{}); }, 30000);
+  stopSysPoll = setVisibleInterval(() => {
+    sysMethods
+      .checkSystem()
+      .then((s) => {
+        if (s) dashboardState.systemInfo = mergeSystemInfo(dashboardState.systemInfo, s);
+      })
+      .catch(() => {});
+  }, 30000);
 
   const staleUnlisteners = activeUnlisteners;
   activeUnlisteners = [];

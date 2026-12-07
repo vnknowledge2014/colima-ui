@@ -110,11 +110,13 @@
    * so this reads the polled instance list too.
    */
   const colimaStatus = $derived.by(() => {
-    const version = systemInfo?.colima_version
-      ? `v${systemInfo.colima_version.split("\n")[0].replace(/.*version\s*/i, "")}`
+    const rawVersion = systemInfo?.colima_version?.trim();
+    const version = rawVersion
+      ? `v${rawVersion.split("\n")[0].replace(/.*version\s*/i, "")}`
       : null;
+    const detected = Boolean(version || systemInfo?.colima_installed || instances.length > 0);
 
-    if (!version) {
+    if (!detected) {
       return {
         tone: "off" as const,
         label: t("sidebar.colima_missing", { default: "Colima not detected" }),
@@ -123,6 +125,7 @@
       };
     }
 
+    const label = version ? `Colima ${version}` : "Colima";
     const unhealthy = instances.filter((i) => i.status?.toLowerCase() === "unhealthy").length;
     const starting = instances.filter((i) => i.status?.toLowerCase() === "starting").length;
     const running = instances.filter((i) => i.status?.toLowerCase() === "running").length;
@@ -130,7 +133,7 @@
     if (unhealthy > 0) {
       return {
         tone: "unhealthy" as const,
-        label: `Colima ${version}`,
+        label,
         detail: t('sidebar.colima_unhealthy', { default: "{count} unhealthy", count: unhealthy }),
         target: "instances",
       };
@@ -138,7 +141,7 @@
     if (starting > 0) {
       return {
         tone: "starting" as const,
-        label: `Colima ${version}`,
+        label,
         detail: t('sidebar.colima_starting', { default: "{count} starting", count: starting }),
         target: "instances",
       };
@@ -146,14 +149,14 @@
     if (running > 0) {
       return {
         tone: "on" as const,
-        label: `Colima ${version}`,
+        label,
         detail: t("sidebar.colima_running", { default: "{count} running", count: running }),
         target: "instances",
       };
     }
     return {
       tone: "idle" as const,
-      label: `Colima ${version}`,
+      label,
       detail: t("sidebar.colima_stopped", { default: "Stopped" }),
       target: "instances",
     };

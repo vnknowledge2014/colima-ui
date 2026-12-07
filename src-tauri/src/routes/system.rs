@@ -10,19 +10,47 @@ use crate::commands::system;
 use crate::commands::containers;
 use crate::routes::payloads::*;
 
+fn has_any_tool_detected(info: &system::SystemInfo) -> bool {
+    info.colima_installed || info.docker_installed || info.lima_installed
+}
+
+fn cache_if_detected(
+    cache: &std::sync::Mutex<TimedCache<system::SystemInfo>>,
+    info: &system::SystemInfo,
+) {
+    if has_any_tool_detected(info) {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(info.clone());
+    }
+}
+
+async fn get_cached_system_info() -> system::SystemInfo {
+    let cached = {
+        let guard = SYSTEM_INFO_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get_fresh()
+    };
+    if let Some(info) = cached {
+        return info;
+    }
+
+    let info = match system::check_system().await {
+        Ok(info) => info,
+        Err(_) => run_blocking(|| Ok(load_system_info()))
+            .await
+            .unwrap_or_else(|_| load_system_info()),
+    };
+
+    cache_if_detected(&SYSTEM_INFO_CACHE, &info);
+    info
+}
+
 pub async fn api_check_system() -> (StatusCode, Json<ApiResponse<system::SystemInfo>>) {
-    let info = SYSTEM_INFO_CACHE
-        .lock()
-        .map_or_else(|_| load_system_info(), |mut cache| cache.get_or_init(load_system_info));
-    ok(info)
+    ok(get_cached_system_info().await)
 }
 
 
 pub async fn api_get_version() -> (StatusCode, Json<ApiResponse<String>>) {
-    let info = SYSTEM_INFO_CACHE
-        .lock()
-        .map_or_else(|_| load_system_info(), |mut cache| cache.get_or_init(load_system_info));
-    ok(info.colima_version)
+    ok(get_cached_system_info().await.colima_version)
 }
 
 
@@ -320,6 +348,43 @@ pub async fn api_execute_migration(
     match crate::commands::engine_migration::migrate_from_external_engine(plan).await {
         Ok(report) => ok(report),
         Err(e) => err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn empty_sys_info() -> system::SystemInfo {
+        system::SystemInfo {
+            colima_installed: false,
+            colima_version: String::new(),
+            docker_installed: false,
+            docker_version: String::new(),
+            lima_installed: false,
+            lima_version: String::new(),
+        }
+    }
+
+    #[test]
+    fn cache_if_detected_skips_all_false_and_stores_when_any_tool_present() {
+        let cache = Mutex::new(TimedCache::new(std::time::Duration::from_secs(60)));
+
+        let all_false = empty_sys_info();
+        assert!(!has_any_tool_detected(&all_false));
+        cache_if_detected(&cache, &all_false);
+        assert!(cache.lock().unwrap().get_fresh().is_none());
+
+        let mut colima_only = empty_sys_info();
+        colima_only.colima_installed = true;
+        colima_only.colima_version = "colima version 0.10.3".to_string();
+        assert!(has_any_tool_detected(&colima_only));
+        cache_if_detected(&cache, &colima_only);
+
+        let cached = cache.lock().unwrap().get_fresh().expect("should be cached");
+        assert!(cached.colima_installed);
+        assert_eq!(cached.colima_version, "colima version 0.10.3");
     }
 }
 

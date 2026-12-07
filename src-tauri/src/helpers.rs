@@ -170,15 +170,26 @@ impl<T: Clone> TimedCache<T> {
         }
     }
 
-    pub fn get_or_init(&mut self, f: impl FnOnce() -> T) -> T {
+    pub fn get_fresh(&self) -> Option<T> {
         if let Some(ref data) = self.data {
             if self.cached_at.elapsed() < self.ttl {
-                return data.clone();
+                return Some(data.clone());
             }
         }
-        let val = f();
-        self.data = Some(val.clone());
+        None
+    }
+
+    pub fn insert(&mut self, val: T) {
+        self.data = Some(val);
         self.cached_at = std::time::Instant::now();
+    }
+
+    pub fn get_or_init(&mut self, f: impl FnOnce() -> T) -> T {
+        if let Some(data) = self.get_fresh() {
+            return data;
+        }
+        let val = f();
+        self.insert(val.clone());
         val
     }
 }
@@ -187,13 +198,13 @@ pub static SYSTEM_INFO_CACHE: std::sync::LazyLock<Mutex<TimedCache<system::Syste
     std::sync::LazyLock::new(|| Mutex::new(TimedCache::new(std::time::Duration::from_secs(300))));
 
 pub fn load_system_info() -> system::SystemInfo {
-    let colima_version = run_cmd("colima", &["version"]).unwrap_or_default();
+    let colima_version = run_cmd("colima", &["--version"]).unwrap_or_default();
     let docker_version = run_cmd("docker", &["--version"]).unwrap_or_default();
     let lima_version = run_cmd("limactl", &["--version"]).unwrap_or_default();
 
     system::SystemInfo {
         colima_installed: !colima_version.is_empty(),
-        colima_version: colima_version.lines().next().unwrap_or("").to_string(),
+        colima_version: colima_version.lines().next().unwrap_or("").trim().to_string(),
         docker_installed: !docker_version.is_empty(),
         docker_version: docker_version.trim().to_string(),
         lima_installed: !lima_version.is_empty(),
@@ -249,5 +260,36 @@ mod tests {
         if crate::path_util::detect_docker_host().is_some() {
             assert!(has_docker_host(&docker));
         }
+    }
+
+    #[test]
+    fn timed_cache_get_fresh_insert_and_ttl_expiration() {
+        let mut cache = TimedCache::new(std::time::Duration::from_millis(40));
+        assert!(cache.get_fresh().is_none());
+
+        cache.insert("cached".to_string());
+        assert_eq!(cache.get_fresh().as_deref(), Some("cached"));
+
+        std::thread::sleep(std::time::Duration::from_millis(55));
+        assert!(cache.get_fresh().is_none());
+    }
+
+    #[test]
+    fn timed_cache_get_or_init_reuses_fresh_entry() {
+        let mut cache = TimedCache::new(std::time::Duration::from_secs(5));
+        let mut calls = 0;
+
+        let first = cache.get_or_init(|| {
+            calls += 1;
+            42
+        });
+        let second = cache.get_or_init(|| {
+            calls += 1;
+            99
+        });
+
+        assert_eq!(first, 42);
+        assert_eq!(second, 42);
+        assert_eq!(calls, 1);
     }
 }

@@ -94,7 +94,13 @@ vi.mock("../store.svelte", () => {
     isValidPage: (p: string) => validPages.has(p),
   };
 });
-vi.mock("./visibleInterval", () => ({ setVisibleInterval: () => () => {} }));
+const visibleIntervalCalls: Array<{ fn: () => void; ms: number }> = [];
+vi.mock("./visibleInterval", () => ({
+  setVisibleInterval: (fn: () => void, ms: number) => {
+    visibleIntervalCalls.push({ fn, ms });
+    return () => {};
+  },
+}));
 
 beforeEach(() => {
   vi.resetModules();
@@ -103,6 +109,7 @@ beforeEach(() => {
   tauriListeners.clear();
   tauriUnlisteners.length = 0;
   eventSources.length = 0;
+  visibleIntervalCalls.length = 0;
   vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
   listContainers.mockResolvedValue([]);
   listImages.mockResolvedValue([]);
@@ -332,6 +339,71 @@ describe("disconnect error handling and backoff", () => {
     expect(dockerState.containersError).toBeNull();
     expect(dockerState.imagesError).toContain("input/output error");
     expect(dockerState.loading).toBe(false);
+  });
+});
+
+describe("mergeSystemInfo", () => {
+  const detectedInfo = {
+    colima_installed: true,
+    colima_version: "colima version 0.10.3",
+    docker_installed: true,
+    docker_version: "Docker version 29.10.1",
+    lima_installed: true,
+    lima_version: "limactl version 2.3.0",
+  };
+
+  const allFalseTimeout = {
+    colima_installed: false,
+    colima_version: "",
+    docker_installed: false,
+    docker_version: "",
+    lima_installed: false,
+    lima_version: "",
+  };
+
+  it("preserves previous systemInfo on an all-false timeout payload", async () => {
+    const { mergeSystemInfo } = await import("./dataPoller");
+
+    expect(mergeSystemInfo(detectedInfo, allFalseTimeout)).toBe(detectedInfo);
+    expect(mergeSystemInfo(null, allFalseTimeout)).toBe(allFalseTimeout);
+
+    const partialUpdate = { ...allFalseTimeout, docker_installed: true, docker_version: "Docker version 29.10.1" };
+    expect(mergeSystemInfo(detectedInfo, partialUpdate)).toBe(partialUpdate);
+  });
+
+  it("refreshManual preserves previously detected systemInfo when checkSystem returns all-false timeout payload", async () => {
+    const { sysMethods } = await import("./api");
+    const { dashboardState } = await import("../store.svelte");
+    const { refreshManual } = await import("./dataPoller");
+
+    dashboardState.systemInfo = detectedInfo;
+    vi.mocked(sysMethods.checkSystem).mockResolvedValueOnce(allFalseTimeout);
+
+    await refreshManual();
+
+    expect(dashboardState.systemInfo).toEqual(detectedInfo);
+  });
+
+  it("30s system poll interval preserves previously detected systemInfo on all-false timeout payload", async () => {
+    const { sysMethods } = await import("./api");
+    const { dashboardState } = await import("../store.svelte");
+    const { startDataPoller } = await import("./dataPoller");
+
+    const stop = startDataPoller();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    dashboardState.systemInfo = detectedInfo;
+    const sysPoll = visibleIntervalCalls.find((c) => c.ms === 30000);
+    expect(sysPoll).toBeDefined();
+
+    vi.mocked(sysMethods.checkSystem).mockResolvedValueOnce(allFalseTimeout);
+    sysPoll!.fn();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(dashboardState.systemInfo).toEqual(detectedInfo);
+    stop();
   });
 });
 

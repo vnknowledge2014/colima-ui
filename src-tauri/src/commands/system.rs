@@ -58,74 +58,94 @@ pub(crate) fn get_version(cmd: &str, args: &[&str]) -> Option<String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-/// Check system prerequisites
-/// Runs on a blocking thread with a 5s timeout to prevent app startup hangs
-/// when Docker/Colima daemons are unresponsive.
+const SYSTEM_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+pub(crate) fn is_installed_binary_path(resolved: &str) -> bool {
+    std::path::Path::new(resolved).is_file()
+}
+
+fn build_async_command(program: &str, args: &[&str]) -> tokio::process::Command {
+    let mut std_cmd = Command::new(program);
+    std_cmd.args(args);
+    path_util::apply_path_to_cmd(&mut std_cmd);
+    let mut cmd = tokio::process::Command::from(std_cmd);
+    cmd.kill_on_drop(true);
+    cmd
+}
+
+pub(crate) async fn probe_resolved_tool(
+    resolved: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> (bool, String) {
+    let mut cmd = build_async_command(resolved, args);
+    match tokio::time::timeout(timeout, cmd.output()).await {
+        Ok(Ok(output)) if output.status.success() => {
+            let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            (true, version)
+        }
+        Ok(Ok(_)) | Ok(Err(_)) | Err(_) => (is_installed_binary_path(resolved), String::new()),
+    }
+}
+
+async fn probe_tool(cmd: &str, args: &[&str]) -> (bool, String) {
+    let resolved = path_util::resolve_binary(cmd);
+    probe_resolved_tool(&resolved, args, SYSTEM_PROBE_TIMEOUT).await
+}
+
+/// Check system prerequisites.
+/// Runs colima/docker/limactl probes in parallel with an 8s per-tool timeout
+/// and falls back to binary-on-disk presence so one slow tool never hides the rest.
 #[tauri::command]
 pub async fn check_system() -> Result<SystemInfo, crate::error::ColimaError> {
-    async move {
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        tokio::task::spawn_blocking(|| {
-            let colima_version = get_version("colima", &["version"]);
-            // Use --version (not context-dependent) to avoid Docker daemon connection
-            let docker_version = get_version("docker", &["--version"]);
-            let lima_version = get_version("limactl", &["--version"]);
+    let (
+        (colima_installed, colima_version),
+        (docker_installed, docker_version),
+        (lima_installed, lima_version),
+    ) = tokio::join!(
+        probe_tool("colima", &["--version"]),
+        // Use --version (not context-dependent) to avoid Docker daemon connection
+        probe_tool("docker", &["--version"]),
+        probe_tool("limactl", &["--version"]),
+    );
 
-            SystemInfo {
-                colima_installed: colima_version.is_some(),
-                colima_version: colima_version.unwrap_or_default(),
-                docker_installed: docker_version.is_some(),
-                docker_version: docker_version.unwrap_or_default(),
-                lima_installed: lima_version.is_some(),
-                lima_version: lima_version.unwrap_or_default(),
-            }
-        }),
-    )
-    .await;
-
-    match result {
-        Ok(Ok(info)) => Ok(info),
-        Ok(Err(e)) => Err(format!("Task join error: {}", e)),
-        Err(_) => {
-            // Timeout — return partial info so the app doesn't freeze
-            Ok(SystemInfo {
-                colima_installed: false,
-                colima_version: String::new(),
-                docker_installed: false,
-                docker_version: String::new(),
-                lima_installed: false,
-                lima_version: String::new(),
-            })
-        }
-    }
-    }
-    .await.map_err(|e: String| crate::error::ColimaError::from(e))
+    Ok(SystemInfo {
+        colima_installed,
+        colima_version,
+        docker_installed,
+        docker_version,
+        lima_installed,
+        lima_version,
+    })
 }
 
 /// Get Colima version string
 #[tauri::command]
 pub async fn get_colima_version() -> Result<String, crate::error::ColimaError> {
-    async move {
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        tokio::task::spawn_blocking(|| {
-            Command::new("colima")
-                .args(["version"])
-                .output()
-                .map_err(|e| format!("Failed to get colima version: {}", e))
-        }),
-    )
-    .await;
+    let resolved = path_util::resolve_binary("colima");
+    let mut cmd = build_async_command(&resolved, &["--version"]);
 
-    match result {
-        Ok(Ok(Ok(output))) => Ok(String::from_utf8_lossy(&output.stdout).trim().to_string()),
-        Ok(Ok(Err(e))) => Err(e),
-        Ok(Err(e)) => Err(format!("Task join error: {}", e)),
-        Err(_) => Err("Colima version check timed out".to_string()),
+    match tokio::time::timeout(SYSTEM_PROBE_TIMEOUT, cmd.output()).await {
+        Ok(Ok(output)) if output.status.success() => {
+            Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        }
+        Ok(Ok(output)) => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let msg = if stderr.is_empty() {
+                format!("Failed to get colima version: exit status {}", output.status)
+            } else {
+                format!("Failed to get colima version: {}", stderr)
+            };
+            Err(crate::error::ColimaError::from(msg))
+        }
+        Ok(Err(e)) => Err(crate::error::ColimaError::from(format!(
+            "Failed to get colima version: {}",
+            e
+        ))),
+        Err(_) => Err(crate::error::ColimaError::from(
+            "Colima version check timed out".to_string(),
+        )),
     }
-    }
-    .await.map_err(|e: String| crate::error::ColimaError::from(e))
 }
 
 /// Check if an optional tool is installed
@@ -744,6 +764,162 @@ mod tests {
 
         let _ = fs::remove_dir_all(&temp);
         let _ = fs::remove_dir_all(&home_temp);
+    }
+
+    struct TempDirGuard(std::path::PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn unique_temp_dir(label: &str) -> TempDirGuard {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "colima_ui_sys_test_{}_{}_{}",
+            label,
+            std::process::id(),
+            seq
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        TempDirGuard(dir)
+    }
+
+    #[test]
+    fn is_installed_binary_path_checks_regular_files() {
+        let dir = unique_temp_dir("is_file");
+        let bin_path = dir.0.join("colima");
+        fs::write(&bin_path, "#!/bin/sh\n").unwrap();
+
+        assert!(is_installed_binary_path(bin_path.to_str().unwrap()));
+        assert!(!is_installed_binary_path(dir.0.to_str().unwrap()));
+        assert!(!is_installed_binary_path("colima-nonexistent-binary-name"));
+        assert!(!is_installed_binary_path(
+            dir.0.join("missing").to_str().unwrap()
+        ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_resolved_tool_returns_stdout_on_success() {
+        let (installed, version) = probe_resolved_tool(
+            "/bin/echo",
+            &["colima version 0.10.3"],
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(installed);
+        assert_eq!(version, "colima version 0.10.3");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_resolved_tool_falls_back_to_disk_when_probe_fails() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = unique_temp_dir("fail_fallback");
+        let script = dir.0.join("failing-colima");
+        fs::write(&script, "#!/bin/sh\necho 'daemon error' >&2\nexit 1\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (installed, version) = probe_resolved_tool(
+            script.to_str().unwrap(),
+            &["--version"],
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(
+            installed,
+            "existing binary on disk must report installed=true even on non-zero exit"
+        );
+        assert_eq!(version, "");
+
+        let (missing_installed, missing_version) = probe_resolved_tool(
+            dir.0.join("does-not-exist").to_str().unwrap(),
+            &["--version"],
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(!missing_installed);
+        assert_eq!(missing_version, "");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_resolved_tool_falls_back_to_disk_when_probe_times_out() {
+        let start = std::time::Instant::now();
+        let (installed, version) = probe_resolved_tool(
+            "/bin/sleep",
+            &["5"],
+            std::time::Duration::from_millis(80),
+        )
+        .await;
+        let elapsed = start.elapsed();
+
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "timed-out probe must terminate promptly via kill_on_drop, took {:?}",
+            elapsed
+        );
+        assert!(
+            installed,
+            "existing binary on disk must remain installed=true when probe times out"
+        );
+        assert_eq!(version, "");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_resolved_tool_runs_in_parallel_and_isolates_slow_probes() {
+        let start = std::time::Instant::now();
+        let (r1, r2, r3) = tokio::join!(
+            probe_resolved_tool(
+                "/bin/sh",
+                &["-c", "sleep 0.35; printf 'tool-1'"],
+                std::time::Duration::from_secs(2),
+            ),
+            probe_resolved_tool(
+                "/bin/sh",
+                &["-c", "sleep 0.35; printf 'tool-2'"],
+                std::time::Duration::from_secs(2),
+            ),
+            probe_resolved_tool(
+                "/bin/sh",
+                &["-c", "sleep 0.35; printf 'tool-3'"],
+                std::time::Duration::from_secs(2),
+            ),
+        );
+        let parallel_elapsed = start.elapsed();
+
+        assert_eq!(r1, (true, "tool-1".to_string()));
+        assert_eq!(r2, (true, "tool-2".to_string()));
+        assert_eq!(r3, (true, "tool-3".to_string()));
+        assert!(
+            parallel_elapsed < std::time::Duration::from_millis(850),
+            "parallel probes took {:?}; expected max(probe) rather than sum (~1.05s)",
+            parallel_elapsed
+        );
+
+        let iso_start = std::time::Instant::now();
+        let (slow, docker, lima) = tokio::join!(
+            probe_resolved_tool("/bin/sleep", &["5"], std::time::Duration::from_millis(80)),
+            probe_resolved_tool(
+                "/bin/echo",
+                &["Docker version 29.10.1"],
+                std::time::Duration::from_secs(2),
+            ),
+            probe_resolved_tool(
+                "/bin/echo",
+                &["limactl version 2.3.0"],
+                std::time::Duration::from_secs(2),
+            ),
+        );
+        assert!(iso_start.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(slow, (true, String::new()));
+        assert_eq!(docker, (true, "Docker version 29.10.1".to_string()));
+        assert_eq!(lima, (true, "limactl version 2.3.0".to_string()));
     }
 }
 

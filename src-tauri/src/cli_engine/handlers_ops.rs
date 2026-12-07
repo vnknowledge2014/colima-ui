@@ -1834,30 +1834,31 @@ fn read_settings_readonly(db_path: &Path) -> HashMap<String, String> {
     map
 }
 
+fn probe_binary_args(tool: &str) -> &'static [&'static str] {
+    match tool {
+        "kubectl" => &["version", "--client"],
+        _ => &["--version"],
+    }
+}
+
+fn extract_probe_version_line(stdout: &[u8], stderr: &[u8]) -> String {
+    let text = if stdout.is_empty() {
+        String::from_utf8_lossy(stderr)
+    } else {
+        String::from_utf8_lossy(stdout)
+    };
+    text.lines().next().unwrap_or("").trim().to_string()
+}
+
 fn probe_binary_info(tool: &str) -> Value {
     let resolved = crate::path_util::resolve_binary(tool);
     let mut cmd = std::process::Command::new(&resolved);
     crate::path_util::apply_path_to_cmd(&mut cmd);
-    match tool {
-        "kubectl" => {
-            cmd.args(["version", "--client", "--output=yaml"]);
-        }
-        "trivy" => {
-            cmd.arg("--version");
-        }
-        _ => {
-            cmd.arg("--version");
-        }
-    }
+    cmd.args(probe_binary_args(tool));
 
     match cmd.output() {
         Ok(out) => {
-            let text = if out.stdout.is_empty() {
-                String::from_utf8_lossy(&out.stderr).to_string()
-            } else {
-                String::from_utf8_lossy(&out.stdout).to_string()
-            };
-            let first_line = text.lines().next().unwrap_or("").trim().to_string();
+            let first_line = extract_probe_version_line(&out.stdout, &out.stderr);
             json!({
                 "installed": true,
                 "path": resolved,
@@ -2118,5 +2119,24 @@ mod tests {
         assert_eq!(json_val["summary"]["ok"], 10);
         assert_eq!(json_val["summary"]["warn"], 0);
         assert_eq!(json_val["summary"]["fail"], 0);
+    }
+
+    #[test]
+    fn kubectl_probe_uses_plain_client_flag_and_extracts_version_line() {
+        let args = probe_binary_args("kubectl");
+        assert_eq!(args, ["version", "--client"]);
+        assert!(
+            !args.contains(&"--output=yaml"),
+            "kubectl probe must not pass --output=yaml"
+        );
+
+        let version = extract_probe_version_line(
+            b"Client Version: v1.36.2\nKustomize Version: v5.6.0\n",
+            b"",
+        );
+        assert_eq!(version, "Client Version: v1.36.2");
+
+        let from_stderr = extract_probe_version_line(b"", b"Client Version: v1.36.2\n");
+        assert_eq!(from_stderr, "Client Version: v1.36.2");
     }
 }

@@ -176,19 +176,89 @@ fn load_custom_pem_certs(
     parse_pem_certs_into_store(&bytes, path, root_store, errors)
 }
 
-fn load_merged_root_store_inner(
+#[cfg(target_os = "macos")]
+fn load_macos_keychain_certs() -> (Vec<CertificateDer<'static>>, Vec<String>) {
+    use std::collections::HashMap;
+
+    use security_framework::trust_settings::{Domain, TrustSettings, TrustSettingsForCertificate};
+
+    let mut certs = Vec::new();
+    let mut errors = Vec::new();
+    let mut all_certs: HashMap<Vec<u8>, TrustSettingsForCertificate> = HashMap::new();
+
+    // Per-user Trust Settings override Admin, which override System.
+    for domain in [Domain::User, Domain::Admin, Domain::System] {
+        let ts = TrustSettings::new(domain);
+        let iter = match ts.iter() {
+            Ok(iter) => iter,
+            Err(err) => {
+                let label = match domain {
+                    Domain::User => "user",
+                    Domain::Admin => "admin",
+                    Domain::System => "system",
+                };
+                errors.push(format!("failed to load {label} trust settings: {err}"));
+                continue;
+            }
+        };
+
+        for cert in iter {
+            let der = cert.to_der();
+            // Empty Trust Settings array in Apple Security.framework means "always trust as root".
+            let trusted = match ts.tls_trust_settings_for_certificate(&cert) {
+                Ok(trusted) => trusted.unwrap_or(TrustSettingsForCertificate::TrustRoot),
+                Err(err) => {
+                    errors.push(format!("certificate trust lookup failed: {err}"));
+                    continue;
+                }
+            };
+            // First domain wins (User -> Admin -> System), preserving explicit Deny overrides.
+            all_certs.entry(der).or_insert(trusted);
+        }
+    }
+
+    for (der, trusted) in all_certs {
+        if matches!(
+            trusted,
+            TrustSettingsForCertificate::TrustRoot | TrustSettingsForCertificate::TrustAsRoot
+        ) {
+            certs.push(CertificateDer::from(der));
+        }
+    }
+
+    (certs, errors)
+}
+
+fn load_merged_root_store_with_native_loader<F>(
     custom_ca_path: Option<&Path>,
     custom_ca_env_var: Option<String>,
-) -> (rustls::RootCertStore, TlsTrustSummary) {
+    load_native: F,
+) -> (rustls::RootCertStore, TlsTrustSummary)
+where
+    F: FnOnce() -> rustls_native_certs::CertificateResult,
+{
     let mut root_store = rustls::RootCertStore::empty();
     let mut os_errors = Vec::new();
 
     // 1. OS native certificate store (honors macOS Keychain "Never Trust").
-    let native = rustls_native_certs::load_native_certs();
+    let native = load_native();
     for err in native.errors {
         os_errors.push(err.to_string());
     }
     let (os_roots_loaded, _os_ignored) = root_store.add_parsable_certificates(native.certs);
+
+    // When SSL_CERT_FILE / SSL_CERT_DIR is set to a missing path, `rustls_native_certs`
+    // short-circuits OS Keychain discovery and yields 0 roots. On macOS, fall back directly
+    // to Security.framework trust settings without mutating process environment variables.
+    #[cfg(target_os = "macos")]
+    let os_roots_loaded = if os_roots_loaded == 0 {
+        let (macos_certs, macos_errs) = load_macos_keychain_certs();
+        os_errors.extend(macos_errs);
+        let (loaded, _ignored) = root_store.add_parsable_certificates(macos_certs);
+        loaded
+    } else {
+        os_roots_loaded
+    };
 
     // 2. Compiled-in Mozilla WebPKI root anchors.
     let mozilla_roots_loaded = webpki_roots::TLS_SERVER_ROOTS.len();
@@ -210,6 +280,17 @@ fn load_merged_root_store_inner(
     };
 
     (root_store, summary)
+}
+
+fn load_merged_root_store_inner(
+    custom_ca_path: Option<&Path>,
+    custom_ca_env_var: Option<String>,
+) -> (rustls::RootCertStore, TlsTrustSummary) {
+    load_merged_root_store_with_native_loader(
+        custom_ca_path,
+        custom_ca_env_var,
+        rustls_native_certs::load_native_certs,
+    )
 }
 
 /// Load the merged root certificate store using OS native certs, Mozilla WebPKI
@@ -587,6 +668,53 @@ mod tests {
         assert_eq!(resp.text().await.expect("body"), "ok");
 
         server_task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_loads_keychain_os_roots_when_custom_ca_is_missing() {
+        let dir = make_temp_dir("macos-fallback");
+        let missing = dir.join("missing-ssl-cert-file.pem");
+
+        let (_env_store, env_summary) = load_merged_root_store_with_env(Some(&missing));
+        assert!(
+            env_summary.os_roots_loaded > 0,
+            "expected macOS OS roots > 0 with missing custom CA, got {}",
+            env_summary.os_roots_loaded
+        );
+        assert_eq!(env_summary.custom_env_roots_loaded, 0);
+
+        // Simulate SSL_CERT_FILE pointing to a nonexistent file so rustls_native_certs yields 0
+        // OS certs, verifying the Security.framework fallback loads trusted Keychain roots
+        // without mutating process environment variables.
+        let (fallback_store, fallback_summary) = load_merged_root_store_with_native_loader(
+            Some(&missing),
+            Some("SSL_CERT_FILE".to_string()),
+            || rustls_native_certs::load_certs_from_paths(Some(&missing), None),
+        );
+        assert!(
+            fallback_summary.os_roots_loaded > 0,
+            "expected Security.framework fallback to load > 0 OS roots, got {}",
+            fallback_summary.os_roots_loaded
+        );
+        assert_eq!(fallback_summary.custom_env_roots_loaded, 0);
+        assert_eq!(fallback_summary.total_roots, fallback_store.len());
+        assert_eq!(
+            fallback_summary.total_roots,
+            fallback_summary.os_roots_loaded + fallback_summary.mozilla_roots_loaded
+        );
+        assert!(
+            !fallback_summary.os_errors.is_empty(),
+            "missing custom CA error should still be reported in os_errors"
+        );
+
+        let (keychain_certs, _errs) = load_macos_keychain_certs();
+        assert!(
+            !keychain_certs.is_empty(),
+            "macOS Keychain must yield trusted root certificates"
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

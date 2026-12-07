@@ -175,6 +175,31 @@ mod tests {
         assert_eq!(out["Labels"]["flag"], "");
         assert_eq!(out["Labels"]["other"], "2");
     }
+
+    #[test]
+    fn list_images_bollard_server_error_skips_cli_fallback() {
+        assert_eq!(LIST_IMAGES_CLI_TIMEOUT, std::time::Duration::from_secs(8));
+        assert!(is_bollard_daemon_response_error(
+            &bollard::errors::Error::DockerResponseServerError {
+                status_code: 500,
+                message: "corrupt image layer".to_string(),
+            }
+        ));
+        assert!(!is_bollard_daemon_response_error(
+            &bollard::errors::Error::RequestTimeoutError
+        ));
+        assert!(!is_bollard_daemon_response_error(
+            &bollard::errors::Error::SocketNotFoundError("/tmp/docker.sock".to_string())
+        ));
+    }
+}
+
+const LIST_IMAGES_CLI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Returns true when Bollard already got a response error from the daemon itself
+/// (so falling back to the CLI against the same daemon would just hang or fail identically).
+fn is_bollard_daemon_response_error(err: &bollard::errors::Error) -> bool {
+    matches!(err, bollard::errors::Error::DockerResponseServerError { .. })
 }
 
 /// List all Docker containers
@@ -432,7 +457,11 @@ pub async fn list_images(     state: tauri::State<'_, std::sync::Arc<tokio::sync
                     return Ok(crate::docker_state::map_images(&images));
                 }
                 Ok(Err(e)) => {
-                    bollard_error = Some(format!("{}", e));
+                    let msg = format!("{}", e);
+                    if is_bollard_daemon_response_error(&e) {
+                        return Err(msg);
+                    }
+                    bollard_error = Some(msg);
                 }
                 Err(_) => {
                     bollard_error = Some("Bollard timed out".to_string());
@@ -441,8 +470,8 @@ pub async fn list_images(     state: tauri::State<'_, std::sync::Arc<tokio::sync
         }
     }
 
-    // Fallback to Docker CLI (on blocking thread pool)
-    let output = runtime::run(vec!["images".into(), "--format".into(), "json".into(), "--no-trunc".into()], runtime::DEFAULT_TIMEOUT).await?;
+    // Fallback to Docker CLI (bounded to 8s)
+    let output = runtime::run(vec!["images".into(), "--format".into(), "json".into(), "--no-trunc".into()], LIST_IMAGES_CLI_TIMEOUT).await?;
 
     if output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);

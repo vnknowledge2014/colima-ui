@@ -8,35 +8,33 @@ use crate::commands::containers;
 use crate::routes::payloads::*;
 
 pub async fn api_list_images() -> (StatusCode, Json<ApiResponse<Vec<crate::commands::containers::DockerImage>>>) {
-    match run_blocking(|| {
-        let output = crate::commands::runtime::get_runtime_cmd()
-            .args(["images", "--format", "json"])
-            .output()
-            .map_err(|e| format!("Failed to list images: {}", e))?;
-
-        if !output.status.success() {
-            return Err(format!(
-                "docker images failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if stdout.trim().is_empty() {
-            return Ok(vec![]);
-        }
-
-        Ok(stdout
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .filter_map(|l| serde_json::from_str(l).ok())
-            .collect())
-    })
+    let output = match crate::commands::runtime::run(
+        vec!["images".into(), "--format".into(), "json".into()],
+        std::time::Duration::from_secs(8),
+    )
     .await
     {
-        Ok(list) => ok(list),
-        Err(e) => err(e.to_string()),
+        Ok(out) => out,
+        Err(e) => return err(format!("Failed to list images: {}", e)),
+    };
+
+    if !output.status.success() {
+        return err(format!(
+            "docker images failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout.trim().is_empty() {
+        return ok(vec![]);
+    }
+
+    ok(stdout
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
 }
 
 

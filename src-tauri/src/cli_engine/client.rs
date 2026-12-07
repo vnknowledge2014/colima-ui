@@ -122,9 +122,22 @@ async fn probe_health(client: &Client, port: u16) -> bool {
         .is_ok_and(|resp| resp.status().is_success())
 }
 
+fn loopback_http_client_from_builder(builder: reqwest::ClientBuilder) -> Client {
+    builder
+        .no_proxy()
+        .build()
+        .unwrap_or_else(|_| Client::new())
+}
+
+/// Build an HTTP client for loopback Desktop API calls that bypasses HTTP_PROXY
+/// and system proxy configuration.
+fn loopback_http_client() -> Client {
+    loopback_http_client_from_builder(Client::builder())
+}
+
 /// Probe active ColimaUI port (even if `api_token` is missing, useful for `doctor`).
 pub async fn probe_active_port() -> Option<u16> {
-    let client = Client::new();
+    let client = loopback_http_client();
     let recorded = fs::read_to_string(crate::path_util::app_data_dir().join("api_port"))
         .ok()
         .and_then(|raw| parse_recorded_port(&raw));
@@ -155,7 +168,7 @@ impl DesktopClient {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())?;
 
-        let client = Client::new();
+        let client = loopback_http_client();
         let recorded = fs::read_to_string(data_dir.join("api_port"))
             .ok()
             .and_then(|raw| parse_recorded_port(&raw));
@@ -451,5 +464,60 @@ pub fn unwrap_response_json(status: StatusCode, text: &str) -> HttpOutcome {
         HttpOutcome::Ok(Value::String(text.to_string()))
     } else {
         HttpOutcome::ApiErr(format!("HTTP {status}: {text}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn loopback_http_client_connects_directly_without_proxy() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback listener");
+        let addr = listener.local_addr().expect("local addr");
+
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf).await;
+                    let _ = stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        )
+                        .await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+
+        let url = format!("http://127.0.0.1:{}/api/health", addr.port());
+
+        let direct_resp = loopback_http_client()
+            .get(&url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .expect("loopback_http_client must reach local listener directly");
+        assert_eq!(direct_resp.status(), StatusCode::OK);
+        assert_eq!(direct_resp.text().await.expect("body"), "ok");
+
+        // Even if a builder starts with an unreachable proxy (simulating HTTP_PROXY),
+        // `.no_proxy()` must strip it and connect directly to loopback.
+        let unreachable_proxy =
+            reqwest::Proxy::all("http://127.0.0.1:1").expect("valid proxy definition");
+        let no_proxy_resp = loopback_http_client_from_builder(Client::builder().proxy(unreachable_proxy))
+            .get(&url)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .expect("no_proxy client must bypass proxy for loopback");
+        assert_eq!(no_proxy_resp.status(), StatusCode::OK);
+        assert_eq!(no_proxy_resp.text().await.expect("body"), "ok");
+
+        server.abort();
     }
 }

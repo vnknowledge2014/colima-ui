@@ -144,7 +144,7 @@ fn capability(id: &str, name: &str, state: CapabilityState, version: Option<Stri
 /// Detect everything. Blocking — callers must run it off the async runtime.
 fn detect_all_blocking() -> Vec<Capability> {
     // Colima: installed if the binary answers, running if any instance is up.
-    let colima_version = get_version("colima", &["version"]);
+    let colima_version = get_version("colima", &["--version"]);
     let colima_state = match &colima_version {
         None => CapabilityState::Missing,
         Some(_) => {

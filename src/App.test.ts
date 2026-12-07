@@ -40,10 +40,11 @@ vi.mock("./lib/api/client", () => ({
 
 import Sidebar from "./components/Sidebar.svelte";
 import Settings from "./pages/Settings.svelte";
-import { uiState } from "./store.svelte";
+import { dashboardState, uiState } from "./store.svelte";
 
 afterEach(() => {
   uiState.sidebarCollapsed = false;
+  dashboardState.colimaInstances = [];
   cleanup();
 });
 
@@ -110,5 +111,70 @@ describe("Sidebar and Settings runtime rendering without Sign-in / Account", () 
     expect(screen.queryByText(/^Account$/)).toBeNull();
     expect(screen.queryByRole("button", { name: /sign\s*in|sign\s*out|manage account/i })).toBeNull();
     expect(container.textContent).not.toMatch(/Sign in to ColimaUI|Signed in with/);
+  });
+});
+
+describe("Sidebar Colima detection status", () => {
+  const missingSystemInfo = {
+    colima_installed: false,
+    colima_version: "",
+    docker_installed: false,
+    docker_version: "",
+    lima_installed: false,
+    lima_version: "",
+  };
+
+  const runningInstance = {
+    name: "default",
+    status: "Running",
+    arch: "aarch64",
+    cpus: 4,
+    memory: 8,
+    disk: 60,
+    runtime: "docker",
+    address: "192.168.5.15",
+    kubernetes: false,
+  };
+
+  it("displays Colima and running status when instances exist without colima_version", () => {
+    dashboardState.colimaInstances = [runningInstance];
+    const { container } = render(Sidebar, {
+      props: { systemInfo: missingSystemInfo, onStartTour: vi.fn() },
+    });
+
+    expect(container.querySelector(".footer-status-label")?.textContent).toBe("Colima");
+    expect(container.querySelector(".footer-status-detail")?.textContent).toBe("1 running");
+    expect(screen.queryByText(/Colima not detected/i)).toBeNull();
+  });
+
+  it("displays Colima with instance status when colima_installed is true without colima_version", () => {
+    const installedWithoutVersion = {
+      ...missingSystemInfo,
+      colima_installed: true,
+    };
+    const { container: stoppedContainer } = render(Sidebar, {
+      props: { systemInfo: installedWithoutVersion, onStartTour: vi.fn() },
+    });
+    expect(stoppedContainer.querySelector(".footer-status-label")?.textContent).toBe("Colima");
+    expect(stoppedContainer.querySelector(".footer-status-detail")?.textContent).toBe("Stopped");
+    expect(screen.queryByText(/Colima not detected/i)).toBeNull();
+
+    cleanup();
+    dashboardState.colimaInstances = [runningInstance];
+    const { container: runningContainer } = render(Sidebar, {
+      props: { systemInfo: installedWithoutVersion, onStartTour: vi.fn() },
+    });
+    expect(runningContainer.querySelector(".footer-status-label")?.textContent).toBe("Colima");
+    expect(runningContainer.querySelector(".footer-status-detail")?.textContent).toBe("1 running");
+    expect(screen.queryByText(/Colima not detected/i)).toBeNull();
+  });
+
+  it("displays Colima not detected only when version, colima_installed, and instances are all absent", () => {
+    const { container } = render(Sidebar, {
+      props: { systemInfo: missingSystemInfo, onStartTour: vi.fn() },
+    });
+
+    expect(container.querySelector(".footer-status-label")?.textContent).toBe("Colima not detected");
+    expect(container.querySelector(".footer-status-detail")?.textContent).toBe("Open Help to install it");
   });
 });
