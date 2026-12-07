@@ -160,17 +160,16 @@ export function getStarterPrompts(context: StarterPromptContext = {}): StarterPr
   const maxPagePrompts = selectedWarnings.length > 0 ? 2 : 4;
   prompts.push(...pagePrompts.slice(0, maxPagePrompts));
 
-  if (prompts.length < 4 && page === "settings") {
-    prompts.push({
-      id: "starter-general-optimize",
-      title: t("ai.starter.general_optimize_title", { default: "Optimize VM resources" }),
-      prompt: t("ai.starter.general_optimize_prompt", { default: "What are the recommended CPU, memory, and disk settings for my Colima instances?" }),
-      icon: "general",
-      category: "help",
-    });
+  const seenIds = new Set<string>();
+  const uniquePrompts: StarterPrompt[] = [];
+  for (const item of prompts) {
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    uniquePrompts.push(item);
+    if (uniquePrompts.length >= 4) break;
   }
 
-  return prompts.slice(0, 4);
+  return uniquePrompts;
 }
 
 function getPageContextPrompts(page: string): StarterPrompt[] {

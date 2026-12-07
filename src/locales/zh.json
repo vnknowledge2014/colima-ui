@@ -149,7 +149,9 @@
     "view_in_topology": "在拓扑图中查看",
     "more_actions": "更多操作",
     "inspect": "查看详情",
-    "hide_details": "隐藏详情"
+    "hide_details": "隐藏详情",
+    "error_boundary_title": "应用程序遇到错误",
+    "reload_app": "重新加载应用程序"
   },
   "capabilities": {
     "missing": {

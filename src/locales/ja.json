@@ -149,7 +149,9 @@
     "view_in_topology": "トポロジーで表示",
     "more_actions": "その他の操作",
     "inspect": "詳細を表示",
-    "hide_details": "詳細を隠す"
+    "hide_details": "詳細を隠す",
+    "error_boundary_title": "アプリケーションでエラーが発生しました",
+    "reload_app": "アプリケーションを再読み込み"
   },
   "capabilities": {
     "missing": {

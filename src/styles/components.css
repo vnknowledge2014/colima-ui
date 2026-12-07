@@ -677,6 +677,7 @@
   text-align: left;
   color: inherit;
   width: 100%;
+  min-inline-size: 0;
 }
 
 .metric-card::before {
@@ -723,6 +724,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-inline-size: 0;
   z-index: 1;
 }
 
@@ -731,11 +734,14 @@
   font-weight: 600;
   color: var(--text-primary);
   letter-spacing: 0.02em;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .metric-icon-wrapper {
   width: 32px;
   height: 32px;
+  flex-shrink: 0;
   border-radius: 8px;
   display: flex;
   align-items: center;

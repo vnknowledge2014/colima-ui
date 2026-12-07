@@ -575,7 +575,7 @@
 
   .dash-grid-3 {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
     gap: 14px;
   }
 
@@ -607,23 +607,7 @@
 
   .dash-grid-5 {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
     gap: 14px;
-  }
-
-  @media (max-width: 900px) {
-    .dash-grid-3 {
-      grid-template-columns: repeat(2, 1fr);
-    }
-    .dash-grid-5 {
-      grid-template-columns: repeat(3, 1fr);
-    }
-  }
-
-  @media (max-width: 600px) {
-    .dash-grid-3,
-    .dash-grid-5 {
-      grid-template-columns: 1fr;
-    }
   }
 </style>

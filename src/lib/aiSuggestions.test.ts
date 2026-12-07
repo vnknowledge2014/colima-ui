@@ -179,6 +179,54 @@ describe("aiSuggestions", () => {
       expect(warning).toBeDefined();
       expect(warning?.title).toContain("9876543210fe");
     });
+
+    it("returns strictly unique starter prompt IDs across all pages including settings and duplicate warnings", () => {
+      const pages = [
+        "dashboard",
+        "instances",
+        "environment",
+        "containers",
+        "images",
+        "volumes",
+        "networks",
+        "compose",
+        "topology",
+        "activity",
+        "security",
+        "kubernetes",
+        "lima",
+        "models",
+        "terminal",
+        "settings",
+        "ai",
+        "unknown",
+      ];
+
+      for (const currentPage of pages) {
+        const prompts = getStarterPrompts({ currentPage });
+        expect(prompts.length).toBeGreaterThanOrEqual(1);
+        expect(prompts.length).toBeLessThanOrEqual(4);
+        const ids = prompts.map((p) => p.id);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+
+      const settingsWithDuplicates = getStarterPrompts({
+        currentPage: "settings",
+        instancesLoaded: true,
+        instances: [
+          { name: "default", status: "Stopped", arch: "aarch64", cpus: 2, memory: 4, disk: 60, runtime: "docker", address: "", kubernetes: false },
+          { name: "default", status: "Stopped", arch: "aarch64", cpus: 2, memory: 4, disk: 60, runtime: "docker", address: "", kubernetes: false },
+        ],
+        containers: [
+          { Id: "dup-id", Names: "/dup-container", Image: "alpine", Status: "Exited", State: "exited", Ports: "", CreatedAt: "", Size: "", Command: "" },
+          { Id: "dup-id", Names: "/dup-container", Image: "alpine", Status: "Exited", State: "exited", Ports: "", CreatedAt: "", Size: "", Command: "" },
+        ],
+      });
+      const dupIds = settingsWithDuplicates.map((p) => p.id);
+      expect(settingsWithDuplicates.length).toBeGreaterThanOrEqual(1);
+      expect(settingsWithDuplicates.length).toBeLessThanOrEqual(4);
+      expect(new Set(dupIds).size).toBe(dupIds.length);
+    });
   });
 
   describe("deriveFallbackSuggestions", () => {

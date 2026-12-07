@@ -149,7 +149,9 @@
     "view_in_topology": "View in topology",
     "more_actions": "More actions",
     "inspect": "Inspect",
-    "hide_details": "Hide details"
+    "hide_details": "Hide details",
+    "error_boundary_title": "Application encountered an error",
+    "reload_app": "Reload application"
   },
   "capabilities": {
     "missing": {

@@ -149,7 +149,9 @@
     "view_in_topology": "Xem trong sơ đồ",
     "more_actions": "Thêm thao tác",
     "inspect": "Xem chi tiết",
-    "hide_details": "Ẩn chi tiết"
+    "hide_details": "Ẩn chi tiết",
+    "error_boundary_title": "Ứng dụng đã gặp lỗi",
+    "reload_app": "Tải lại ứng dụng"
   },
   "capabilities": {
     "missing": {
