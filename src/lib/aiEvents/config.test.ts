@@ -7,7 +7,7 @@ import { settingsState } from "../settingsStore.svelte";
 const mockGetAll = vi.fn();
 const mockSet = vi.fn().mockResolvedValue(undefined);
 const mockGetResolutions = vi.fn();
-const mockCall = vi.fn();
+const mockGapOp = vi.fn();
 
 vi.mock("../api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api")>();
@@ -31,10 +31,17 @@ vi.mock("../api", async (importOriginal) => {
 });
 
 vi.mock("../api/client", () => ({
-  call: (...args: unknown[]) => mockCall(...args),
   isTauri: () => false,
   getApiToken: vi.fn().mockResolvedValue(""),
   resolveApiBase: vi.fn().mockResolvedValue("http://127.0.0.1:19876"),
+  invokeThinShell: vi.fn(),
+}));
+
+vi.mock("../api/gapClient", () => ({
+  gapOp: (...args: unknown[]) => mockGapOp(...args),
+  gapExecute: vi.fn(),
+  gapDecide: vi.fn(),
+  gapSubscribe: vi.fn().mockReturnValue(() => {}),
 }));
 
 describe("aiEvents 130-event bus parity & handlers", () => {
@@ -104,42 +111,31 @@ describe("aiEvents 130-event bus parity & handlers", () => {
     expect(mockSet).toHaveBeenCalledWith("ai_provider", "anthropic");
   });
 
-  it("list-presets, save-preset, and delete-preset route through dual-mode call()", async () => {
-    mockCall.mockResolvedValueOnce({ dev: '{"cpus":4}' });
-    mockCall.mockResolvedValueOnce("saved");
-    mockCall.mockResolvedValueOnce("deleted");
+  it("list-presets, save-preset, and delete-preset route through GAP gapOp()", async () => {
+    mockGapOp.mockResolvedValueOnce({ dev: '{"cpus":4}' });
+    mockGapOp.mockResolvedValueOnce("saved");
+    mockGapOp.mockResolvedValueOnce("deleted");
 
     const { executeEvent } = await import("../aiEventBus");
 
     const listed = await executeEvent("list-presets", {});
     expect(JSON.parse(listed)).toEqual({ dev: '{"cpus":4}' });
-    expect(mockCall).toHaveBeenNthCalledWith(1, "get_all_presets", undefined, "GET", "/api/presets");
+    expect(mockGapOp).toHaveBeenNthCalledWith(1, "query", "allPresets");
 
     const payload = { id: "dev", cpus: 4 };
     const configJson = JSON.stringify(payload);
     const saved = await executeEvent("save-preset", payload);
     expect(saved).toContain("Preset 'dev' saved");
-    expect(mockCall).toHaveBeenNthCalledWith(
-      2,
-      "save_preset",
-      { id: "dev", configJson },
-      "POST",
-      "/api/presets",
-      undefined,
-      { id: "dev", config_json: configJson, configJson },
-    );
+    expect(mockGapOp).toHaveBeenNthCalledWith(2, "mutation", "savePreset", {
+      id: "dev",
+      configJson,
+    });
 
     const deleted = await executeEvent("delete-preset", { id: "dev" });
     expect(deleted).toContain("Preset 'dev' deleted");
-    expect(mockCall).toHaveBeenNthCalledWith(
-      3,
-      "delete_preset",
-      { id: "dev" },
-      "POST",
-      "/api/presets/delete",
-      undefined,
-      { id: "dev" },
-    );
+    expect(mockGapOp).toHaveBeenNthCalledWith(3, "mutation", "deletePreset", {
+      id: "dev",
+    });
   });
 
   it("navigate delegates to applyUiNavigatePayload supporting VALID_PAGES, ai-chat, section, and invalid-page rejection", async () => {
@@ -170,7 +166,7 @@ describe("aiEvents 130-event bus parity & handlers", () => {
   it("cli-exec, build-image, compose-build, and compose-pull execute runSandboxed even when isRunningInTauri() is false", async () => {
     expect(isRunningInTauri()).toBe(false);
 
-    mockCall
+    mockGapOp
       .mockResolvedValueOnce({ stdout: "container-1\n", stderr: "", exit_code: 0 })
       .mockResolvedValueOnce({ stdout: "Successfully built abc123", stderr: "", exit_code: 0 })
       .mockResolvedValueOnce({ stdout: "Compose built", stderr: "", exit_code: 0 })
@@ -182,26 +178,20 @@ describe("aiEvents 130-event bus parity & handlers", () => {
     const cliOut = await executeEvent("cli-exec", { command: "docker", args: ["ps", "-q"] });
     expect(cliOut).toBe("container-1");
     expect(cliOut).not.toContain("[SIMULATED]");
-    expect(mockCall).toHaveBeenNthCalledWith(
+    expect(mockGapOp).toHaveBeenNthCalledWith(
       1,
-      "sandbox_execute_approved",
-      { command: "docker ps -q" },
-      "POST",
-      "/api/sandbox/execute-approved",
-      undefined,
+      "mutation",
+      "sandboxExecuteApproved",
       { command: "docker ps -q" },
     );
 
     const buildOut = await executeEvent("build-image", { tag: "demo:1", file: "Dockerfile", dir: "./app" });
     expect(buildOut).toBe("Successfully built abc123");
     expect(buildOut).not.toContain("[SIMULATED]");
-    expect(mockCall).toHaveBeenNthCalledWith(
+    expect(mockGapOp).toHaveBeenNthCalledWith(
       2,
-      "sandbox_execute_approved",
-      { command: "docker build -t demo:1 -f Dockerfile ./app" },
-      "POST",
-      "/api/sandbox/execute-approved",
-      undefined,
+      "mutation",
+      "sandboxExecuteApproved",
       { command: "docker build -t demo:1 -f Dockerfile ./app" },
     );
 
@@ -322,7 +312,7 @@ describe("aiEvents 130-event bus parity & handlers", () => {
     expect(getCategory("detonation-start")).toBe("DANGEROUS");
 
     // Colima diagnostic-logs & colima-config-apply (auto-fetching mtime when omitted)
-    mockCall
+    mockGapOp
       .mockResolvedValueOnce("vm log line")
       .mockResolvedValueOnce({ profile: "default", values: { cpu: 2 }, mtime: 1700000000 })
       .mockResolvedValueOnce({ changes: [{ field: "cpu", from: "2", to: "4", requiresRestart: true }], issues: [], backupPath: "/tmp/colima.yaml.bak", mtime: 1700000001 });
@@ -330,23 +320,20 @@ describe("aiEvents 130-event bus parity & handlers", () => {
     expect(await executeEvent("diagnostic-logs", { profile: "dev" })).toBe("vm log line");
     const applyOut = JSON.parse(await executeEvent("colima-config-apply", { profile: "default", changes: { cpu: 4 } }));
     expect(applyOut.mtime).toBe(1700000001);
-    expect(mockCall).toHaveBeenNthCalledWith(
+    expect(mockGapOp).toHaveBeenNthCalledWith(
       3,
-      "apply_colima_config",
-      { profile: "default", changes: { cpu: 4 }, expectedMtime: 1700000000 },
-      "POST",
-      "/api/instances/config/apply",
-      undefined,
+      "mutation",
+      "applyColimaConfig",
       { profile: "default", changes: { cpu: 4 }, expectedMtime: 1700000000 },
     );
 
     // k8s-pods
-    mockCall.mockResolvedValueOnce([{ name: "web-0", status: "Running" }]);
+    mockGapOp.mockResolvedValueOnce([{ name: "web-0", status: "Running" }]);
     const podsOut = JSON.parse(await executeEvent("k8s-pods", { namespace: "prod" }));
     expect(podsOut[0].name).toBe("web-0");
 
     // Compose autofix & diagnose
-    mockCall
+    mockGapOp
       .mockResolvedValueOnce({ validation: { valid: true, raw_error: "", signature: "", category: "" }, kb_solutions: [], kb_anti_patterns: [], llm_payload_preview: "", needs_llm: false })
       .mockResolvedValueOnce({ fix_id: "fix-1", file_path: "/app/compose.yaml", applied_at: "now", explanation: "bump port", undone: false });
     const diagOut = JSON.parse(await executeEvent("compose-diagnose", { filePath: "/app/compose.yaml" }));
@@ -362,7 +349,7 @@ describe("aiEvents 130-event bus parity & handlers", () => {
     expect(fixOut.fix_id).toBe("fix-1");
 
     // Observability
-    mockCall
+    mockGapOp
       .mockResolvedValueOnce({ nodes: [{ id: "c1", kind: "container", label: "api", status: "running", meta: {} }], edges: [], warnings: [] })
       .mockResolvedValueOnce({ items: [], partial: [] });
     const topoOut = JSON.parse(await executeEvent("topology-get", {}));
@@ -383,7 +370,7 @@ describe("aiEvents 130-event bus parity & handlers", () => {
         inputs: { packVersion: "1", engineVersion: "0.3.3", scanner: "trivy", scannerVersion: "0.58", level: "l1" },
       },
     };
-    mockCall
+    mockGapOp
       .mockResolvedValueOnce(fakeAudit)
       .mockResolvedValueOnce({ items: [], currentScore: 90, potentialScore: 100, llmPayloadPreview: "" })
       .mockResolvedValueOnce("det-session-1")

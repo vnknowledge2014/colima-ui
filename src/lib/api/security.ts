@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 /**
  * Image vulnerability scanning. Client only — the Security UI is phase 3.
@@ -250,126 +250,76 @@ export const securityApi = {
    * cancelled before its process even exists.
    */
   scan: (scanId: string, imageRef: string, refresh = false) =>
-    call<ScanResult>(
-      "security_scan_image",
-      { scanId, imageRef, refresh },
-      "POST",
-      "/api/security/scan",
-      undefined,
-      { scanId, imageRef, refresh },
-    ),
+    gapOp<ScanResult>("mutation", "securityScan", {
+      scanId,
+      imageRef,
+      refresh,
+    }),
 
   /**
    * Scan, evaluate the configuration rules, and score — in one request.
-   *
-   * One call rather than three: a score only means something beside the
-   * findings and rule results it came from, and assembling it here is how a
-   * score ends up rendered next to a different image's scan.
    */
   audit: (scanId: string, imageRef: string, level: Level = "l1", refresh = false) =>
-    call<SecurityAudit>(
-      "security_audit_image",
-      { scanId, imageRef, level, refresh },
-      "POST",
-      "/api/security/audit",
-      undefined,
-      { scanId, imageRef, level, refresh },
-    ),
+    gapOp<SecurityAudit>("mutation", "securityAudit", {
+      scanId,
+      imageRef,
+      level,
+      refresh,
+    }),
 
   /** The rule pack this build carries: titles, rationale, remediation. */
-  rules: () => call<RulePack>("security_rule_pack", undefined, "GET", "/api/security/rules"),
+  rules: () =>
+    gapOp<RulePack>("query", "securityRulePack"),
 
   /** This image's recorded scans, oldest first. Pro. */
   history: (imageDigest: string) =>
-    call<ScanRun[]>("security_score_history", { imageDigest }, "GET", "/api/security/history", {
-      imageDigest,
-    }),
+    gapOp<ScanRun[]>("query", "securityHistory", { imageDigest }),
 
   policyList: () =>
-    call<PolicyRule[]>("security_policy_list", undefined, "GET", "/api/security/policy"),
+    gapOp<PolicyRule[]>("query", "securityPolicyList"),
   policySave: (rule: PolicyRule) =>
-    call<number>("security_policy_save", { rule }, "POST", "/api/security/policy", undefined, rule),
+    gapOp<number>(
+      "mutation",
+      "securityPolicySave",
+      rule as unknown as Record<string, unknown>,
+    ),
   policyDelete: (id: number) =>
-    call<boolean>("security_policy_delete", { id }, "POST", "/api/security/policy/delete", undefined, {
-      id,
-    }),
+    gapOp<boolean>("mutation", "securityPolicyDelete", { id }),
 
-  /**
-   * Scheduled rescans. Reading the state is never gated, and neither is
-   * switching them **off** — a stop control behind the gate of the feature it
-   * stops leaves a lapsed user watching a job they cannot reach.
-   */
-  watchState: () => call<WatchState>("security_watch_state", undefined, "GET", "/api/security/watch"),
+  watchState: () =>
+    gapOp<WatchState>("query", "securityWatchState"),
   watchSetEnabled: (enabled: boolean) =>
-    call<WatchState>("security_watch_set_enabled", { enabled }, "POST", "/api/security/watch", undefined, {
-      enabled,
-    }),
+    gapOp<WatchState>("mutation", "securityWatchSet", { enabled }),
   watchSetInterval: (hours: number) =>
-    call<WatchState>("security_watch_set_interval", { hours }, "POST", "/api/security/watch", undefined, {
-      intervalHours: hours,
-    }),
+    gapOp<WatchState>("mutation", "securityWatchSet", { intervalHours: hours }),
 
   /**
    * Order this image's failing rules by what fixing each is worth.
-   *
-   * The audit is sent back rather than re-run: triage is a re-scoring of a
-   * result the caller already holds, and scanning again would be both slower
-   * and a different measurement.
    */
   triage: (audit: SecurityAudit, level: Level = "l1") =>
-    call<TriageResult>("security_triage", { audit, level }, "POST", "/api/security/triage", undefined, {
-      audit,
-      level,
-    }),
+    gapOp<TriageResult>("mutation", "securityTriage", { audit, level }),
 
   /**
    * Concrete Dockerfile patches for the rules that have one.
-   *
-   * Takes a path, not the file's text: the backend reads it, so the contents
-   * never travel through the client, and the name is checked before anything
-   * is opened.
    */
   autofixPropose: (dockerfilePath: string) =>
-    call<SecurityPatch[]>(
-      "security_autofix_propose",
-      { dockerfilePath },
-      "POST",
-      "/api/security/autofix/propose",
-      undefined,
-      { dockerfilePath },
-    ),
+    gapOp<SecurityPatch[]>("mutation", "securityAutofixPropose", {
+      dockerfilePath,
+    }),
 
   /**
    * Base images worth considering instead of this one.
-   *
-   * Answered from a table the app already carries — the image name never leaves
-   * the machine, which is the point of shipping a catalog rather than querying
-   * one.
    */
   alternatives: (imageRef: string) =>
-    call<CatalogSuggestions>(
-      "security_alternatives",
-      { imageRef },
-      "GET",
-      "/api/security/alternatives",
-      { image: imageRef },
-    ),
+    gapOp<CatalogSuggestions>("query", "securityAlternatives", {
+      image: imageRef,
+    }),
 
   cancel: (scanId: string) =>
-    call<boolean>(
-      "security_scan_cancel",
-      { scanId },
-      "POST",
-      "/api/security/scan/cancel",
-      undefined,
-      { scanId },
-    ),
+    gapOp<boolean>("mutation", "securityScanCancel", { scanId }),
 
   /**
    * Write an SBOM to the folder the user chose. Returns the written path.
-   *
-   * Refuses an existing file unless `overwrite` says otherwise, and writes
-   * through a scratch file so a failure never leaves a half-written document.
    */
   exportSbom: (
     imageRef: string,
@@ -378,12 +328,11 @@ export const securityApi = {
     format: SbomFormat,
     overwrite = false,
   ) =>
-    call<string>(
-      "security_sbom_export",
-      { imageRef, destDir, fileName, format, overwrite },
-      "POST",
-      "/api/security/sbom",
-      undefined,
-      { imageRef, destDir, fileName, format, overwrite },
-    ),
+    gapOp<string>("mutation", "securitySbom", {
+      imageRef,
+      destDir,
+      fileName,
+      format,
+      overwrite,
+    }),
 };

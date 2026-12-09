@@ -3,7 +3,7 @@
  *
  * Subscribes once at app level (`App.svelte`) to `"ui-navigate"` and
  * `"agent-external-chat-turn"` across both transports (Tauri desktop IPC
- * events and Browser SSE `/api/events`).
+ * events and GAP GraphQL SSE `/graphql/stream`).
  *
  * Enforces strict isolation for `colima-a2a-default-session`: automated CLI,
  * MCP, and A2A turns never pollute or hijack the user's active conversation
@@ -11,7 +11,7 @@
  * they never overwrite `aiState.activeConversationId` or `ai_active_conversation`.
  */
 
-import { resolveApiBase, getApiToken } from "./api";
+import { gapSubscribe } from "./api/gapClient";
 import { isRunningInTauri } from "./env";
 import { globalToast, type ToastOptions, type ToastType } from "./globalToast";
 import { newId } from "./ids";
@@ -30,8 +30,6 @@ export const UI_NAVIGATE_EVENT = "ui-navigate";
 export const EXTERNAL_CHAT_TURN_EVENT = "agent-external-chat-turn";
 
 const BRIDGE_TOPICS = [UI_NAVIGATE_EVENT, EXTERNAL_CHAT_TURN_EVENT] as const;
-const INITIAL_RETRY_MS = 2000;
-const MAX_RETRY_MS = 30000;
 
 export interface UiNavigatePayload {
   page?: string;
@@ -271,71 +269,20 @@ export function startUiBridge(
     };
   }
 
-  let source: EventSource | null = null;
-  let cancelled = false;
-  let retryTimeout: ReturnType<typeof setTimeout> | null = null;
-  let retryDelay = INITIAL_RETRY_MS;
-
-  async function connect() {
-    if (source) {
-      source.close();
-      source = null;
-    }
-    if (cancelled) return;
-
-    const token = await getApiToken();
-    const base = await resolveApiBase();
-    if (cancelled) return;
-    if (typeof EventSource === "undefined") return;
-
-    // Repeated `topics` parameters avoid `%2C` encoding: `misc::parse_topics`
-    // reads the raw query string without percent-decoding.
-    const params = new URLSearchParams();
-    for (const topic of BRIDGE_TOPICS) {
-      params.append("topics", topic);
-    }
-    if (token) params.set("token", token);
-
-    const es = new EventSource(`${base}/api/events?${params}`);
-    source = es;
-
-    for (const topic of BRIDGE_TOPICS) {
-      es.addEventListener(topic, (e: MessageEvent) => {
-        if (cancelled) return;
-        try {
-          dispatch(topic, JSON.parse(e.data) as unknown);
-        } catch {
-          // Malformed SSE frames are dropped silently.
-        }
-      });
-    }
-
-    es.onopen = () => {
-      retryDelay = INITIAL_RETRY_MS;
-    };
-
-    es.onerror = () => {
-      es.close();
-      if (source === es) source = null;
-      if (cancelled) return;
-      retryTimeout = setTimeout(() => {
-        void connect();
-      }, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
-    };
+  return gapSubscribe<{ topic?: string; data?: unknown }>({
+    query: `subscription UiBridgeStream($topics: [String!]) {
+  uiEvents(topics: $topics) {
+    topic
+    data
   }
-
-  void connect();
-
-  return () => {
-    cancelled = true;
-    if (retryTimeout !== null) {
-      clearTimeout(retryTimeout);
-      retryTimeout = null;
-    }
-    if (source) {
-      source.close();
-      source = null;
-    }
-  };
+}`,
+    operationName: "UiBridgeStream",
+    variables: { topics: [...BRIDGE_TOPICS] },
+    field: "uiEvents",
+    onEvent: (ev) => {
+      if (ev?.topic && (BRIDGE_TOPICS as readonly string[]).includes(ev.topic)) {
+        dispatch(ev.topic, ev.data);
+      }
+    },
+  });
 }

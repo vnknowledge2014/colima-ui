@@ -14,25 +14,20 @@ const listImages = vi.fn();
 const listVolumes = vi.fn();
 const listNetworks = vi.fn();
 
-/** Instances handed out by the module under test, so a test can assert on them. */
-const eventSources: FakeEventSource[] = [];
-
-class FakeEventSource {
-  url: string;
-  closed = false;
-  listeners = new Map<string, (e: MessageEvent) => void>();
-  onerror: ((e: unknown) => void) | null = null;
-  constructor(url: string) {
-    this.url = url;
-    eventSources.push(this);
-  }
-  addEventListener(type: string, fn: (e: MessageEvent) => void) {
-    this.listeners.set(type, fn);
-  }
-  close() {
-    this.closed = true;
-  }
+/** GraphQL SSE subscriptions handed out by the module under test. */
+interface FakeSubscription {
+  field: string;
+  closed: boolean;
+  opts: {
+    field: string;
+    query: string;
+    variables?: Record<string, unknown>;
+    onEvent: (ev: { topic?: string; data?: unknown }) => void;
+    onOpen?: () => void;
+    onError?: (err: unknown) => void;
+  };
 }
+const subscriptions: FakeSubscription[] = [];
 
 vi.mock("./api", () => ({
   colimaApi: { listInstances: vi.fn().mockResolvedValue([]) },
@@ -46,6 +41,13 @@ vi.mock("./api", () => ({
     checkSystem: vi.fn().mockResolvedValue({}),
     setResourceSaver: vi.fn().mockResolvedValue(undefined),
   },
+  gapSubscribe: vi.fn((opts: FakeSubscription["opts"]) => {
+    const sub: FakeSubscription = { field: opts.field, closed: false, opts };
+    subscriptions.push(sub);
+    return () => {
+      sub.closed = true;
+    };
+  }),
   getApiToken: vi.fn().mockResolvedValue("t"),
 }));
 vi.mock("./api/client", () => ({ resolveApiBase: vi.fn().mockResolvedValue("http://x") }));
@@ -108,9 +110,8 @@ beforeEach(() => {
   runInTauri = false;
   tauriListeners.clear();
   tauriUnlisteners.length = 0;
-  eventSources.length = 0;
+  subscriptions.length = 0;
   visibleIntervalCalls.length = 0;
-  vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
   listContainers.mockResolvedValue([]);
   listImages.mockResolvedValue([]);
   listVolumes.mockResolvedValue([]);
@@ -138,17 +139,16 @@ describe("teardown", () => {
     expect(listContainers.mock.calls.length).toBe(before);
   });
 
-  it("closes the EventSource so the connection is not leaked", async () => {
+  it("closes every GraphQL SSE subscription on teardown so no stream is leaked", async () => {
     const { startDataPoller } = await import("./dataPoller");
     const stop = startDataPoller();
     await vi.runOnlyPendingTimersAsync();
-    expect(eventSources.length).toBeGreaterThan(0);
+    expect(subscriptions.length).toBe(2);
+    expect(subscriptions.map((s) => s.field).sort()).toEqual(["dockerEvents", "instanceEvents"]);
 
     stop();
 
-    // Chrome allows six concurrent connections per origin; a leak here made
-    // every later request to the API block, including the polling fallback.
-    expect(eventSources.every((es) => es.closed)).toBe(true);
+    expect(subscriptions.every((s) => s.closed)).toBe(true);
   });
 
   it("clears the retry timeout a failed refetch scheduled", async () => {

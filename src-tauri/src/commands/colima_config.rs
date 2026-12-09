@@ -689,6 +689,7 @@ fn home_dir() -> PathBuf {
 }
 
 /// Load the managed fields of a profile's config.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn get_colima_config(profile: String) -> Result<ConfigSnapshot, ColimaError> {
     let (doc, mtime) = read_raw(&home_dir(), &profile)?;
@@ -700,6 +701,7 @@ pub async fn get_colima_config(profile: String) -> Result<ConfigSnapshot, Colima
 }
 
 /// Compute the diff and validation issues for a set of changes without writing.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn preview_colima_config(
     profile: String,
@@ -728,6 +730,7 @@ pub async fn preview_colima_config(
 /// from. Colima rewrites colima.yaml on every `colima start`, so between the
 /// user opening the page and pressing Apply the file may have changed
 /// underneath; writing then would silently revert whatever colima just wrote.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn apply_colima_config(
     profile: String,

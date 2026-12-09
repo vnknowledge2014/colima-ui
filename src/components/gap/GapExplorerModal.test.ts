@@ -67,7 +67,7 @@ import type {
 } from "../../lib/api/gap";
 
 const SAMPLE_STATUS: GapStatusSummary = {
-  protocolVersion: "1.2.4",
+  protocolVersion: "1.2.6",
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 3,
   branchSetHash: "bhash-0123456789abcd",
@@ -81,9 +81,13 @@ const SAMPLE_STATUS: GapStatusSummary = {
   mldsa65KeyId: "colimaui-mldsa65-k2",
   pendingApprovals: 1,
   receiptCount: 4,
+  peerInbound: false,
+  warnings: [],
   endpoints: {
     graphql: "http://127.0.0.1:11420/graphql",
-    mcpGap: "http://127.0.0.1:11420/mcp/gap",
+    graphqlStream: "http://127.0.0.1:11420/graphql/stream",
+    mcp: "http://127.0.0.1:11420/mcp",
+    a2a: "http://127.0.0.1:11420/a2a",
     agUi: "http://127.0.0.1:11420/ag-ui",
     agUiCapabilities: "http://127.0.0.1:11420/ag-ui/capabilities",
     agentCard: "http://127.0.0.1:11420/.well-known/agent-card.json",
@@ -213,16 +217,16 @@ describe("GraphProtocolSection", () => {
     expect(screen.getByText("ML-DSA-65")).toBeInTheDocument();
     expect(screen.getByText("Ed25519")).toBeInTheDocument();
 
-    const mcpCopyBtn = screen.getByRole("button", { name: /copy \/mcp\/gap/i });
+    const mcpCopyBtn = screen.getByRole("button", { name: /copy \/mcp$/i });
     await fireEvent.click(mcpCopyBtn);
     await waitFor(() =>
       expect(mockClipboardWrite).toHaveBeenCalledWith(
-        "http://127.0.0.1:11420/mcp/gap",
+        "http://127.0.0.1:11420/mcp",
       ),
     );
     expect(mockGlobalToast).toHaveBeenCalledWith(
       "success",
-      expect.stringContaining("/mcp/gap"),
+      expect.stringContaining("/mcp"),
     );
 
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -314,10 +318,11 @@ describe("GapExplorerModal", () => {
 
     // Presets
     await fireEvent.click(
-      screen.getByRole("button", { name: /live topology traverse/i }),
+      screen.getByRole("button", { name: /live containers/i }),
     );
     const editor = document.getElementById("gap-ql-editor") as HTMLTextAreaElement;
-    expect(editor.value).toContain("traverse");
+    expect(editor.value).toContain("LiveContainersSnapshot");
+    expect(editor.value).toContain("containers(input:");
 
     await fireEvent.click(
       screen.getByRole("button", { name: /resolve container intent/i }),
@@ -384,6 +389,7 @@ describe("GapExplorerModal", () => {
         "appr-pending-1",
         "APPROVE",
         "verified safe",
+        "task-1",
       ),
     );
     expect(screen.getByTestId("approval-sig-appr-pending-1")).toHaveTextContent(
@@ -477,7 +483,7 @@ describe("GapExplorerModal", () => {
     });
 
     expect(
-      await screen.findByText(/Stdio MCP \(`cui mcp --gap`\)/i),
+      await screen.findByText(/Stdio MCP \(`cui mcp`\)/i),
     ).toBeInTheDocument();
     expect(screen.getAllByText(/cui gap query/i).length).toBeGreaterThanOrEqual(
       1,
@@ -485,7 +491,7 @@ describe("GapExplorerModal", () => {
     expect(
       screen.getAllByText(/\/.well-known\/agent-card\.json/i).length,
     ).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText(/\/mcp\/gap/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/\/mcp\b/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/\/graphql/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/\/ag-ui/i).length).toBeGreaterThanOrEqual(1);
 

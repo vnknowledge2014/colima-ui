@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 // ===== Activity history =====
 
@@ -57,25 +57,13 @@ export const activityApi = {
    * own record of its own machine.
    */
   feed: (filter: ActivityFeedFilter = {}) =>
-    call<ActivityFeed>(
-      "activity_feed",
-      {
-        kind: filter.kind,
-        target: filter.target,
-        fromMs: filter.fromMs,
-        toMs: filter.toMs,
-        limit: filter.limit,
-      },
-      "GET",
-      "/api/activity/feed",
-      {
-        ...(filter.kind ? { kind: filter.kind } : {}),
-        ...(filter.target ? { target: filter.target } : {}),
-        ...(filter.fromMs ? { fromMs: String(filter.fromMs) } : {}),
-        ...(filter.toMs ? { toMs: String(filter.toMs) } : {}),
-        ...(filter.limit ? { limit: String(filter.limit) } : {}),
-      },
-    ),
+    gapOp<ActivityFeed>("query", "activityFeed", {
+      ...(filter.kind ? { kind: filter.kind } : {}),
+      ...(filter.target ? { target: filter.target } : {}),
+      ...(filter.fromMs !== undefined ? { fromMs: filter.fromMs } : {}),
+      ...(filter.toMs !== undefined ? { toMs: filter.toMs } : {}),
+      ...(filter.limit !== undefined ? { limit: filter.limit } : {}),
+    }),
 
   /**
    * Write the timeline to a file the user picked.
@@ -84,12 +72,10 @@ export const activityApi = {
    * somewhere else is the part that goes beyond "see your own machine".
    */
   export: (destDir: string, fileName: string, format: "json" | "csv", overwrite = false) =>
-    call<string>(
-      "activity_export",
-      { destDir, fileName, format, overwrite },
-      "POST",
-      "/api/activity/export",
-      undefined,
-      { destDir, fileName, format, overwrite },
-    ),
+    gapOp<string>("mutation", "activityExport", {
+      destDir,
+      fileName,
+      format,
+      overwrite,
+    }),
 };

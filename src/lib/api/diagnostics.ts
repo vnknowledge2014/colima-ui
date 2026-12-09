@@ -1,4 +1,5 @@
-import { call } from "./client";
+import { invokeThinShell } from "./client";
+import { gapOp } from "./gapClient";
 
 // ===== Diagnostics =====
 //
@@ -31,36 +32,29 @@ export const diagnosticsApi = {
    * as an opt-in section.
    */
   bundle: (error?: string, containerId?: string, logLines?: number) =>
-    call<DiagnosticBundle>(
-      "diagnostic_bundle",
-      { error, containerId, logLines },
-      "POST",
-      "/api/diagnostics/bundle",
-      undefined,
-      { error, containerId, logLines }
-    ),
+    gapOp<DiagnosticBundle>("query", "diagnosticBundle", {
+      ...(error !== undefined ? { error } : {}),
+      ...(containerId !== undefined ? { containerId } : {}),
+      ...(logLines !== undefined ? { logLines } : {}),
+    }),
 
   /**
-   * Write the checked sections to a Markdown file.
-   *
-   * `destDir` and `fileName` stay separate so the write is confined to the folder
-   * the user chose — the same rule the transfer commands follow.
+   * Write the checked sections to a Markdown file (Thin Shell local filesystem write).
    */
   save: (
     bundle: DiagnosticBundle,
     include: string[],
     destDir: string,
     fileName: string,
-    overwrite = false
+    overwrite = false,
   ) =>
-    call<string>(
-      "save_diagnostic_bundle",
-      { bundle, include, destDir, fileName, overwrite },
-      "POST",
-      "/api/diagnostics/save",
-      undefined,
-      { bundle, include, destDir, fileName, overwrite }
-    ),
+    invokeThinShell<string>("save_diagnostic_bundle", {
+      bundle,
+      include,
+      destDir,
+      fileName,
+      overwrite,
+    }),
 };
 
 /**

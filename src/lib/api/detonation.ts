@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 /**
  * Detonation sessions: run an untrusted image in a disposable isolated
@@ -77,51 +77,22 @@ export function isTerminal(status: DetonationStatus): boolean {
 export const detonationApi = {
   /** Returns the session id immediately; the instance is created in the background. */
   start: (config: DetonationConfig) =>
-    call<string>(
-      "detonation_start",
-      { config },
-      "POST",
-      "/api/detonation/start",
-      undefined,
-      config
+    gapOp<string>(
+      "mutation",
+      "detonationStart",
+      config as unknown as Record<string, unknown>,
     ),
 
-  /**
-   * Stop a running session. Never gated on entitlement — a stop control behind
-   * the same gate as the feature it stops leaves a lapsed user with a VM they
-   * can see running and cannot reach.
-   */
   cancel: (sessionId: string) =>
-    call<boolean>(
-      "detonation_cancel",
-      { sessionId },
-      "POST",
-      "/api/detonation/cancel",
-      undefined,
-      { sessionId }
-    ),
+    gapOp<boolean>("mutation", "detonationCancel", { sessionId }),
 
   get: (sessionId: string) =>
-    call<DetonationSession | null>(
-      "detonation_get",
-      { sessionId },
-      "POST",
-      "/api/detonation/session",
-      undefined,
-      { sessionId }
-    ),
+    gapOp<DetonationSession | null>("query", "detonationGet", { sessionId }),
 
   list: () =>
-    call<DetonationSession[]>("detonation_list", undefined, "GET", "/api/detonation/list"),
+    gapOp<DetonationSession[]>("query", "detonationList"),
 
   /** Writes the timeline as JSON; the backend confines the path to `dir`. */
   export: (sessionId: string, dir: string, filename: string) =>
-    call<string>(
-      "detonation_export",
-      { sessionId, dir, filename },
-      "POST",
-      "/api/detonation/export",
-      undefined,
-      { sessionId, dir, filename }
-    ),
+    gapOp<string>("mutation", "detonationExport", { sessionId, dir, filename }),
 };

@@ -64,7 +64,6 @@
   } | null>(null);
   let ctxMenu = $state<{ x: number; y: number; item: K8sResource } | null>(null);
   
-  let eventSource: EventSource | null = null;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
   const RESOURCE_GROUPS = [
@@ -131,10 +130,6 @@
     return () => {
       document.removeEventListener("keydown", handleKeydown);
       if (timeoutId) clearTimeout(timeoutId);
-      if (eventSource) {
-        eventSource.close();
-        eventSource = null;
-      }
     };
   });
 

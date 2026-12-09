@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 /**
  * Self-healing rules: what the app may repair without being asked each time.
@@ -73,7 +73,7 @@ export interface HealLogEntry {
 
 export const selfHealApi = {
   listRules: () =>
-    call<HealRule[]>("self_heal_list_rules", undefined, "GET", "/api/self-heal/rules"),
+    gapOp<HealRule[]>("query", "selfHealRules"),
 
   saveRule: (
     id: number,
@@ -82,24 +82,20 @@ export const selfHealApi = {
     maxPerHour: number,
     enabled: boolean,
   ) =>
-    call<void>(
-      "self_heal_save_rule",
-      { id, mode, threshold, maxPerHour, enabled },
-      "POST",
-      "/api/self-heal/rules",
-      undefined,
-      { id, mode, threshold, maxPerHour, enabled },
-    ),
+    gapOp<void>("mutation", "selfHealSaveRule", {
+      id,
+      mode,
+      threshold,
+      maxPerHour,
+      enabled,
+    }),
 
   recentLog: (limit = 50) =>
-    call<HealLogEntry[]>("self_heal_recent_log", { limit }, "GET", "/api/self-heal/log", {
-      limit: String(limit),
-    }),
+    gapOp<HealLogEntry[]>("query", "selfHealLog", { limit }),
 
-  isEnabled: () => call<boolean>("self_heal_is_enabled", undefined, "GET", "/api/self-heal/enabled"),
+  isEnabled: () =>
+    gapOp<boolean>("query", "selfHealEnabled"),
 
   setEnabled: (on: boolean) =>
-    call<void>("self_heal_set_enabled", { on }, "POST", "/api/self-heal/enabled", undefined, {
-      on,
-    }),
+    gapOp<void>("mutation", "selfHealSetEnabled", { on }),
 };

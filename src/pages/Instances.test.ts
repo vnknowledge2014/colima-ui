@@ -12,7 +12,18 @@ import {
 
 // Mock API clients and stores
 vi.mock("../lib/api/client", () => ({
-  call: vi.fn(),
+  API_BASE: "http://127.0.0.1:11420",
+  isTauri: () => false,
+  resolveApiBase: () => Promise.resolve("http://127.0.0.1:11420"),
+  getApiToken: () => Promise.resolve(""),
+  invokeThinShell: vi.fn(),
+}));
+
+vi.mock("../lib/api/gapClient", () => ({
+  gapOp: vi.fn(),
+  gapExecute: vi.fn(),
+  gapDecide: vi.fn(),
+  gapSubscribe: () => () => {},
 }));
 
 vi.mock("../lib/api", () => ({

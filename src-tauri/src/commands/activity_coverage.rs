@@ -52,7 +52,7 @@ const MUTATING_COMMANDS: &[(&str, &str)] = &[
     ("prune_volumes", VOLUMES),
     ("remove_network", NETWORKS),
     ("prune_networks", NETWORKS),
-    ("delete_instance", COLIMA),
+    ("delete_instance_inner", COLIMA),
     // Lifecycle — what was running, and when.
     ("start_container", CONTAINERS),
     ("stop_container", CONTAINERS),
@@ -62,7 +62,7 @@ const MUTATING_COMMANDS: &[(&str, &str)] = &[
     ("run_container", CONTAINERS),
     ("rename_container", CONTAINERS),
     ("start_instance", COLIMA),
-    ("stop_instance", COLIMA),
+    ("stop_instance_inner", COLIMA),
     // Tasks — took time, and either finished or did not.
     ("pull_image", CONTAINERS),
     ("start_image_save", FILE_TRANSFER),

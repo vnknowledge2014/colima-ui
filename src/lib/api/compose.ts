@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 // ===== Compose API =====
 
@@ -123,11 +123,9 @@ export interface ComposeStackIntel {
 
 export const composeApi = {
   list: async (): Promise<ComposeProject[]> => {
-    const raw = await call<unknown>("list_compose_projects", undefined, "GET", "/api/compose");
+    const raw = await gapOp<unknown>("query", "composeList");
     if (!raw) return [];
 
-    // Normalize field names: Tauri IPC returns snake_case (name, status, config_files)
-    // but TypeScript interface expects PascalCase (Name, Status, ConfigFiles)
     const normalize = (items: unknown[]): ComposeProject[] =>
       items.map((item) => {
         const v = item as Record<string, unknown>;
@@ -138,57 +136,54 @@ export const composeApi = {
         };
       });
 
-    // Tauri IPC may return parsed array directly
     if (Array.isArray(raw)) return normalize(raw);
-    if (typeof raw === 'string') {
+    if (typeof raw === "string") {
       if (!raw.trim()) return [];
-      try { return normalize(JSON.parse(raw)); } catch { return []; }
+      try {
+        return normalize(JSON.parse(raw));
+      } catch {
+        return [];
+      }
     }
     return [];
   },
   up: (projectDir = "", detach = true) =>
-    call<string>("compose_up", { projectDir, detach }, "POST", "/api/compose/up", undefined, { projectDir, detach }),
+    gapOp<string>("mutation", "composeUp", { projectDir, detach }),
   start: (projectName: string) =>
-    call<string>("compose_start", { projectName }, "POST", "/api/compose/start", undefined, { projectName }),
+    gapOp<string>("mutation", "composeStart", { projectName }),
   down: (projectName: string) =>
-    call<string>("compose_down", { projectName }, "POST", "/api/compose/down", undefined, { projectName }),
+    gapOp<string>("mutation", "composeDown", { projectName }),
   restart: (projectName: string) =>
-    call<string>("compose_restart", { projectName }, "POST", "/api/compose/restart", undefined, { projectName }),
+    gapOp<string>("mutation", "composeRestart", { projectName }),
   stop: (projectName: string) =>
-    call<string>("compose_stop", { projectName }, "POST", "/api/compose/stop", undefined, { projectName }),
+    gapOp<string>("mutation", "composeStop", { projectName }),
   logs: (projectName: string, lines = 200) =>
-    call<string>("compose_logs", { projectName, lines }, "GET", "/api/compose/logs", { projectName, lines: String(lines) }),
+    gapOp<string>("query", "composeLogs", { projectName, lines }),
   ps: (projectName: string) =>
-    call<string>("compose_ps", { projectName }, "GET", "/api/compose/ps", { projectName }),
+    gapOp<string>("query", "composePs", { projectName }),
   diagnose: (filePath: string) =>
-    call<ComposeDiagnosis>("compose_diagnose", { filePath }, "POST", "/api/compose/diagnose", undefined, { filePath }),
+    gapOp<ComposeDiagnosis>("mutation", "composeDiagnose", { filePath }),
   autofixPropose: (filePath: string) =>
-    call<ComposeAutofixProposal>("compose_autofix_propose", { filePath }, "POST", "/api/compose/autofix/propose", undefined, { filePath }),
+    gapOp<ComposeAutofixProposal>("mutation", "composeAutofixPropose", { filePath }),
   /**
    * `declaredRemovals` travels with the content because the backend re-runs its
    * key check on apply and cannot tell an intended rename from an accidental
    * deletion without it. Pass the patch's own field, never an empty array.
    */
   autofixApply: (filePath: string, patch: ComposePatch) =>
-    call<ComposeFixRecord>(
-      "compose_autofix_apply",
-      { filePath, newContent: patch.new_content, explanation: patch.explanation, declaredRemovals: patch.declared_removals },
-      "POST",
-      "/api/compose/autofix/apply",
-      undefined,
-      { filePath, newContent: patch.new_content, explanation: patch.explanation, declaredRemovals: patch.declared_removals },
-    ),
+    gapOp<ComposeFixRecord>("mutation", "composeAutofixApply", {
+      filePath,
+      newContent: patch.new_content,
+      explanation: patch.explanation,
+      declaredRemovals: patch.declared_removals,
+    }),
   autofixUndo: (fixId: string) =>
-    call<ComposeFixRecord>("compose_autofix_undo", { fixId }, "POST", "/api/compose/autofix/undo", undefined, { fixId }),
+    gapOp<ComposeFixRecord>("mutation", "composeAutofixUndo", { fixId }),
   autofixHistory: () =>
-    call<ComposeFixRecord[]>("compose_autofix_history", undefined, "GET", "/api/compose/autofix/history"),
+    gapOp<ComposeFixRecord[]>("query", "composeAutofixHistory"),
   inspectStackIntel: (projectName: string, configFiles: string[] = []) =>
-    call<ComposeStackIntel>(
-      "inspect_compose_stack_intel",
-      { projectName, configFiles },
-      "POST",
-      "/api/compose/intel",
-      undefined,
-      { projectName, configFiles },
-    ),
+    gapOp<ComposeStackIntel>("mutation", "composeIntel", {
+      projectName,
+      configFiles,
+    }),
 };

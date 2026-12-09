@@ -11,14 +11,12 @@
  * would mean alerts only arrive while you are already watching.
  */
 
-import { resolveApiBase, getApiToken } from "./api";
+import { gapSubscribe } from "./api/gapClient";
 import { osNotify } from "./osNotify";
 import { pushNotification } from "../store/notifications.svelte";
 import { t } from "./i18n.svelte";
 
 const EVENT = "alert.fired";
-const INITIAL_RETRY_MS = 2000;
-const MAX_RETRY_MS = 30000;
 
 export interface FiredAlert {
   ruleId: number;
@@ -122,50 +120,20 @@ function handle(alert: FiredAlert): void {
 
 /** Subscribe until the returned function is called. */
 export function startAlertNotifications(): () => void {
-  // SSE in both transports: `alert.fired` is published to the broadcast channel
-  // only, so a Tauri-event listener would wait forever.
-  let source: EventSource | null = null;
-  let cancelled = false;
-  let retryTimeout: ReturnType<typeof setTimeout> | null = null;
-  let retryDelay = INITIAL_RETRY_MS;
-
-  async function connect() {
-    const token = await getApiToken();
-    const base = await resolveApiBase();
-    if (cancelled) return;
-    // Only this topic: subscribing to everything would make this connection
-    // count as a metrics watcher and keep the collector sampling forever.
-    const params = new URLSearchParams({ topics: EVENT });
-    if (token) params.set("token", token);
-    source = new EventSource(`${base}/api/events?${params}`);
-
-    source.addEventListener(EVENT, (e: MessageEvent) => {
-      try {
-        handle(JSON.parse(e.data) as FiredAlert);
-      } catch {
-        // A malformed frame is not worth a toast about a toast.
-      }
-    });
-
-    source.onopen = () => {
-      retryDelay = INITIAL_RETRY_MS;
-    };
-
-    source.onerror = () => {
-      source?.close();
-      source = null;
-      if (cancelled) return;
-      retryTimeout = setTimeout(connect, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
-    };
+  return gapSubscribe<{ topic?: string; data?: unknown }>({
+    query: `subscription AlertStream($topics: [String!]) {
+  metricsAndAlerts(topics: $topics) {
+    topic
+    data
   }
-
-  void connect();
-
-  return () => {
-    cancelled = true;
-    if (retryTimeout) clearTimeout(retryTimeout);
-    source?.close();
-    source = null;
-  };
+}`,
+    operationName: "AlertStream",
+    variables: { topics: [EVENT] },
+    field: "metricsAndAlerts",
+    onEvent: (ev) => {
+      if (ev?.topic === EVENT && ev.data && typeof ev.data === "object") {
+        handle(ev.data as FiredAlert);
+      }
+    },
+  });
 }

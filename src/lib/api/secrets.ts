@@ -1,4 +1,5 @@
-import { call } from "./client";
+import { invokeThinShell } from "./client";
+import { gapOp } from "./gapClient";
 
 export interface SecretStorageStatus {
   backend: string;
@@ -18,45 +19,18 @@ export interface TlsTrustSummary {
 
 export const secretsApi = {
   getStatus: () =>
-    call<SecretStorageStatus>(
-      "get_secret_storage_status",
-      undefined,
-      "GET",
-      "/api/secrets/status",
-    ),
+    invokeThinShell<SecretStorageStatus>("get_secret_storage_status"),
   save: (provider: string, apiKey: string) =>
-    call<SecretStorageStatus>(
-      "save_ai_secret",
-      { provider, apiKey },
-      "POST",
-      "/api/secrets/save",
-      undefined,
-      { provider, api_key: apiKey },
-    ),
+    invokeThinShell<SecretStorageStatus>("save_ai_secret", {
+      provider,
+      apiKey,
+    }),
   delete: (provider: string) =>
-    call<SecretStorageStatus>(
-      "delete_ai_secret",
-      { provider },
-      "POST",
-      "/api/secrets/delete",
-      undefined,
-      { provider },
-    ),
+    invokeThinShell<SecretStorageStatus>("delete_ai_secret", { provider }),
   migrate: () =>
-    call<SecretStorageStatus>(
-      "migrate_ai_secrets_to_keychain",
-      undefined,
-      "POST",
-      "/api/secrets/migrate",
-    ),
+    invokeThinShell<SecretStorageStatus>("migrate_ai_secrets_to_keychain"),
 };
 
 export const tlsTrustApi = {
-  getStatus: () =>
-    call<TlsTrustSummary>(
-      "get_tls_trust_status",
-      undefined,
-      "GET",
-      "/api/tls/trust-status",
-    ),
+  getStatus: () => gapOp<TlsTrustSummary>("query", "tlsTrustStatus"),
 };

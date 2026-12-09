@@ -1001,6 +1001,7 @@ pub async fn falco_state() -> Result<FalcoState, crate::error::ColimaError> {
         .map_err(|e| crate::error::ColimaError::from(e.to_string()))
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn falco_events(
     limit: Option<i64>,
@@ -1009,11 +1010,13 @@ pub async fn falco_events(
         .map_err(crate::error::ColimaError::from)
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn falco_set_watching(enabled: bool) -> Result<bool, crate::error::ColimaError> {
     set_watching(enabled).map_err(crate::error::ColimaError::from)
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn falco_watching() -> Result<bool, crate::error::ColimaError> {
     Ok(is_watching())

@@ -1,4 +1,5 @@
 export * from "./client";
+export * from "./gapClient";
 export * from "./types";
 export * from "./colima";
 export * from "./docker";

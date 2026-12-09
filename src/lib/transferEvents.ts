@@ -17,7 +17,7 @@
  * eventually show a transfer that finished long ago as still running.
  */
 
-import { resolveApiBase, getApiToken } from "./api";
+import { gapSubscribe } from "./api/gapClient";
 import { isRunningInTauri } from "./env";
 import type { TransferProgress, TransferDone, TransferFailed } from "./api/transfer";
 
@@ -37,14 +37,7 @@ export interface TransferHandlers {
 
 const EVENTS = ["transfer.progress", "transfer.done", "transfer.failed"] as const;
 
-/**
- * The server publishes this when a slow client falls behind and frames are
- * dropped. Shared name with the metrics stream, which uses it to draw a gap.
- */
 const LAGGED_EVENT = "stream-lagged";
-
-const INITIAL_RETRY_MS = 2000;
-const MAX_RETRY_MS = 30000;
 
 /**
  * Subscribe until the returned function is called.
@@ -88,56 +81,25 @@ export function subscribeTransfer(handlers: TransferHandlers): () => void {
     };
   }
 
-  let source: EventSource | null = null;
-  let cancelled = false;
-  let retryTimeout: ReturnType<typeof setTimeout> | null = null;
-  let retryDelay = INITIAL_RETRY_MS;
-
-  async function connect() {
-    const token = await getApiToken();
-    const base = await resolveApiBase();
-    if (cancelled) return;
-    const url = token ? `${base}/api/events?token=${token}` : `${base}/api/events`;
-    source = new EventSource(url);
-
-    for (const name of EVENTS) {
-      source.addEventListener(name, (e: MessageEvent) => {
-        try {
-          dispatch(name, JSON.parse(e.data));
-        } catch {
-          // A malformed frame is not worth taking the dialog down for.
-        }
-      });
-    }
-
-    // The server drops frames for a client that falls behind rather than
-    // buffering without limit, and says so. Missed frames are gone, so the only
-    // correct response is to ask what the state actually is.
-    source.addEventListener(LAGGED_EVENT, () => handlers.onDesync?.());
-
-    source.onopen = () => {
-      retryDelay = INITIAL_RETRY_MS;
-      // Every reconnect starts with an unknown gap: anything that happened while
-      // the connection was down was never delivered and never will be. This is
-      // the callback that turns a dropped connection into a corrected view
-      // instead of a transfer stuck at "running" forever.
-      handlers.onDesync?.();
-    };
-
-    source.onerror = () => {
-      source?.close();
-      source = null;
-      if (cancelled) return;
-      retryTimeout = setTimeout(connect, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
-    };
+  return gapSubscribe<{ topic?: string; data?: unknown }>({
+    query: `subscription TransferStream($topics: [String!]) {
+  dockerEvents(topics: $topics) {
+    topic
+    data
   }
-
-  void connect();
-
-  return () => {
-    cancelled = true;
-    if (retryTimeout) clearTimeout(retryTimeout);
-    source?.close();
-  };
+}`,
+    operationName: "TransferStream",
+    variables: { topics: [...EVENTS] },
+    field: "dockerEvents",
+    onOpen: () => {
+      handlers.onDesync?.();
+    },
+    onEvent: (ev) => {
+      if (ev?.topic === LAGGED_EVENT) {
+        handlers.onDesync?.();
+      } else if (ev?.topic && (EVENTS as readonly string[]).includes(ev.topic)) {
+        dispatch(ev.topic, ev.data);
+      }
+    },
+  });
 }

@@ -1,4 +1,5 @@
-import { call } from "./client";
+import { invokeThinShell, isTauri } from "./client";
+import { gapOp } from "./gapClient";
 import type { SystemInfo } from "./types";
 
 // ===== System API =====
@@ -11,14 +12,12 @@ export interface PlatformInfo {
   package_managers: Array<{ name: string; available: boolean; version: string }>;
 }
 
-/** Mirrors `CapabilityState` in `src-tauri/src/commands/system_capabilities.rs`. */
 export type CapabilityState =
   | "missing"
   | "installed_not_running"
   | "running"
   | "unknown";
 
-/** Mirrors `Capability` in `src-tauri/src/commands/system_capabilities.rs`. */
 export interface Capability {
   id: string;
   name: string;
@@ -37,11 +36,6 @@ export interface HostSpecs {
   model: string;
 }
 
-/**
- * Mirrors `EngineResources` in `src-tauri/src/commands/engine_resources.rs`.
- * `available: false` means the engine was unreachable — callers fall back to
- * the VM config numbers instead of rendering zeros.
- */
 export interface EngineResources {
   available: boolean;
   engineName: string;
@@ -59,113 +53,84 @@ export interface EngineResources {
 
 export const systemApi = {
   checkSystem: () =>
-    call<SystemInfo>("check_system", undefined, "GET", "/api/system/check"),
+    gapOp<SystemInfo>("query", "systemCheck"),
   getColimaVersion: () =>
-    call<string>("get_colima_version", undefined, "GET", "/api/system/version"),
+    gapOp<string>("query", "colimaVersion"),
   systemPrune: (all = false) =>
-    call<string>("system_prune", { all }, "POST", "/api/system/prune", { all: String(all) }),
+    gapOp<string>("mutation", "dockerPrune", { all }),
   systemDf: () =>
-    call<string>("system_df", undefined, "GET", "/api/system/df"),
+    gapOp<string>("query", "dockerDf"),
 
-  // Host hardware detection
   hostSpecs: () =>
-    call<HostSpecs>("host_specs", undefined, "GET", "/api/system/host-specs"),
+    gapOp<HostSpecs>("query", "hostSpecs"),
 
-  /**
-   * Live CPU / RAM / disk of the active container engine. Works with any engine
-   * (Colima, Docker Desktop, OrbStack, Rancher), unlike the VM figures read from
-   * colima.yaml which only exist for Colima-managed profiles.
-   */
   engineResources: () =>
-    call<EngineResources>(
-      "engine_resources",
-      undefined,
-      "GET",
-      "/api/system/engine-resources",
-    ),
+    gapOp<EngineResources>("query", "engineResources"),
 
-  /**
-   * One source of truth for which host tools are installed and usable.
-   * Note the path: `/api/system/capabilities`, not `/api/capabilities` — the
-   * latter is the static API schema published for AI agents.
-   */
   getCapabilities: () =>
-    call<Capability[]>(
-      "get_system_capabilities",
-      undefined,
-      "GET",
-      "/api/system/capabilities",
-    ),
+    gapOp<Capability[]>("query", "systemCapabilities"),
 
-  // Setup Wizard APIs
+  // Setup Wizard & Thin Shell OS actions
   getPlatform: () =>
-    call<PlatformInfo>("get_platform", undefined, "GET", "/api/system/platform"),
+    isTauri()
+      ? invokeThinShell<PlatformInfo>("get_platform")
+      : gapOp<PlatformInfo>("query", "platform"),
   installDep: (name: "colima" | "docker" | "lima", method = "brew") =>
-    call<{ success: boolean; output: string }>(
-      "install_dependency", { name, method }, "POST", "/api/system/install", undefined, { name, method }
-    ),
+    invokeThinShell<{ success: boolean; output: string }>("install_dependency", {
+      name,
+      method,
+    }),
   checkHomebrew: () =>
-    call<{ installed: boolean; version: string }>(
-      "check_homebrew", undefined, "GET", "/api/system/homebrew"
-    ),
+    gapOp<{ installed: boolean; version: string }>("query", "homebrew"),
   configureAutostart: (enable: boolean) =>
-    call<string>(
-      "configure_autostart", { enable }, "POST", "/api/system/autostart", undefined, { enable }
-    ),
+    invokeThinShell<string>("configure_autostart", { enable }),
   getAutostartStatus: () =>
-    call<{ enabled: boolean }>(
-      "get_autostart_status", undefined, "GET", "/api/system/autostart"
-    ),
+    isTauri()
+      ? invokeThinShell<{ enabled: boolean }>("get_autostart_status")
+      : gapOp<{ enabled: boolean }>("query", "autostartStatus"),
   checkTool: (name: string) =>
-    call<{ installed: boolean; version: string }>(
-      "check_tool", { name }, "GET", "/api/system/check-tool", { name }
-    ),
+    gapOp<{ installed: boolean; version: string }>("query", "checkTool", { name }),
 };
-
 
 // ===== System Methods (convenience facade) =====
 
 export const sysMethods = {
-  checkSystem: () =>
-    call<SystemInfo>("check_system", undefined, "GET", "/api/system/check"),
-  systemDf: () =>
-    call<string>("system_df", undefined, "GET", "/api/docker/df"),
-  systemPrune: (all = true) =>
-    call<string>("system_prune", { all }, "POST", "/api/system/prune", { all: String(all) }),
-  hostSpecs: () =>
-    call<HostSpecs>("host_specs", undefined, "GET", "/api/system/host-specs"),
-  checkTool: (name: string) =>
-    call<{ installed: boolean; version: string }>(
-      "check_tool", { name }, "GET", "/api/system/check-tool", { name }
-    ),
-  getPlatform: () =>
-    call<PlatformInfo>("get_platform", undefined, "GET", "/api/system/platform"),
-  checkHomebrew: () =>
-    call<{ installed: boolean; version: string }>(
-      "check_homebrew", undefined, "GET", "/api/system/homebrew"
-    ),
+  checkSystem: () => systemApi.checkSystem(),
+  systemDf: () => systemApi.systemDf(),
+  systemPrune: (all = true) => systemApi.systemPrune(all),
+  hostSpecs: () => systemApi.hostSpecs(),
+  checkTool: (name: string) => systemApi.checkTool(name),
+  getPlatform: () => systemApi.getPlatform(),
+  checkHomebrew: () => systemApi.checkHomebrew(),
   installDep: (name: "colima" | "docker" | "lima", method = "brew") =>
-    call<{ success: boolean; output: string }>(
-      "install_dependency", { name, method }, "POST", "/api/system/install", undefined, { name, method }
-    ),
-  configureAutostart: (enable: boolean) =>
-    call<string>(
-      "configure_autostart", { enable }, "POST", "/api/system/autostart", undefined, { enable }
-    ),
+    systemApi.installDep(name, method),
+  configureAutostart: (enable: boolean) => systemApi.configureAutostart(enable),
   setResourceSaver: (enabled: boolean, idleMinutes: number) =>
-    call<string>(
-      // The Rust parameter is `threshold`; the HTTP body keeps its own name.
-      "set_resource_saver", { enabled, threshold: idleMinutes }, "POST", "/api/system/resource-saver", undefined, { enabled, idle_minutes: idleMinutes }
-    ),
+    gapOp<string>("mutation", "setResourceSaver", {
+      enabled,
+      threshold: idleMinutes,
+    }),
   getRuntimeInfo: () =>
-    call<string>("get_runtime_info", undefined, "GET", "/api/system/runtime"),
-  // Preset snapshots
-  // Argument names follow the Rust parameters, which are also the column names
-  // the row lands in — `isAuto` named a field that does not exist.
-  savePresetSnapshot: (presetId: string, profile: string, snapshotJson: string, isManualOverride = false) =>
-    call<string>("save_preset_snapshot", { presetId, instanceProfile: profile, containersJson: snapshotJson, isManualOverride }, "POST", "/api/presets/snapshot", undefined, { preset_id: presetId, instance_profile: profile, containers_json: snapshotJson, is_manual_override: isManualOverride }),
+    gapOp<string>("query", "runtimeInfo"),
+  savePresetSnapshot: (
+    presetId: string,
+    profile: string,
+    snapshotJson: string,
+    isManualOverride = false,
+  ) =>
+    gapOp<string>("mutation", "savePresetSnapshot", {
+      presetId,
+      instanceProfile: profile,
+      containersJson: snapshotJson,
+      isManualOverride,
+    }),
   loadPresetSnapshot: (presetId: string, profile: string) =>
-    call<{ containers_json: string }>("load_preset_snapshot", { presetId, instanceProfile: profile }, "GET", "/api/presets/snapshot", { preset_id: presetId, instance_profile: profile }),
+    gapOp<{ containers_json: string }>("query", "presetSnapshot", {
+      presetId,
+      instanceProfile: profile,
+    }),
   listAllPresetSnapshots: (profile: string) =>
-    call<string>("list_all_preset_snapshots", { instanceProfile: profile }, "GET", "/api/presets/snapshots", { profile }),
+    gapOp<string>("query", "allPresetSnapshots", {
+      instanceProfile: profile,
+    }),
 };

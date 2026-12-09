@@ -1246,7 +1246,7 @@ pub async fn dispatch_directive_tag(
                 Some((p, s)) => (p.trim(), Some(s.trim())),
                 None => (tag.arg.trim(), None),
             };
-            let emitted = crate::routes::ui::emit_ui_navigate(page_part, section_part, None)?;
+            let emitted = crate::ui_bridge::emit_ui_navigate(page_part, section_part, None)?;
             if let Some(p) = emitted.get("page").and_then(Value::as_str) {
                 *navigated_to = Some(p.to_string());
             }
@@ -1664,7 +1664,7 @@ async fn execute_safe_query(
                 .ok_or_else(|| "Missing 'page' for navigate".to_string())?;
             let section = str_field(payload, &["section"]);
             let toast = str_field(payload, &["toast", "message"]);
-            let emitted = crate::routes::ui::emit_ui_navigate(page, section, toast)?;
+            let emitted = crate::ui_bridge::emit_ui_navigate(page, section, toast)?;
             serde_json::to_string_pretty(&emitted).map_err(|e| e.to_string())
         }
         _ => Err(format!("Unknown safe query: {event}")),

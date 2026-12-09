@@ -156,6 +156,7 @@ Events:\n",
 ///
 /// Reads them back from the store rather than trusting the client's copy: the
 /// stored rows are the redacted ones.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn falco_explain_payload(
     event_ids: Vec<i64>,

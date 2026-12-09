@@ -93,6 +93,43 @@ async fn probe_tool(cmd: &str, args: &[&str]) -> (bool, String) {
     probe_resolved_tool(&resolved, args, SYSTEM_PROBE_TIMEOUT).await
 }
 
+fn has_any_tool_detected(info: &SystemInfo) -> bool {
+    info.colima_installed || info.docker_installed || info.lima_installed
+}
+
+fn cache_if_detected(
+    cache: &std::sync::Mutex<crate::helpers::TimedCache<SystemInfo>>,
+    info: &SystemInfo,
+) {
+    if has_any_tool_detected(info) {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(info.clone());
+    }
+}
+
+/// Cached variant of [`check_system`]. Never caches an all-false detection result.
+pub async fn get_cached_system_info() -> SystemInfo {
+    let cached = {
+        let guard = crate::helpers::SYSTEM_INFO_CACHE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.get_fresh()
+    };
+    if let Some(info) = cached {
+        return info;
+    }
+
+    let info = match check_system().await {
+        Ok(info) => info,
+        Err(_) => crate::helpers::run_blocking(|| Ok(crate::helpers::load_system_info()))
+            .await
+            .unwrap_or_else(|_| crate::helpers::load_system_info()),
+    };
+
+    cache_if_detected(&crate::helpers::SYSTEM_INFO_CACHE, &info);
+    info
+}
+
 /// Check system prerequisites.
 /// Runs colima/docker/limactl probes in parallel with an 8s per-tool timeout
 /// and falls back to binary-on-disk presence so one slow tool never hides the rest.
@@ -496,6 +533,50 @@ pub fn read_reference_from_dir(base_dir: &std::path::Path, rel_path: &str) -> Re
 
     crate::instance_reader::read_bounded_file(&canon_target, 512 * 1024)
         .map_err(|e| format!("Failed to read reference from {:?}: {e}", canon_target))
+}
+
+/// Resolve bundled `resources/` dir across Desktop, macOS `.app`, and dev/CLI runs.
+pub fn resolve_resources_dir_auto() -> std::path::PathBuf {
+    if let Some(app) = crate::docker_state::global_app_handle() {
+        use tauri::Manager;
+        if let Ok(dir) = app.path().resource_dir() {
+            let sub = dir.join("resources");
+            if sub.exists() {
+                return sub;
+            }
+            if dir.exists() {
+                return dir;
+            }
+        }
+    }
+    let exe_path = std::env::current_exe().unwrap_or_default();
+    let bundled = exe_path
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.join("Resources").join("resources"));
+    match bundled {
+        Some(ref b) if b.exists() => b.clone(),
+        _ => {
+            if std::path::Path::new("src-tauri/resources").exists() {
+                std::path::PathBuf::from("src-tauri/resources")
+            } else if std::path::Path::new("resources").exists() {
+                std::path::PathBuf::from("resources")
+            } else {
+                bundled.unwrap_or_else(|| exe_path.parent().unwrap_or(&exe_path).to_path_buf())
+            }
+        }
+    }
+}
+
+pub fn read_reference_auto(rel_path: &str) -> Result<String, String> {
+    let dir = resolve_resources_dir_auto();
+    read_reference_from_dir(&dir, rel_path)
+}
+
+pub fn get_app_context_auto() -> String {
+    let dir = resolve_resources_dir_auto();
+    let home = std::env::var("HOME").ok().map(std::path::PathBuf::from);
+    build_app_context_from_dir(&dir, home)
 }
 
 /// Read the bundled reference file and return its contents.
@@ -920,6 +1001,35 @@ mod tests {
         assert_eq!(slow, (true, String::new()));
         assert_eq!(docker, (true, "Docker version 29.10.1".to_string()));
         assert_eq!(lima, (true, "limactl version 2.3.0".to_string()));
+    }
+
+    #[test]
+    fn cache_if_detected_skips_all_false_and_stores_when_any_tool_present() {
+        let cache = std::sync::Mutex::new(crate::helpers::TimedCache::new(
+            std::time::Duration::from_secs(60),
+        ));
+
+        let all_false = SystemInfo {
+            colima_installed: false,
+            colima_version: String::new(),
+            docker_installed: false,
+            docker_version: String::new(),
+            lima_installed: false,
+            lima_version: String::new(),
+        };
+        assert!(!has_any_tool_detected(&all_false));
+        cache_if_detected(&cache, &all_false);
+        assert!(cache.lock().unwrap().get_fresh().is_none());
+
+        let mut colima_only = all_false;
+        colima_only.colima_installed = true;
+        colima_only.colima_version = "colima version 0.10.3".to_string();
+        assert!(has_any_tool_detected(&colima_only));
+        cache_if_detected(&cache, &colima_only);
+
+        let cached = cache.lock().unwrap().get_fresh().expect("should be cached");
+        assert!(cached.colima_installed);
+        assert_eq!(cached.colima_version, "colima version 0.10.3");
     }
 }
 

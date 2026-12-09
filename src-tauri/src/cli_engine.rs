@@ -474,12 +474,8 @@ pub async fn run_from_env(bin_name: &str) -> i32 {
 }
 
 async fn execute_command(command: Commands, use_json: bool) -> Result<(), String> {
-    if let Commands::Mcp { gap } = command {
-        return if gap {
-            crate::mcp::run_stdio_server_gap().await
-        } else {
-            handlers_ops::handle_mcp().await
-        };
+    if let Commands::Mcp { .. } = command {
+        return handlers_ops::handle_mcp().await;
     }
 
     let desktop_client = DesktopClient::discover().await;

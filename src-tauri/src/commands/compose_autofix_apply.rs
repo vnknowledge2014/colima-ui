@@ -140,6 +140,7 @@ fn atomic_write_file(file_path: &str, bytes: &[u8]) -> Result<(), crate::error::
 ///
 /// `declared_removals` must accompany the content, because the check cannot
 /// distinguish an intended key rename from an accidental deletion without it.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn compose_autofix_apply(
     file_path: String,
@@ -220,6 +221,7 @@ pub async fn compose_autofix_apply(
 /// The backup is the bytes that were read off disk, so a restore is
 /// byte-identical rather than a re-serialisation — which is what makes undo
 /// safe for a file full of comments and formatting the product cannot model.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn compose_autofix_undo(fix_id: String) -> Result<FixRecord, crate::error::ColimaError> {
     #[cfg(not(test))]
@@ -275,6 +277,7 @@ pub fn history_records() -> Result<Vec<FixRecord>, String> {
     Ok(records)
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn compose_autofix_history() -> Result<Vec<FixRecord>, crate::error::ColimaError> {
     history_records().map_err(crate::error::ColimaError::from)

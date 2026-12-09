@@ -36,7 +36,7 @@ const MUTATING: &[(&str, &str)] = &[
     ("src/commands/volumes.rs", "prune_volumes"),
     ("src/commands/networks.rs", "remove_network"),
     ("src/commands/networks.rs", "prune_networks"),
-    ("src/commands/colima.rs", "delete_instance"),
+    ("src/commands/colima.rs", "delete_instance_inner"),
     // Lifecycle — on its own it explains "why was it down last night", which is
     // the question metrics history cannot answer by itself.
     ("src/commands/containers.rs", "start_container"),
@@ -47,7 +47,7 @@ const MUTATING: &[(&str, &str)] = &[
     ("src/commands/containers.rs", "run_container"),
     ("src/commands/containers.rs", "rename_container"),
     ("src/commands/colima.rs", "start_instance"),
-    ("src/commands/colima.rs", "stop_instance"),
+    ("src/commands/colima.rs", "stop_instance_inner"),
     // Task — took time, and either finished or did not.
     ("src/commands/containers.rs", "pull_image"),
     // Config — why today behaves differently from yesterday.

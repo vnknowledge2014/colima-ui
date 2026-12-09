@@ -45,7 +45,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call } from "../../lib/api/client";
+  import { localDomainsApi } from "../../lib/api/localDomains";
   import { globalToast } from "../../lib/globalToast";
   import { t } from "../../lib/i18n.svelte";
 
@@ -103,8 +103,8 @@
     if (isControlled) return;
     try {
       const [st, list] = await Promise.all([
-        call<LocalDomainsStatus>("get_local_domains_status", undefined, "GET", "/api/local-domains/status"),
-        call<LocalDomainsRoute[]>("list_local_domains", undefined, "GET", "/api/local-domains"),
+        localDomainsApi.getStatus(),
+        localDomainsApi.list(),
       ]);
       internalStatus = st;
       internalRoutes = Array.isArray(list) ? list : [];
@@ -140,28 +140,11 @@
     internalError = "";
     try {
       if (start) {
-        internalStatus = await call<LocalDomainsStatus>(
-          "start_local_domains_proxy",
-          { httpPort: opts.httpPort, httpsPort: opts.httpsPort, tlsEnabled: opts.tlsEnabled },
-          "POST",
-          "/api/local-domains/start",
-          undefined,
-          opts,
-        );
+        internalStatus = await localDomainsApi.start(opts);
       } else {
-        internalStatus = await call<LocalDomainsStatus>(
-          "stop_local_domains_proxy",
-          undefined,
-          "POST",
-          "/api/local-domains/stop",
-        );
+        internalStatus = await localDomainsApi.stop();
       }
-      internalRoutes = await call<LocalDomainsRoute[]>(
-        "refresh_local_domains",
-        undefined,
-        "POST",
-        "/api/local-domains/refresh",
-      );
+      internalRoutes = await localDomainsApi.refresh();
     } catch (e) {
       internalError = String(e);
       globalToast("error", internalError);
@@ -179,8 +162,8 @@
     internalError = "";
     try {
       const [list, st] = await Promise.all([
-        call<LocalDomainsRoute[]>("refresh_local_domains", undefined, "POST", "/api/local-domains/refresh"),
-        call<LocalDomainsStatus>("get_local_domains_status", undefined, "GET", "/api/local-domains/status"),
+        localDomainsApi.refresh(),
+        localDomainsApi.getStatus(),
       ]);
       internalRoutes = Array.isArray(list) ? list : [];
       internalStatus = st;
@@ -200,7 +183,7 @@
     internalBusy = true;
     internalError = "";
     try {
-      const caStatus = await call<LocalCaStatus>("init_local_ca", undefined, "POST", "/api/local-domains/ca/init");
+      const caStatus = await localDomainsApi.initCa();
       if (internalStatus) {
         internalStatus = { ...internalStatus, caStatus };
       } else {
@@ -223,7 +206,7 @@
     internalBusy = true;
     internalError = "";
     try {
-      const caStatus = await call<LocalCaStatus>("install_local_ca", undefined, "POST", "/api/local-domains/ca/install");
+      const caStatus = await localDomainsApi.installCa();
       if (internalStatus) {
         internalStatus = { ...internalStatus, caStatus };
       } else {
@@ -245,7 +228,7 @@
     internalBusy = true;
     internalError = "";
     try {
-      const caStatus = await call<LocalCaStatus>("uninstall_local_ca", undefined, "POST", "/api/local-domains/ca/uninstall");
+      const caStatus = await localDomainsApi.uninstallCa();
       if (internalStatus) {
         internalStatus = { ...internalStatus, caStatus };
       } else {

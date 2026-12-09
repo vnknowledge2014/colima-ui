@@ -1,98 +1,157 @@
-import { call, getApiToken, resolveApiBase } from "./client";
+import { gapOp, gapSubscribe } from "./gapClient";
 
 // ===== Kubernetes API =====
 
 export const k8sApi = {
   check: () =>
-    call<string>("k8s_check", undefined, "GET", "/api/k8s/check"),
+    gapOp<string>("query", "k8sCheck"),
   namespaces: () =>
-    call<string>("k8s_namespaces", undefined, "GET", "/api/k8s/namespaces"),
+    gapOp<string>("query", "k8sNamespaces"),
   pods: (namespace = "all") =>
-    call<string>("k8s_pods", { namespace }, "GET", "/api/k8s/pods", { namespace }),
+    gapOp<string>("query", "k8sPods", { namespace }),
   services: (namespace = "all") =>
-    call<string>("k8s_services", { namespace }, "GET", "/api/k8s/services", { namespace }),
+    gapOp<string>("query", "k8sServices", { namespace }),
   deployments: (namespace = "all") =>
-    call<string>("k8s_deployments", { namespace }, "GET", "/api/k8s/deployments", { namespace }),
+    gapOp<string>("query", "k8sDeployments", { namespace }),
   podLogs: (namespace: string, pod: string, lines = 200) =>
-    call<string>("k8s_pod_logs", { namespace, pod, lines }, "GET", "/api/k8s/pods/logs", { namespace, pod, lines: String(lines) }),
+    gapOp<string>("query", "k8sPodLogs", { namespace, pod, lines }),
   deletePod: (namespace: string, pod: string) =>
-    call<string>("k8s_delete_pod", { namespace, pod }, "POST", "/api/k8s/pods/delete", undefined, { namespace, pod }),
+    gapOp<string>("mutation", "k8sDeletePod", { namespace, pod }),
   describe: (namespace: string, resourceType: string, name: string) =>
-    call<string>("k8s_describe", { namespace, resourceType, name }, "GET", "/api/k8s/describe", { namespace, resourceType, name }),
+    gapOp<string>("query", "k8sDescribe", { namespace, resourceType, name }),
   scale: (namespace: string, deployment: string, replicas: number) =>
-    call<string>("k8s_scale", { namespace, deployment, replicas }, "POST", "/api/k8s/scale", undefined, { namespace, deployment, replicas }),
+    gapOp<string>("mutation", "k8sScale", { namespace, deployment, replicas }),
   nodes: () =>
-    call<string>("k8s_nodes", undefined, "GET", "/api/k8s/nodes"),
+    gapOp<string>("query", "k8sNodes"),
   events: (namespace = "all") =>
-    call<string>("k8s_events", { namespace }, "GET", "/api/k8s/events", { namespace }),
-  // Phase 1: New endpoints
+    gapOp<string>("query", "k8sEvents", { namespace }),
+  // Phase 1
   resources: (resource: string, namespace = "all") =>
-    call<string>("k8s_resources", { resource, namespace }, "GET", "/api/k8s/resources", { resource, namespace }),
+    gapOp<string>("query", "k8sResources", { resource, namespace }),
   deleteResource: (resourceType: string, namespace: string, name: string) =>
-    call<string>("k8s_delete_resource", { resourceType, namespace, name }, "POST", "/api/k8s/resources/delete", undefined, { resourceType, namespace, name }),
+    gapOp<string>("mutation", "k8sDeleteResource", { resourceType, namespace, name }),
   restart: (resourceType: string, namespace: string, name: string) =>
-    call<string>("k8s_restart", { resourceType, namespace, name }, "POST", "/api/k8s/resources/restart", undefined, { resourceType, namespace, name }),
+    gapOp<string>("mutation", "k8sRestart", { resourceType, namespace, name }),
   yaml: (resourceType: string, namespace: string, name: string) =>
-    call<string>("k8s_yaml", { resourceType, namespace, name }, "GET", "/api/k8s/resources/yaml", { resourceType, namespace, name }),
+    gapOp<string>("query", "k8sYaml", { resourceType, namespace, name }),
   nodesJson: () =>
-    call<string>("k8s_nodes_json", undefined, "GET", "/api/k8s/nodes/json"),
+    gapOp<string>("query", "k8sNodesJson"),
   eventsJson: (namespace = "all") =>
-    call<string>("k8s_events_json", { namespace }, "GET", "/api/k8s/events/json", { namespace }),
+    gapOp<string>("query", "k8sEventsJson", { namespace }),
   contexts: () =>
-    call<string>("k8s_contexts", undefined, "GET", "/api/k8s/contexts"),
+    gapOp<string>("query", "k8sContexts"),
   currentContext: () =>
-    call<string>("k8s_current_context", undefined, "GET", "/api/k8s/contexts/current"),
+    gapOp<string>("query", "k8sCurrentContext"),
   setContext: (context: string) =>
-    call<string>("k8s_set_context", { context }, "POST", "/api/k8s/contexts/set", undefined, { context }),
+    gapOp<string>("mutation", "k8sSetContext", { context }),
   // Phase 2
   apply: (yaml: string, namespace = "") =>
-    call<string>("k8s_apply", { yaml, namespace }, "POST", "/api/k8s/apply", undefined, { yaml, namespace }),
-  portForwardStart: (namespace: string, name: string, localPort: number, remotePort: number, resourceType = "pod") =>
-    call<string>("k8s_pf_start", { namespace, name, localPort, remotePort, resourceType }, "POST", "/api/k8s/port-forward/start", undefined, { namespace, name, localPort, remotePort, resourceType }),
+    gapOp<string>("mutation", "k8sApply", { yaml, namespace }),
+  portForwardStart: (
+    namespace: string,
+    name: string,
+    localPort: number,
+    remotePort: number,
+    resourceType = "pod",
+  ) =>
+    gapOp<string>("mutation", "k8sPfStart", {
+      namespace,
+      name,
+      localPort,
+      remotePort,
+      resourceType,
+    }),
   portForwardStop: (localPort: number) =>
-    call<string>("k8s_pf_stop", { localPort }, "POST", "/api/k8s/port-forward/stop", undefined, { localPort }),
+    gapOp<string>("mutation", "k8sPfStop", { localPort }),
   portForwardList: () =>
-    call<string>("k8s_pf_list", undefined, "GET", "/api/k8s/port-forward/list"),
+    gapOp<string>("query", "k8sPfList"),
   exec: (namespace: string, pod: string, container = "") =>
-    call<string>("k8s_exec", { namespace, pod, container }, "POST", "/api/k8s/exec", undefined, { namespace, pod, container }),
+    gapOp<string>("mutation", "k8sExec", { namespace, pod, container }),
   podContainers: (namespace: string, pod: string) =>
-    call<string>("k8s_pod_containers", { namespace, pod }, "GET", "/api/k8s/pods/containers", { namespace, pod }),
-  containerLogs: (namespace: string, pod: string, container = "", lines = 200, previous = false) =>
-    call<string>("k8s_container_logs", { namespace, pod, container, lines, previous }, "GET", "/api/k8s/pods/container-logs", { namespace, pod, container, lines: String(lines), previous: String(previous) }),
+    gapOp<string>("query", "k8sPodContainers", { namespace, pod }),
+  containerLogs: (
+    namespace: string,
+    pod: string,
+    container = "",
+    lines = 200,
+    previous = false,
+  ) =>
+    gapOp<string>("query", "k8sContainerLogs", {
+      namespace,
+      pod,
+      container,
+      lines,
+      previous,
+    }),
   nodeAction: (name: string, action: string) =>
-    call<string>("k8s_node_action", { name, action }, "POST", "/api/k8s/nodes/action", undefined, { name, action }),
+    gapOp<string>("mutation", "k8sNodeAction", { name, action }),
   // Phase 3
-  genericScale: (resourceType: string, namespace: string, name: string, replicas: number) =>
-    call<string>("k8s_generic_scale", { resourceType, namespace, name, replicas }, "POST", "/api/k8s/scale-generic", undefined, { resourceType, namespace, name, replicas }),
+  genericScale: (
+    resourceType: string,
+    namespace: string,
+    name: string,
+    replicas: number,
+  ) =>
+    gapOp<string>("mutation", "k8sGenericScale", {
+      resourceType,
+      namespace,
+      name,
+      replicas,
+    }),
   clusterHealth: () =>
-    call<string>("k8s_cluster_health", undefined, "GET", "/api/k8s/cluster-health"),
+    gapOp<string>("query", "k8sClusterHealth"),
   // CRDs
   crds: () =>
-    call<string>("k8s_crds", undefined, "GET", "/api/k8s/crds"),
+    gapOp<string>("query", "k8sCrds"),
   crdResources: (resource: string, namespace = "all") =>
-    call<string>("k8s_crd_resources", { resource, namespace }, "GET", "/api/k8s/crds/resources", { resource, namespace }),
-  // Log streaming — returns URL for EventSource (SSE)
-  // Async because the server may bind a fallback port — see resolveApiBase().
-  logStreamUrl: async (namespace: string, pod: string, container = "", tail = 50) => {
-    const [base, token] = await Promise.all([resolveApiBase(), getApiToken()]);
-    const params = new URLSearchParams({ namespace, pod, tail: String(tail) });
-    if (container) params.set("container", container);
-    if (token) params.set("token", token);
-    return `${base}/api/k8s/pods/logs/stream?${params}`;
-  },
+    gapOp<string>("query", "k8sCrdResources", { resource, namespace }),
+  /**
+   * Stream live pod log lines over GraphQL SSE (`POST /graphql/stream`).
+   * Returns a teardown function that aborts the underlying stream immediately.
+   */
+  streamPodLogs: (
+    namespace: string,
+    pod: string,
+    container = "",
+    tail = 50,
+    handlers: {
+      onLine: (line: string) => void;
+      onError?: (err: unknown) => void;
+      onComplete?: () => void;
+    },
+  ): (() => void) =>
+    gapSubscribe<{ topic?: string; data?: { line?: string } }>({
+      query: `subscription K8sPodLogs($namespace: String!, $pod: String!, $container: String, $tail: Int) {
+  k8sPodLogStream(namespace: $namespace, pod: $pod, container: $container, tail: $tail) {
+    topic
+    data
+  }
+}`,
+      operationName: "K8sPodLogs",
+      variables: { namespace, pod, container: container || null, tail },
+      field: "k8sPodLogStream",
+      reconnect: false,
+      onEvent: (ev) => {
+        const line = ev?.data?.line;
+        if (typeof line === "string") {
+          handlers.onLine(line);
+        }
+      },
+      onError: handlers.onError,
+      onComplete: handlers.onComplete,
+    }),
   // Benchmark
   benchmark: (url: string, concurrency = 5, requests = 50, method = "GET") =>
-    call<string>("k8s_benchmark", { url, concurrency, requests, method }, "POST", "/api/k8s/benchmark", undefined, { url, concurrency, requests, method }),
+    gapOp<string>("query", "k8sBenchmark", { url, concurrency, requests, method }),
 };
-
 
 // ===== Kind API =====
 
 export const kindApi = {
   list: () =>
-    call<string>("kind_list", undefined, "GET", "/api/kind"),
+    gapOp<string>("query", "kindList"),
   create: (name: string, image = "") =>
-    call<string>("kind_create", { name, image }, "POST", "/api/kind/create", undefined, { name, image }),
+    gapOp<string>("mutation", "kindCreate", { name, image }),
   delete: (name: string) =>
-    call<string>("kind_delete", { name }, "POST", "/api/kind/delete", undefined, { name }),
+    gapOp<string>("mutation", "kindDelete", { name }),
 };

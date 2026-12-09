@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 export type ExternalEngineKind =
   | "docker_desktop"
@@ -57,22 +57,13 @@ export interface MigrationReport {
 
 export const migrationApi = {
   detectEngines: () =>
-    call<DetectedEngine[]>("detect_external_engines", undefined, "GET", "/api/migration/engines"),
+    gapOp<DetectedEngine[]>("query", "migrationEngines"),
   inspectSource: (socketPath: string) =>
-    call<MigrationInventory>(
-      "inspect_engine_migration_source",
-      { socketPath },
-      "GET",
-      "/api/migration/inspect",
-      { socketPath },
-    ),
+    gapOp<MigrationInventory>("query", "migrationInspect", { socketPath }),
   execute: (plan: MigrationPlan) =>
-    call<MigrationReport>(
-      "migrate_from_external_engine",
-      { plan },
-      "POST",
-      "/api/migration/execute",
-      undefined,
-      plan,
+    gapOp<MigrationReport>(
+      "mutation",
+      "migrationExecute",
+      plan as unknown as Record<string, unknown>,
     ),
 };

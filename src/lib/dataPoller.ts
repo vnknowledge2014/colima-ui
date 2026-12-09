@@ -1,5 +1,4 @@
-import { colimaApi, dockerApi, volumesApi, networksApi, sysMethods, getApiToken, type ColimaInstance, type SystemInfo } from "./api";
-import { resolveApiBase } from "./api/client";
+import { colimaApi, dockerApi, volumesApi, networksApi, sysMethods, gapSubscribe, type ColimaInstance, type SystemInfo } from "./api";
 import { loadCapabilities } from "../store/capabilities.svelte";
 import { normalizeContainer, normalizeImage } from "./normalizers";
 import { dockerState, resourceState, dashboardState, isEventCooldownActive, uiState, isValidPage } from "../store.svelte";
@@ -14,14 +13,8 @@ let _refetchRetryCount = 0;
 const MAX_REFETCH_RETRIES = 10;
 let stopPolling: (() => void) | null = null;
 let refetchRetryTimeout: ReturnType<typeof setTimeout> | null = null;
-// Module-level, not inside the browser-mode branch: the teardown returned by
-// startDataPoller() lives outside that branch and has to be able to close it.
-let currentEventSource: EventSource | null = null;
-// A refetch already in flight when teardown runs would otherwise schedule its
-// retry after the timeout was cleared, and keep polling a dead context.
 let disposed = false;
 let stopSysPoll: (() => void) | null = null;
-let sseRetryTimeout: ReturnType<typeof setTimeout> | null = null;
 let activeUnlisteners: (() => void)[] = [];
 
 function trackUnlisten(promise: Promise<() => void>) {
@@ -244,83 +237,81 @@ export function startDataPoller() {
       );
     }).catch(() => {});
   } else {
-    let sseRetryDelay = 2000;
-
-    async function connectSSE() {
-      // A reconnect must not leave the previous socket open: Chrome caps a
-      // single origin at 6 concurrent connections, after which every request
-      // to 127.0.0.1:11420 blocks — including the plain HTTP polling fallback.
-      if (currentEventSource) {
-        currentEventSource.close();
-        currentEventSource = null;
+    const startFallbackPolling = () => {
+      if (!stopPolling && !disposed) {
+        stopPolling = setVisibleInterval(() => {
+          refreshManual();
+          refetchAllResources();
+        }, 5000);
       }
-      if (disposed) return;
+    };
+    const stopFallbackPolling = () => {
+      if (stopPolling) {
+        stopPolling();
+        stopPolling = null;
+      }
+    };
 
-      // Re-read the token on every attempt rather than capturing it once.
-      // Browser mode receives it from a URL fragment, so the very first attempt
-      // can legitimately run before one is available; a captured empty string
-      // would then be retried forever against an endpoint that always 401s.
-      const token = await getApiToken();
-
-      // Must use the resolved base: the server falls back to 11421-11429 when
-      // the default port is taken, and an EventSource pointed at the wrong port
-      // fails silently — the UI would just stop updating.
-      const base = await resolveApiBase();
-      const sseUrl = token ? `${base}/api/events?token=${token}` : `${base}/api/events`;
-      // Re-checked after the awaits above: a teardown during token/base
-      // resolution would otherwise open a socket nobody is left to close.
-      if (disposed) return;
-      const es = new EventSource(sseUrl);
-      currentEventSource = es;
-      es.addEventListener("instances-update", (e: MessageEvent) => {
-        try {
-          const data = JSON.parse(e.data) as { instances?: ColimaInstance[] };
-          if (data.instances) dashboardState.colimaInstances = data.instances;
+    const unsubInstances = gapSubscribe<{ topic?: string; data?: unknown }>({
+      query: `subscription InstanceEventsStream($topics: [String!]) {
+  instanceEvents(topics: $topics) {
+    topic
+    data
+  }
+}`,
+      operationName: "InstanceEventsStream",
+      variables: { topics: ["instances-update"] },
+      field: "instanceEvents",
+      onOpen: stopFallbackPolling,
+      onError: startFallbackPolling,
+      onEvent: (ev) => {
+        if (ev?.topic === "instances-update" && ev.data && typeof ev.data === "object") {
+          const payload = ev.data as { instances?: ColimaInstance[] };
+          if (payload.instances) dashboardState.colimaInstances = payload.instances;
           dashboardState.instancesLoaded = true;
           loadCapabilities();
-        } catch {
-          // A malformed SSE frame is ignored; the next update will retry.
         }
-      });
-      es.addEventListener("docker-state-updated", (e: MessageEvent) => {
-        try {
-          handleDockerStateUpdated(JSON.parse(e.data) as { containers?: unknown[]; images?: unknown[] });
-        } catch {
-          // A malformed SSE frame is ignored; the next update will retry.
-        }
-      });
-      es.addEventListener("docker-connection-lost", handleConnectionLost);
-      es.addEventListener("docker-reconnected", refetchAllResources);
-      es.addEventListener("docker-unsupported-runtime", (e: MessageEvent) => {
-        try {
-          showUnsupportedRuntimeToast(JSON.parse(e.data) as { runtime?: string; profiles?: string[] });
-        } catch {
-          // A malformed SSE frame is ignored; the next update will retry.
-        }
-      });
-      es.onopen = () => {
-        sseRetryDelay = 2000;
-        if (stopPolling) {
-          stopPolling();
-          stopPolling = null;
-        }
-      };
-      es.onerror = () => {
-        es.close();
-        if (!stopPolling) {
-          stopPolling = setVisibleInterval(() => {
-            refreshManual();
-            refetchAllResources();
-          }, 5000);
-        }
-        sseRetryTimeout = setTimeout(() => {
-          connectSSE();
-        }, sseRetryDelay);
-        sseRetryDelay = Math.min(sseRetryDelay * 2, 30000);
-      };
-    }
+      },
+    });
 
-    connectSSE();
+    const unsubDocker = gapSubscribe<{ topic?: string; data?: unknown }>({
+      query: `subscription DockerEventsStream($topics: [String!]) {
+  dockerEvents(topics: $topics) {
+    topic
+    data
+  }
+}`,
+      operationName: "DockerEventsStream",
+      variables: {
+        topics: [
+          "docker-state-updated",
+          "docker-connection-lost",
+          "docker-reconnected",
+          "docker-unsupported-runtime",
+        ],
+      },
+      field: "dockerEvents",
+      onOpen: stopFallbackPolling,
+      onError: startFallbackPolling,
+      onEvent: (ev) => {
+        if (!ev?.topic) return;
+        if (ev.topic === "docker-state-updated" && ev.data && typeof ev.data === "object") {
+          handleDockerStateUpdated(ev.data as { containers?: unknown[]; images?: unknown[] });
+        } else if (ev.topic === "docker-connection-lost") {
+          handleConnectionLost();
+        } else if (ev.topic === "docker-reconnected") {
+          refetchAllResources();
+        } else if (
+          ev.topic === "docker-unsupported-runtime" &&
+          ev.data &&
+          typeof ev.data === "object"
+        ) {
+          showUnsupportedRuntimeToast(ev.data as { runtime?: string; profiles?: string[] });
+        }
+      },
+    });
+
+    activeUnlisteners.push(unsubInstances, unsubDocker);
   }
 
   return stopDataPoller;
@@ -331,15 +322,9 @@ export function stopDataPoller() {
   if (stopSysPoll) { stopSysPoll(); stopSysPoll = null; }
   if (stopPolling) { stopPolling(); stopPolling = null; }
   if (refetchRetryTimeout) { clearTimeout(refetchRetryTimeout); refetchRetryTimeout = null; }
-  if (sseRetryTimeout) { clearTimeout(sseRetryTimeout); sseRetryTimeout = null; }
   const registered = activeUnlisteners;
   activeUnlisteners = [];
   for (const fn of registered) {
     fn();
-  }
-  // close() does not fire onerror, so no reconnect is woken by the teardown.
-  if (currentEventSource) {
-    currentEventSource.close();
-    currentEventSource = null;
   }
 }

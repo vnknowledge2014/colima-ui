@@ -106,6 +106,7 @@ pub fn interval_ms() -> u64 {
     INTERVAL_MS.load(Ordering::Relaxed)
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn set_metrics_interval(ms: u64) -> Result<u64, crate::error::ColimaError> {
     set_interval_ms(ms);

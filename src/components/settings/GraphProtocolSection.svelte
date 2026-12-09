@@ -14,12 +14,20 @@
 
   const quickEndpoints = $derived([
     {
-      path: "/mcp/gap",
-      url: status?.endpoints?.mcpGap ?? "http://127.0.0.1:11420/mcp/gap",
+      path: "/mcp",
+      url: status?.endpoints?.mcp ?? "http://127.0.0.1:11420/mcp",
     },
     {
       path: "/graphql",
       url: status?.endpoints?.graphql ?? "http://127.0.0.1:11420/graphql",
+    },
+    {
+      path: "/graphql/stream",
+      url: status?.endpoints?.graphqlStream ?? "http://127.0.0.1:11420/graphql/stream",
+    },
+    {
+      path: "/a2a",
+      url: status?.endpoints?.a2a ?? "http://127.0.0.1:11420/a2a",
     },
     {
       path: "/ag-ui",
@@ -73,11 +81,11 @@
 </script>
 
 <SettingsSection
-  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.2.4)" })}
+  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.2.6)" })}
   icon="Network"
   description={t("gap.section_desc", {
     default:
-      "Post-quantum verified GraphQL, MCP (2026-07-28), AG-UI v1.0, and A2A v1.0 gateway over your local Colima runtime.",
+      "Post-quantum verified GraphQL, SSE Subscriptions, MCP (2026-07-28), AG-UI v1.0, and Dual-Mode A2A v1.0 gateway over your local Colima runtime.",
   })}
 >
   <div class="gap-section-body">

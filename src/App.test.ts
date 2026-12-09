@@ -10,32 +10,41 @@ vi.mock("./lib/api/client", () => ({
   API_BASE: "http://127.0.0.1:11420",
   isTauri: () => false,
   resolveApiBase: () => Promise.resolve("http://127.0.0.1:11420"),
-  call: (cmd: string) => {
-    switch (cmd) {
-      case "get_colima_config":
+  getApiToken: () => Promise.resolve("test-token"),
+  invokeThinShell: () => Promise.resolve(null),
+}));
+
+vi.mock("./lib/api/gapClient", () => ({
+  gapOp: (_kind: string, op: string) => {
+    switch (op) {
+      case "colimaConfig":
         return Promise.resolve({
           profile: "default",
           values: { cpu: 4, memory: 8, disk: 60, runtime: "docker", vmType: "vz", mountType: "virtiofs" },
           mtime: 1,
         });
-      case "get_host_specs":
-        return Promise.resolve({ cpus: 8, memory_gb: 16 });
-      case "telemetry_consent":
+      case "hostSpecs":
+        return Promise.resolve({ cpu_cores: 8, memory_gib: 16 });
+      case "telemetryConsent":
         return Promise.resolve("declined");
-      case "telemetry_preview":
-      case "self_heal_list_rules":
-      case "self_heal_log":
-      case "get_all_memories":
-      case "ai_list_models":
+      case "telemetryPreview":
+      case "selfHealRules":
+      case "selfHealLog":
+      case "kbMemoriesAll":
+      case "aiModels":
         return Promise.resolve([]);
-      case "self_heal_enabled":
+      case "selfHealEnabled":
         return Promise.resolve(false);
-      case "get_all_settings":
+      case "allSettings":
         return Promise.resolve({});
       default:
         return Promise.resolve(null);
     }
   },
+  gapExecute: () => Promise.resolve({ data: null, errors: [] }),
+  gapDecide: () => Promise.resolve({ status: "UNAVAILABLE", model: "", router: "s1", inputTokens: 0, outputTokens: 0, answers: [] }),
+  gapSubscribe: () => () => {},
+  sha256Hex: () => Promise.resolve("0".repeat(64)),
 }));
 
 import Sidebar from "./components/Sidebar.svelte";

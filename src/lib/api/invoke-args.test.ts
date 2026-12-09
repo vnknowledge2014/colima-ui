@@ -25,8 +25,8 @@ const modules = import.meta.glob("./*.ts", {
   eager: true,
 }) as Record<string, string>;
 
-/** `call<T>("cmd", {` — the opening of the second argument. */
-const CALL_WITH_ARGS = /call<[^>]*>\(\s*"([a-z0-9_]+)"\s*,\s*\{/g;
+/** `invokeThinShell<T>("cmd", {` or `invoke("cmd", {` — camelCase IPC check. */
+const CALL_WITH_ARGS = /(?:invokeThinShell<[^>]*>|invoke(?:<[^>]*>)?)\(\s*"([a-z0-9_]+)"\s*,\s*\{/g;
 
 /**
  * Read the object that starts at `open`, tracking brace depth.
@@ -104,8 +104,7 @@ describe("Tauri invoke arguments", () => {
     for (const [path, source] of sources) {
       for (const match of source.matchAll(CALL_WITH_ARGS)) {
         const command = match[1];
-        // The match ends on the `{`, which is where the object begins.
-        const open = match.index + match[0].length - 1;
+        const open = (match.index ?? 0) + match[0].length - 1;
         for (const key of topLevelKeys(source, open)) {
           if (key.includes("_")) offenders.push(`${path}: ${command} → ${key}`);
         }

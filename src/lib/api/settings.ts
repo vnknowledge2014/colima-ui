@@ -1,12 +1,12 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 // ===== Settings API =====
 
 export const settingsApi = {
   getAll: () =>
-    call<Record<string, string>>("get_all_settings", undefined, "GET", "/api/settings"),
+    gapOp<Record<string, string>>("query", "allSettings"),
   get: (key: string) =>
-    call<string | null>("get_setting", { key }, "GET", "/api/settings", { key }),
+    gapOp<string | null>("query", "setting", { key }),
   set: (key: string, value: string) =>
-    call<string>("set_setting", { key, value }, "POST", "/api/settings", undefined, { key, value }),
+    gapOp<string>("mutation", "setSetting", { key, value }),
 };

@@ -68,6 +68,7 @@ pub async fn telemetry_set_consent(granted: bool) -> Result<(), crate::error::Co
 }
 
 /// The exact events that would be sent, so the user can inspect them first.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn telemetry_preview() -> Vec<TelemetryEvent> {
     buffered()
@@ -108,38 +109,6 @@ pub async fn telemetry_pro_gate_reached(capability: events::GatedCapability) {
 #[tauri::command]
 pub async fn telemetry_checkout_opened() {
     record(events::TelemetryEvent::CheckoutOpened).await;
-}
-
-// ===== REST equivalents for browser mode =====
-
-use axum::http::StatusCode;
-use axum::response::Json;
-use crate::api_server::{err, ok, ApiResponse};
-
-pub async fn api_telemetry_consent() -> (StatusCode, Json<ApiResponse<consent::Consent>>) {
-    ok(consent::current().await)
-}
-
-pub async fn api_telemetry_should_prompt() -> (StatusCode, Json<ApiResponse<bool>>) {
-    ok(consent::current().await.should_prompt())
-}
-
-#[derive(serde::Deserialize)]
-pub struct SetConsentBody {
-    pub granted: bool,
-}
-
-pub async fn api_telemetry_set_consent(
-    Json(body): Json<SetConsentBody>,
-) -> (StatusCode, Json<ApiResponse<String>>) {
-    match consent::set(if body.granted { consent::Consent::Granted } else { consent::Consent::Declined }).await {
-        Ok(()) => ok("saved".to_string()),
-        Err(e) => err(e.to_string()),
-    }
-}
-
-pub async fn api_telemetry_preview() -> (StatusCode, Json<ApiResponse<Vec<TelemetryEvent>>>) {
-    ok(buffered())
 }
 
 #[cfg(test)]

@@ -23,15 +23,16 @@ pub fn db_path() -> std::path::PathBuf {
     crate::path_util::app_data_dir().join("knowledge.db")
 }
 
-/// Initialize the knowledge bank — called once from lib.rs setup()
+/// Initialize the knowledge bank — called once from lib.rs setup() or on demand.
 pub fn init_knowledge_bank() {
-    let db_path = db_path();
-    if let Some(dir) = db_path.parent() {
-        let _ = crate::path_util::ensure_private_dir(dir);
-    }
+    DB.get_or_init(|| {
+        let db_path = db_path();
+        if let Some(dir) = db_path.parent() {
+            let _ = crate::path_util::ensure_private_dir(dir);
+        }
 
-    let conn = Connection::open(&db_path).expect("Failed to open knowledge.db");
-    crate::path_util::set_private_file_permissions(&db_path);
+        let conn = Connection::open(&db_path).expect("Failed to open knowledge.db");
+        crate::path_util::set_private_file_permissions(&db_path);
 
     // Create tables
     conn.execute_batch(
@@ -209,8 +210,8 @@ pub fn init_knowledge_bank() {
     // is a no-op until an app update ships new content.
     super::kb_articles::seed(&conn);
 
-    DB.set(Mutex::new(conn))
-        .expect("Knowledge bank already initialized");
+    Mutex::new(conn)
+    });
 }
 
 /// Attach existing chat messages to a conversation.
@@ -1018,6 +1019,7 @@ pub async fn set_setting(key: String, value: String) -> Result<String, crate::er
     .map_err(crate::error::ColimaError::from)
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn get_all_settings() -> Result<std::collections::HashMap<String, String>, String> {
     let conn = db().lock().map_err(|e| format!("DB lock: {}", e))?;
@@ -1052,6 +1054,7 @@ pub async fn get_preset(id: String) -> Result<Option<String>, crate::error::Coli
     .await.map_err(|e: String| crate::error::ColimaError::from(e))
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn get_all_presets() -> Result<std::collections::HashMap<String, String>, String> {
     let conn = db().lock().map_err(|e| format!("DB lock: {}", e))?;

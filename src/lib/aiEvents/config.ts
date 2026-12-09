@@ -1,7 +1,6 @@
 import { runSandboxed } from "./shell";
 import { EventHandler } from "./types";
-import { modelsApi, settingsApi } from "../api";
-import { call } from "../api/client";
+import { gapOp, modelsApi, settingsApi } from "../api";
 import { getActiveProvider } from "../aiProviderConfig";
 import { setAppSetting } from "../settingsStore.svelte";
 import { applyUiNavigatePayload } from "../uiBridge";
@@ -109,7 +108,7 @@ export const configRegistry: Record<string, EventHandler> = {
     category: "SAFE",
     description: "List all saved custom presets",
     handler: async () => {
-      const presets = await call<Record<string, string>>("get_all_presets", undefined, "GET", "/api/presets");
+      const presets = await gapOp<Record<string, string>>("query", "allPresets");
       return JSON.stringify(presets, null, 2);
     }
   },
@@ -119,14 +118,10 @@ export const configRegistry: Record<string, EventHandler> = {
     handler: async (p) => {
       if (!p?.id) return "Error: Missing preset id";
       const configJson = JSON.stringify(p);
-      await call<string>(
-        "save_preset",
-        { id: p.id, configJson },
-        "POST",
-        "/api/presets",
-        undefined,
-        { id: p.id, config_json: configJson, configJson }
-      );
+      await gapOp<string>("mutation", "savePreset", {
+        id: p.id,
+        configJson,
+      });
       return `Preset '${p.id}' saved successfully.`;
     }
   },
@@ -135,14 +130,7 @@ export const configRegistry: Record<string, EventHandler> = {
     description: "Delete a custom instance preset",
     handler: async (p) => {
       if (!p?.id) return "Error: Missing preset id";
-      await call<string>(
-        "delete_preset",
-        { id: p.id },
-        "POST",
-        "/api/presets/delete",
-        undefined,
-        { id: p.id }
-      );
+      await gapOp<string>("mutation", "deletePreset", { id: p.id });
       return `Preset '${p.id}' deleted successfully.`;
     }
   },

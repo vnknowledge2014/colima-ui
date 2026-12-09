@@ -214,6 +214,7 @@ fn db_err(e: rusqlite::Error) -> ColimaError {
 }
 
 /// Every article for a locale, ordered as the Help sidebar shows them.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn kb_list_articles(locale: String) -> Result<Vec<ArticleSummary>, ColimaError> {
     let locale = resolve_locale(&locale).to_string();
@@ -250,6 +251,7 @@ pub async fn kb_list_articles(locale: String) -> Result<Vec<ArticleSummary>, Col
 
 /// One article, falling back to English when the requested locale has no
 /// translation of it.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn kb_get_article(slug: String, locale: String) -> Result<Article, ColimaError> {
     let requested = resolve_locale(&locale).to_string();
@@ -291,6 +293,7 @@ pub async fn kb_get_article(slug: String, locale: String) -> Result<Article, Col
 }
 
 /// Full-text search within one locale.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn kb_search_articles(
     query: String,

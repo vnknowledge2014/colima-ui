@@ -19,6 +19,11 @@ pub fn global_app_handle() -> Option<&'static AppHandle> {
     GLOBAL_APP_HANDLE.get()
 }
 
+/// Access the shared `DockerState` handle when initialized by the Desktop runtime.
+pub fn global_docker_state() -> Option<Arc<RwLock<DockerState>>> {
+    GLOBAL_DOCKER_STATE.get().cloned()
+}
+
 /// Centralized lifecycle helper called when an instance is stopping or being deleted.
 /// Suppresses watcher reconnection, clears Docker caches, invalidates socket probe cache,
 /// and broadcasts connection-lost and empty state events over both SSE and Tauri IPC.

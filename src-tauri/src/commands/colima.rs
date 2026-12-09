@@ -393,61 +393,61 @@ pub async fn delete_instance_cli(profile: String, force: bool) -> Result<String,
     .map_err(|e| crate::error::ColimaError::internal(format!("Task join error: {}", e)))?
 }
 
-/// Stop a Colima instance
-#[tauri::command]
-pub async fn stop_instance(     app: tauri::AppHandle,     docker_state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,     profile: String,     force: bool, ) -> Result<String, crate::error::ColimaError> {
-    crate::validation::ensure_valid_profile(&profile).map_err(crate::error::ColimaError::validation)?;
+/// Stateless inner helper for stopping a Colima instance (clears shared Bollard state & notifies bus).
+pub async fn stop_instance_inner(
+    profile: String,
+    force: bool,
+) -> Result<String, crate::error::ColimaError> {
+    crate::validation::ensure_valid_profile(&profile)
+        .map_err(crate::error::ColimaError::validation)?;
     crate::docker_state::notify_instance_stopping(&profile);
-    // The block below takes ownership, so what the record needs is kept here.
     let logged_profile = profile.clone();
     let result = async move {
-    // Proactively clear Docker state BEFORE stopping — user may navigate to Docker
-    // tabs while colima stop is still running (fire-and-forget pattern in the UI).
-    // If we clear after, Bollard queries succeed during the shutdown window.
-    {
-        let mut lock = docker_state.write().await;
-        lock.docker = None;
-        lock.containers_cache = vec![];
-        lock.images_cache = vec![];
-        lock.suppressed = true;
-    }
-    use tauri::Emitter;
-    let _ = app.emit("docker-connection-lost", serde_json::json!({}));
-    let _ = app.emit("docker-state-updated", serde_json::json!({
-        "containers": [],
-        "images": []
-    }));
-
-    // `colima stop` blocks for 30-60s — run on thread pool to avoid starving tokio
-    tokio::task::spawn_blocking(move || {
-        let mut args = vec!["stop".to_string()];
-
-        if profile != "default" && !profile.is_empty() {
-            args.push("--profile".to_string());
-            args.push(profile.clone());
+        if let Some(docker_state) = crate::docker_state::global_docker_state() {
+            let mut lock = docker_state.write().await;
+            lock.docker = None;
+            lock.containers_cache = vec![];
+            lock.images_cache = vec![];
+            lock.suppressed = true;
         }
+        crate::sse::emit_all("docker-connection-lost", &serde_json::json!({}));
+        crate::sse::emit_all(
+            "docker-state-updated",
+            &serde_json::json!({
+                "containers": [],
+                "images": []
+            }),
+        );
 
-        if force {
-            args.push("--force".to_string());
-        }
+        tokio::task::spawn_blocking(move || {
+            let mut args = vec!["stop".to_string()];
 
-        let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        let output = colima_cmd()
-            .args(&args_ref)
-            .output()
-            .map_err(|e| format!("Failed to stop colima: {}", e))?;
+            if profile != "default" && !profile.is_empty() {
+                args.push("--profile".to_string());
+                args.push(profile.clone());
+            }
 
-        if !output.status.success() {
-            return Err(format!(
-                "colima stop failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
+            if force {
+                args.push("--force".to_string());
+            }
 
-        Ok(format!("Instance '{}' stopped", profile))
-    })
-    .await
-    .map_err(|e| format!("Task join error: {}", e))?
+            let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+            let output = colima_cmd()
+                .args(&args_ref)
+                .output()
+                .map_err(|e| format!("Failed to stop colima: {}", e))?;
+
+            if !output.status.success() {
+                return Err(format!(
+                    "colima stop failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+
+            Ok(format!("Instance '{}' stopped", profile))
+        })
+        .await
+        .map_err(|e| format!("Task join error: {}", e))?
     }
     .await;
 
@@ -464,58 +464,73 @@ pub async fn stop_instance(     app: tauri::AppHandle,     docker_state: tauri::
     result.map_err(|e: String| crate::error::ColimaError::from(e))
 }
 
-/// Delete a Colima instance
+/// Stop a Colima instance
 #[tauri::command]
-pub async fn delete_instance(     app: tauri::AppHandle,     docker_state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,     profile: String,     force: bool, ) -> Result<String, crate::error::ColimaError> {
-    crate::validation::ensure_valid_profile(&profile).map_err(crate::error::ColimaError::validation)?;
+pub async fn stop_instance(
+    app: tauri::AppHandle,
+    docker_state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,
+    profile: String,
+    force: bool,
+) -> Result<String, crate::error::ColimaError> {
+    let _ = (&app, &docker_state);
+    stop_instance_inner(profile, force).await
+}
+
+/// Stateless inner helper for deleting a Colima instance.
+pub async fn delete_instance_inner(
+    profile: String,
+    force: bool,
+) -> Result<String, crate::error::ColimaError> {
+    crate::validation::ensure_valid_profile(&profile)
+        .map_err(crate::error::ColimaError::validation)?;
     crate::docker_state::notify_instance_stopping(&profile);
-    // The block below takes ownership, so what the record needs is kept here.
     let logged_profile = profile.clone();
     let result = async move {
-    {
-        let mut lock = docker_state.write().await;
-        lock.docker = None;
-        lock.containers_cache = vec![];
-        lock.images_cache = vec![];
-        lock.suppressed = true;
-    }
-    use tauri::Emitter;
-    let _ = app.emit("docker-connection-lost", serde_json::json!({}));
-    let _ = app.emit("docker-state-updated", serde_json::json!({
-        "containers": [],
-        "images": []
-    }));
-
-    // `colima delete` can block — run on thread pool to avoid starving tokio
-    tokio::task::spawn_blocking(move || {
-        let mut args = vec!["delete".to_string()];
-
-        if profile != "default" && !profile.is_empty() {
-            args.push("--profile".to_string());
-            args.push(profile.clone());
+        if let Some(docker_state) = crate::docker_state::global_docker_state() {
+            let mut lock = docker_state.write().await;
+            lock.docker = None;
+            lock.containers_cache = vec![];
+            lock.images_cache = vec![];
+            lock.suppressed = true;
         }
+        crate::sse::emit_all("docker-connection-lost", &serde_json::json!({}));
+        crate::sse::emit_all(
+            "docker-state-updated",
+            &serde_json::json!({
+                "containers": [],
+                "images": []
+            }),
+        );
 
-        if force {
-            args.push("--force".to_string());
-        }
+        tokio::task::spawn_blocking(move || {
+            let mut args = vec!["delete".to_string()];
 
-        let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        let output = colima_cmd()
-            .args(&args_ref)
-            .output()
-            .map_err(|e| format!("Failed to delete colima: {}", e))?;
+            if profile != "default" && !profile.is_empty() {
+                args.push("--profile".to_string());
+                args.push(profile.clone());
+            }
 
-        if !output.status.success() {
-            return Err(format!(
-                "colima delete failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
+            if force {
+                args.push("--force".to_string());
+            }
 
-        Ok(format!("Instance '{}' deleted", profile))
-    })
-    .await
-    .map_err(|e| format!("Task join error: {}", e))?
+            let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+            let output = colima_cmd()
+                .args(&args_ref)
+                .output()
+                .map_err(|e| format!("Failed to delete colima: {}", e))?;
+
+            if !output.status.success() {
+                return Err(format!(
+                    "colima delete failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+
+            Ok(format!("Instance '{}' deleted", profile))
+        })
+        .await
+        .map_err(|e| format!("Task join error: {}", e))?
     }
     .await;
 
@@ -530,6 +545,18 @@ pub async fn delete_instance(     app: tauri::AppHandle,     docker_state: tauri
     );
 
     result.map_err(|e: String| crate::error::ColimaError::from(e))
+}
+
+/// Delete a Colima instance
+#[tauri::command]
+pub async fn delete_instance(
+    app: tauri::AppHandle,
+    docker_state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,
+    profile: String,
+    force: bool,
+) -> Result<String, crate::error::ColimaError> {
+    let _ = (&app, &docker_state);
+    delete_instance_inner(profile, force).await
 }
 
 /// Get extended status of an instance

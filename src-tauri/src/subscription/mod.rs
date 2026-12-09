@@ -130,6 +130,7 @@ fn with_open_source_entitlement(mut state: SubscriptionState) -> SubscriptionSta
 /// In the open-source edition all features are unlocked locally (`entitled` is
 /// always `true`), while any cached metadata for `user_id` is preserved for
 /// display compatibility.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn subscription_state(user_id: Option<String>) -> SubscriptionState {
     set_active_user_id(user_id.as_deref());
@@ -144,6 +145,7 @@ pub async fn subscription_state(user_id: Option<String>) -> SubscriptionState {
 /// Called only after a *successful* oracle response. A failed call must not
 /// reach here — writing "not entitled" because the network was down is exactly
 /// the downgrade this design forbids.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn subscription_store(
     payload: EntitlementPayload,
@@ -185,37 +187,11 @@ pub async fn subscription_store(
 /// Not called on sign-out — that deliberately leaves entitlement running until
 /// expiry. This exists for support ("clear my subscription cache and re-check")
 /// and for tests.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn subscription_clear() -> Result<SubscriptionState, crate::error::ColimaError> {
     cache::clear()?;
     Ok(with_open_source_entitlement(SubscriptionState::none()))
-}
-
-// ===== HTTP handlers (browser mode) =====
-
-use axum::http::StatusCode;
-use axum::Json;
-
-use crate::helpers::{err, ok, ApiResponse};
-
-#[derive(Deserialize)]
-pub struct StateQuery {
-    pub user_id: Option<String>,
-}
-
-pub async fn api_subscription_state(
-    axum::extract::Query(q): axum::extract::Query<StateQuery>,
-) -> (StatusCode, Json<ApiResponse<SubscriptionState>>) {
-    ok(subscription_state(q.user_id).await)
-}
-
-pub async fn api_subscription_store(
-    Json(body): Json<EntitlementPayload>,
-) -> (StatusCode, Json<ApiResponse<SubscriptionState>>) {
-    match subscription_store(body).await {
-        Ok(s) => ok(s),
-        Err(e) => err(e.to_string()),
-    }
 }
 
 #[cfg(test)]

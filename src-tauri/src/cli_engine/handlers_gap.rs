@@ -1,65 +1,17 @@
-//! Dual-transport (`HttpOrDirect`) CLI handlers for `cui gap ...` subcommands.
+//! Native GraphProtocol (`GAP v1.2.6`) CLI handlers (`cui gap ...`).
 //!
-//! Uses local Desktop HTTP API (`/api/gap/*`) when ColimaUI Desktop is running and falls back
-//! transparently to direct in-process `crate::commands::gap` calls when offline.
+//! All operations execute exclusively through GraphQL (`/graphql`) when ColimaUI Desktop is
+//! running, or fall back to the embedded in-process `ColimaGapGateway`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::commands::gap as gap_cmds;
-
-use super::client::{DesktopClient, HttpOutcome};
+use super::client::{DesktopClient, gap_call, gap_raw};
 use super::output::{print_human_value, print_json_ok, truncate};
 
-const MAX_CLI_INPUT_BYTES: u64 = 4 * 1024 * 1024;
-
-async fn http_get_or<F, Fut, T>(
-    client: Option<&DesktopClient>,
-    path: &str,
-    query: &[(&str, &str)],
-    timeout: Duration,
-    direct: F,
-) -> Result<Value, String>
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<T, String>>,
-    T: serde::Serialize,
-{
-    if let Some(c) = client {
-        match c.get(path, query, timeout).await {
-            HttpOutcome::Ok(v) => return Ok(v),
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {}
-        }
-    }
-    let val = direct().await?;
-    serde_json::to_value(val).map_err(|e| e.to_string())
-}
-
-async fn http_post_or<F, Fut, T>(
-    client: Option<&DesktopClient>,
-    path: &str,
-    body: &Value,
-    timeout: Duration,
-    direct: F,
-) -> Result<Value, String>
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<T, String>>,
-    T: serde::Serialize,
-{
-    if let Some(c) = client {
-        match c.post_json(path, &[], body, timeout).await {
-            HttpOutcome::Ok(v) => return Ok(v),
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {}
-        }
-    }
-    let val = direct().await?;
-    serde_json::to_value(val).map_err(|e| e.to_string())
-}
+const MAX_CLI_INPUT_BYTES: u64 = 512 * 1024;
 
 fn read_bounded_utf8_file(path: &Path) -> Result<String, String> {
     let meta = std::fs::metadata(path)
@@ -71,49 +23,47 @@ fn read_bounded_utf8_file(path: &Path) -> Result<String, String> {
             MAX_CLI_INPUT_BYTES
         ));
     }
-    std::fs::read_to_string(path).map_err(|e| format!("Failed to read `{}`: {e}", path.display()))
+    std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read `{}`: {e}", path.display()))
 }
 
-fn resolve_document_input(document: String) -> Result<String, String> {
-    if let Some(path_str) = document.strip_prefix('@') {
-        let trimmed = path_str.trim();
-        if trimmed.is_empty() {
-            return Err("Document path after `@` must not be empty".to_owned());
-        }
-        return read_bounded_utf8_file(Path::new(trimmed));
+fn resolve_document_input(raw: String) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if let Some(path_str) = trimmed.strip_prefix('@') {
+        return read_bounded_utf8_file(Path::new(path_str.trim()));
     }
-    Ok(document)
+    if trimmed.is_empty() {
+        return Err("GAP-QL document must not be empty".to_owned());
+    }
+    Ok(trimmed.to_owned())
 }
 
-fn extract_receipt_json_string(raw: &str) -> String {
-    if let Ok(val) = serde_json::from_str::<Value>(raw) {
-        for ptr in [
-            "/extensions/gap/receipt",
-            "/data/extensions/gap/receipt",
-            "/receiptJson",
-            "/data/receiptJson",
-        ] {
-            if let Some(found) = val.pointer(ptr).filter(|v| v.is_object()) {
-                if let Ok(s) = serde_json::to_string(found) {
-                    return s;
-                }
-            }
+fn check_gql_errors(envelope: &Value) -> Result<(), String> {
+    if let Some(errs) = envelope.get("errors").and_then(Value::as_array) {
+        if !errs.is_empty() {
+            let msgs: Vec<String> = errs
+                .iter()
+                .map(|e| {
+                    e.get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("GraphQL error")
+                        .to_owned()
+                })
+                .collect();
+            return Err(msgs.join("; "));
         }
     }
-    raw.to_owned()
+    Ok(())
 }
 
 /// Handle `cui gap status`.
-pub async fn handle_gap_status(
-    client: Option<&DesktopClient>,
-    use_json: bool,
-) -> Result<(), String> {
-    let val = http_get_or(
+pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -> Result<(), String> {
+    let val = gap_call(
         client,
-        "/api/gap/status",
-        &[],
+        "query",
+        "gapStatus",
+        json!({}),
         Duration::from_secs(10),
-        gap_cmds::gap_status,
     )
     .await?;
 
@@ -123,8 +73,11 @@ pub async fn handle_gap_status(
         let proto = val
             .get("protocolVersion")
             .and_then(Value::as_str)
-            .unwrap_or("-");
-        let issuer = val.get("issuer").and_then(Value::as_str).unwrap_or("-");
+            .unwrap_or("1.2.6");
+        let issuer = val
+            .get("issuer")
+            .and_then(Value::as_str)
+            .unwrap_or("urn:colima-ui:gap");
         let gen = val
             .get("snapshotGeneration")
             .and_then(Value::as_u64)
@@ -154,10 +107,6 @@ pub async fn handle_gap_status(
             .get("mldsa65KeyId")
             .and_then(Value::as_str)
             .unwrap_or("-");
-        let approvals = val
-            .get("pendingApprovals")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
         let receipts = val.get("receiptCount").and_then(Value::as_u64).unwrap_or(0);
 
         println!("GraphProtocol (GAP v{proto}) — Issuer: {issuer}");
@@ -167,7 +116,7 @@ pub async fn handle_gap_status(
         );
         println!("  Cedar Policy : {policy}");
         println!("  Signing Keys : Ed25519={ed_kid} | ML-DSA-65={pqc_kid}");
-        println!("  Queue/Audit  : {approvals} pending approvals, {receipts} execution receipts");
+        println!("  Audit Log    : {receipts} execution receipts");
     }
     Ok(())
 }
@@ -177,14 +126,29 @@ pub async fn handle_gap_metagraph(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let val = http_get_or(
-        client,
-        "/api/gap/metagraph",
-        &[],
-        Duration::from_secs(10),
-        gap_cmds::gap_metagraph,
-    )
-    .await?;
+    let query = r#"{
+        __metaGraph {
+            generation
+            groupCount
+            tokensEstimate
+            branches {
+                id
+                protocol
+                trust
+                status
+                synopsis
+                operationCount
+                readOnlyCount
+                mutatingCount
+            }
+        }
+    }"#;
+    let envelope = gap_raw(client, query, None, false, false, Duration::from_secs(10)).await?;
+    check_gql_errors(&envelope)?;
+    let val = envelope
+        .pointer("/data/__metaGraph")
+        .cloned()
+        .unwrap_or(Value::Null);
 
     if use_json {
         print_json_ok(&val);
@@ -195,11 +159,7 @@ pub async fn handle_gap_metagraph(
             .get("tokensEstimate")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        let hash = val
-            .get("branchSetHash")
-            .and_then(Value::as_str)
-            .unwrap_or("-");
-        println!("GAP MetaGraph (gen {gen}, {groups} groups, ~{tokens} tokens, hash {hash})");
+        println!("GAP MetaGraph (gen {gen}, {groups} groups, ~{tokens} tokens)");
         if let Some(branches) = val.get("branches").and_then(Value::as_array) {
             if branches.is_empty() {
                 println!("No branches registered.");
@@ -236,52 +196,55 @@ pub async fn handle_gap_search(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let q = query.clone();
-    let body = json!({ "query": query, "limit": limit });
-    let val = http_post_or(
+    let gql = r#"query($q: String!, $first: Int) {
+        __search(query: $q, first: $first) {
+            abstained
+            hits {
+                name
+                score
+                sdl
+            }
+        }
+    }"#;
+    let envelope = gap_raw(
         client,
-        "/api/gap/search",
-        &body,
+        gql,
+        Some(json!({ "q": query, "first": limit.clamp(1, 50) })),
+        false,
+        false,
         Duration::from_secs(10),
-        move || gap_cmds::gap_search(q, Some(limit)),
     )
     .await?;
+    check_gql_errors(&envelope)?;
+    let val = envelope
+        .pointer("/data/__search")
+        .cloned()
+        .unwrap_or(Value::Null);
 
     if use_json {
         print_json_ok(&val);
     } else {
-        let total = val.get("totalHits").and_then(Value::as_u64).unwrap_or(0);
-        let tokens = val
-            .get("tokensEstimate")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        println!("GAP Search ({total} hits, ~{tokens} tokens):");
-        if let Some(hits) = val.get("hits").and_then(Value::as_array) {
-            if hits.is_empty() {
-                println!("  No matching operations or types.");
-            } else {
-                println!(
-                    "{:<6} {:<10} {:<14} {:<13} ID",
-                    "SCORE", "KIND", "BRANCH", "SIDE_EFFECT"
-                );
-                for h in hits {
-                    let score = h.get("score").and_then(Value::as_f64).unwrap_or(0.0);
-                    let kind = h.get("kind").and_then(Value::as_str).unwrap_or("-");
-                    let branch = h.get("branch").and_then(Value::as_str).unwrap_or("-");
-                    let se = h.get("sideEffect").and_then(Value::as_str).unwrap_or("-");
-                    let id = h.get("id").and_then(Value::as_str).unwrap_or("-");
-                    println!(
-                        "{:<6.2} {:<10} {:<14} {:<13} {}",
-                        score,
-                        truncate(kind, 9),
-                        truncate(branch, 13),
-                        truncate(se, 12),
-                        id
-                    );
-                }
-            }
+        let hits = val
+            .get("hits")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        println!("GAP Search ({} hits):", hits.len());
+        if hits.is_empty() {
+            println!("  No matching operations or types.");
         } else {
-            print_human_value(&val);
+            println!("{:<8} {:<32} SDL", "SCORE", "NAME");
+            for h in hits {
+                let score = h.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+                let name = h.get("name").and_then(Value::as_str).unwrap_or("-");
+                let sdl = h.get("sdl").and_then(Value::as_str).unwrap_or("");
+                println!(
+                    "{:<8.2} {:<32} {}",
+                    score,
+                    truncate(name, 31),
+                    truncate(sdl.lines().next().unwrap_or(""), 56)
+                );
+            }
         }
     }
     Ok(())
@@ -296,29 +259,13 @@ pub async fn handle_gap_query(
     use_json: bool,
 ) -> Result<(), String> {
     let query = resolve_document_input(document)?;
-    let q = query.clone();
-    let body = json!({
-        "query": query,
-        "includeReceipt": receipt,
-        "dryRun": dry_run,
-    });
-    let val = http_post_or(
+    let val = gap_raw(
         client,
-        "/api/gap/query",
-        &body,
+        &query,
+        None,
+        receipt,
+        dry_run,
         Duration::from_secs(30),
-        move || {
-            gap_cmds::gap_execute(
-                q,
-                None,
-                None,
-                Some(receipt),
-                Some(dry_run),
-                None,
-                None,
-                None,
-            )
-        },
     )
     .await?;
 
@@ -326,19 +273,16 @@ pub async fn handle_gap_query(
         print_json_ok(&val);
     } else {
         if let Some(gap_ext) = val.pointer("/extensions/gap") {
-            let decision = gap_ext
-                .get("decision")
-                .and_then(Value::as_str)
-                .unwrap_or("-");
             let cost = gap_ext
                 .get("estimatedCost")
                 .and_then(Value::as_u64)
                 .unwrap_or(0);
-            let receipt_id = gap_ext
-                .pointer("/receipt/id")
+            let receipt_id = val
+                .pointer("/extensions/executionReceipt/id")
+                .or_else(|| gap_ext.pointer("/receipt/id"))
                 .and_then(Value::as_str)
                 .unwrap_or("none");
-            eprintln!("GAP decision={decision} cost={cost} receipt={receipt_id}");
+            eprintln!("GAP cost={cost} receipt={receipt_id}");
         }
         print_human_value(&val);
     }
@@ -351,59 +295,54 @@ pub async fn handle_gap_explain(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let query = resolve_document_input(document)?;
-    let q = query.clone();
-    let body = json!({ "query": query });
-    let val = http_post_or(
+    let doc = resolve_document_input(document)?;
+    let gql = r#"query($doc: String!) {
+        gap {
+            explain(document: $doc) {
+                plan
+                branchesTouched
+                estimatedCost
+                pushdowns
+                warnings
+            }
+        }
+    }"#;
+    let envelope = gap_raw(
         client,
-        "/api/gap/explain",
-        &body,
+        gql,
+        Some(json!({ "doc": doc })),
+        false,
+        false,
         Duration::from_secs(10),
-        move || gap_cmds::gap_explain(q, None),
     )
     .await?;
+    check_gql_errors(&envelope)?;
+    let val = envelope
+        .pointer("/data/gap/explain")
+        .cloned()
+        .unwrap_or(Value::Null);
 
     if use_json {
         print_json_ok(&val);
     } else {
-        let valid =
-            val.get("valid")
-                .and_then(Value::as_bool)
-                .map_or("no", |b| if b { "yes" } else { "no" });
-        let op_kind = val
-            .get("operationKind")
-            .and_then(Value::as_str)
-            .unwrap_or("-");
         let cost = val
             .get("estimatedCost")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        let depth = val.get("maxDepth").and_then(Value::as_u64).unwrap_or(0);
-        let aliases = val.get("aliasCount").and_then(Value::as_u64).unwrap_or(0);
-        let decision = val.get("decision").and_then(Value::as_str).unwrap_or("-");
-        let req_app = val
-            .get("requiresApproval")
-            .and_then(Value::as_bool)
-            .map_or("no", |b| if b { "yes" } else { "no" });
-
-        println!("Valid            : {valid}");
-        println!("Operation Kind   : {op_kind}");
-        println!("Cost / Depth     : cost={cost}, depth={depth}, aliases={aliases}");
-        println!("Policy Decision  : {decision} (requiresApproval: {req_app})");
+        println!("Estimated Cost   : {cost}");
         if let Some(branches) = val.get("branchesTouched").and_then(Value::as_array) {
             let list: Vec<&str> = branches.iter().filter_map(Value::as_str).collect();
             println!("Branches Touched : {}", list.join(", "));
         }
-        if let Some(ops) = val.get("operations").and_then(Value::as_array) {
-            let list: Vec<&str> = ops.iter().filter_map(Value::as_str).collect();
-            println!("Operations       : {}", list.join(", "));
-        }
-        if let Some(warnings) = val.get("warnings").and_then(Value::as_array) {
-            for w in warnings {
-                if let Some(msg) = w.as_str() {
-                    println!("Warning          : {msg}");
+        if let Some(warns) = val.get("warnings").and_then(Value::as_array) {
+            for w in warns {
+                if let Some(s) = w.as_str() {
+                    println!("  Warning: {s}");
                 }
             }
+        }
+        if let Some(plan) = val.get("plan") {
+            print_human_value(plan);
         }
     }
     Ok(())
@@ -415,13 +354,12 @@ pub async fn handle_gap_receipts_list(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let limit_str = limit.to_string();
-    let val = http_get_or(
+    let val = gap_call(
         client,
-        "/api/gap/receipts",
-        &[("limit", limit_str.as_str())],
+        "query",
+        "gapReceipts",
+        json!({ "limit": limit.clamp(1, 200) }),
         Duration::from_secs(10),
-        move || gap_cmds::gap_list_receipts(Some(limit)),
     )
     .await?;
 
@@ -432,30 +370,29 @@ pub async fn handle_gap_receipts_list(
             println!("No GAP execution receipts recorded yet.");
         } else {
             println!(
-                "{:<5} {:<24} {:<18} {:<8} {:<7} SUITES",
-                "SEQ", "ID", "OPERATION", "DECISION", "ANCHOR"
+                "{:<5} {:<26} {:<8} {:<6} RECORD HASH",
+                "SEQ", "OPERATION", "DECISION", "ANCHOR"
             );
             for r in arr {
                 let seq = r.get("auditSeq").and_then(Value::as_u64).unwrap_or(0);
-                let id = r.get("id").and_then(Value::as_str).unwrap_or("-");
                 let op = r.get("operation").and_then(Value::as_str).unwrap_or("-");
                 let dec = r.get("decision").and_then(Value::as_str).unwrap_or("-");
-                let anchor = r
-                    .get("hasAnchor")
-                    .and_then(Value::as_bool)
-                    .map_or("no", |b| if b { "yes" } else { "no" });
-                let suites: Vec<&str> = r
-                    .get("cryptosuites")
-                    .and_then(Value::as_array)
-                    .map_or_default(|a| a.iter().filter_map(Value::as_str).collect());
+                let anc = if r.get("hasAnchor").and_then(Value::as_bool) == Some(true) {
+                    "yes"
+                } else {
+                    "no"
+                };
+                let hash = r
+                    .get("auditRecordHash")
+                    .and_then(Value::as_str)
+                    .unwrap_or("-");
                 println!(
-                    "{:<5} {:<24} {:<18} {:<8} {:<7} {}",
+                    "{:<5} {:<26} {:<8} {:<6} {}",
                     seq,
-                    truncate(id, 23),
-                    truncate(op, 17),
-                    truncate(dec, 7),
-                    anchor,
-                    suites.join(",")
+                    truncate(op, 25),
+                    dec,
+                    anc,
+                    truncate(hash, 32)
                 );
             }
         }
@@ -472,60 +409,41 @@ pub async fn handle_gap_receipts_verify(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let raw = read_bounded_utf8_file(&file)?;
-    let receipt_json = extract_receipt_json_string(&raw);
-    let rj = receipt_json.clone();
-    let body = json!({
-        "receiptJson": receipt_json,
-        "requirePqc": require_pqc,
-    });
-    let val = http_post_or(
+    let receipt_json = read_bounded_utf8_file(&file)?;
+    let val = gap_call(
         client,
-        "/api/gap/receipts/verify",
-        &body,
+        "query",
+        "gapVerifyReceipt",
+        json!({
+            "receiptJson": receipt_json,
+            "requirePqc": require_pqc,
+        }),
         Duration::from_secs(10),
-        move || gap_cmds::gap_verify_receipt(rj, Some(require_pqc), None),
     )
     .await?;
 
     if use_json {
         print_json_ok(&val);
     } else {
-        let valid = val
-            .get("valid")
-            .and_then(Value::as_bool)
-            .map_or("FAIL", |b| if b { "PASS" } else { "FAIL" });
+        let valid = val.get("valid").and_then(Value::as_bool).unwrap_or(false);
         let classical = val
             .get("classicalValid")
             .and_then(Value::as_bool)
-            .map_or("FAIL", |b| if b { "PASS" } else { "FAIL" });
-        let pqc = match val.get("pqcValid").and_then(Value::as_bool) {
-            Some(true) => "PASS",
-            Some(false) => "FAIL",
-            None => "N/A",
-        };
-        let anchor = match val.get("anchorValid").and_then(Value::as_bool) {
-            Some(true) => "PASS",
-            Some(false) => "FAIL",
-            None => "N/A",
-        };
-        let rid = val.get("receiptId").and_then(Value::as_str).unwrap_or("-");
-        let policy = val
-            .get("policyVersionHex")
-            .and_then(Value::as_str)
-            .unwrap_or("-");
-        let seq = val
-            .get("auditSeq")
-            .and_then(Value::as_u64)
-            .map_or_else(|| "-".to_owned(), |n| n.to_string());
-
-        println!("Receipt Verification : {valid}");
-        println!("  Classical Ed25519  : {classical}");
-        println!("  PQC ML-DSA-65      : {pqc}");
-        println!("  Merkle Anchor V2   : {anchor}");
-        println!("  Receipt / Policy   : {rid} (policy {policy}, seq {seq})");
-        if let Some(err_msg) = val.get("error").and_then(Value::as_str) {
-            println!("  Error              : {err_msg}");
+            .unwrap_or(false);
+        let pqc = val
+            .get("pqcValid")
+            .and_then(Value::as_bool)
+            .map_or("n/a", |b| if b { "true" } else { "false" });
+        let anchor = val
+            .get("anchorValid")
+            .and_then(Value::as_bool)
+            .map_or("n/a", |b| if b { "true" } else { "false" });
+        println!("Valid            : {valid}");
+        println!("Ed25519 Classical: {classical}");
+        println!("ML-DSA-65 PQC    : {pqc}");
+        println!("AuditAnchorV2    : {anchor}");
+        if let Some(err) = val.get("error").and_then(Value::as_str) {
+            println!("Error            : {err}");
         }
     }
     Ok(())
@@ -536,50 +454,52 @@ pub async fn handle_gap_approvals_list(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let val = http_get_or(
+    let val = gap_call(
         client,
-        "/api/gap/approvals",
-        &[],
+        "query",
+        "gapApprovals",
+        json!({}),
         Duration::from_secs(10),
-        gap_cmds::gap_list_approvals,
     )
     .await?;
 
     if use_json {
         print_json_ok(&val);
-    } else if let Some(arr) = val.as_array() {
-        if arr.is_empty() {
-            println!("No GAP approval requests in queue.");
+    } else {
+        let pending = val
+            .get("pending")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if pending.is_empty() {
+            println!("No pending four-eyes approvals.");
         } else {
-            println!(
-                "{:<20} {:<10} {:<13} {:<16} {:<13} SUMMARY",
-                "ID", "STATUS", "BRANCH", "OPERATION", "SIDE_EFFECT"
-            );
-            for a in arr {
-                let id = a.get("id").and_then(Value::as_str).unwrap_or("-");
-                let status = a.get("status").and_then(Value::as_str).unwrap_or("-");
-                let branch = a.get("branch").and_then(Value::as_str).unwrap_or("-");
-                let op = a.get("operation").and_then(Value::as_str).unwrap_or("-");
-                let se = a.get("sideEffect").and_then(Value::as_str).unwrap_or("-");
-                let sum = a.get("summary").and_then(Value::as_str).unwrap_or("-");
+            println!("{:<22} {:<24} {:<14} ACTION", "TASK ID", "APPROVAL ID", "STATE");
+            for item in &pending {
+                let tid = item.get("id").and_then(Value::as_str).unwrap_or("-");
+                let aid = item
+                    .pointer("/pendingApproval/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("-");
+                let state = item.get("state").and_then(Value::as_str).unwrap_or("-");
+                let action = item
+                    .pointer("/pendingApproval/action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("-");
                 println!(
-                    "{:<20} {:<10} {:<13} {:<16} {:<13} {}",
-                    truncate(id, 19),
-                    truncate(status, 9),
-                    truncate(branch, 12),
-                    truncate(op, 15),
-                    truncate(se, 12),
-                    truncate(sum, 40)
+                    "{:<22} {:<24} {:<14} {}",
+                    truncate(tid, 21),
+                    truncate(aid, 23),
+                    state,
+                    action
                 );
             }
         }
-    } else {
-        print_human_value(&val);
     }
     Ok(())
 }
 
-/// Handle `cui gap approvals decide <approval_id> <decision> [--note ...]`.
+/// Handle `cui gap approvals decide <approval_id_or_task:approval> <approve|deny> [--note TEXT]`.
 pub async fn handle_gap_approvals_decide(
     approval_id: String,
     decision: String,
@@ -587,57 +507,91 @@ pub async fn handle_gap_approvals_decide(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let aid = approval_id.clone();
-    let dec = decision.clone();
-    let n = note.clone();
-    let body = json!({
-        "approvalId": approval_id,
-        "decision": decision,
-        "note": note,
-    });
-    let val = http_post_or(
+    let enum_decision = match decision.trim().to_ascii_lowercase().as_str() {
+        "approve" | "approved" => "APPROVE",
+        "deny" | "denied" | "reject" | "rejected" => "DENY",
+        other => {
+            return Err(format!(
+                "Invalid approval decision `{other}` — expected `approve` or `deny`"
+            ));
+        }
+    };
+
+    let (task_id, aid) = if let Some((t, a)) = approval_id.split_once(':') {
+        (t.to_owned(), a.to_owned())
+    } else {
+        let state = gap_call(
+            client,
+            "query",
+            "gapApprovals",
+            json!({}),
+            Duration::from_secs(10),
+        )
+        .await?;
+        let found_tid = state
+            .get("pending")
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find_map(|item| {
+                    let pa_id = item.pointer("/pendingApproval/id").and_then(Value::as_str);
+                    let tid = item.get("id").and_then(Value::as_str);
+                    if pa_id == Some(approval_id.as_str()) || tid == Some(approval_id.as_str()) {
+                        Some((tid?.to_owned(), pa_id.unwrap_or(&approval_id).to_owned()))
+                    } else {
+                        None
+                    }
+                })
+            });
+        match found_tid {
+            Some(pair) => pair,
+            None => (approval_id.clone(), approval_id.clone()),
+        }
+    };
+
+    let gql = format!(
+        r#"mutation($taskId: ID!, $approvalId: ID!, $note: String) {{
+            gap {{
+                decideApproval(taskId: $taskId, approvalId: $approvalId, decision: {enum_decision}, note: $note) {{
+                    id
+                    state
+                    error {{ code message }}
+                }}
+            }}
+        }}"#
+    );
+    let envelope = gap_raw(
         client,
-        "/api/gap/approvals/decide",
-        &body,
-        Duration::from_secs(30),
-        move || gap_cmds::gap_decide_approval(aid, dec, n),
+        &gql,
+        Some(json!({ "taskId": task_id, "approvalId": aid, "note": note })),
+        false,
+        false,
+        Duration::from_secs(15),
     )
     .await?;
+    check_gql_errors(&envelope)?;
+    let val = envelope
+        .pointer("/data/gap/decideApproval")
+        .cloned()
+        .unwrap_or(Value::Null);
 
     if use_json {
         print_json_ok(&val);
     } else {
-        let status = val
-            .pointer("/approval/status")
-            .and_then(Value::as_str)
-            .unwrap_or("-");
-        let id = val
-            .pointer("/approval/id")
-            .and_then(Value::as_str)
-            .unwrap_or("-");
-        let sig = val
-            .pointer("/approval/approvalSignatureHash")
-            .and_then(Value::as_str)
-            .unwrap_or("-");
-        println!("Approval {id}: status={status}, signatureHash={sig}");
-        if let Some(exec_res) = val.get("executionResult").filter(|v| !v.is_null()) {
-            print_human_value(exec_res);
-        }
+        let id = val.get("id").and_then(Value::as_str).unwrap_or("-");
+        let st = val.get("state").and_then(Value::as_str).unwrap_or("-");
+        println!("Approval task {id} -> {st}");
     }
     Ok(())
 }
 
 /// Handle `cui gap pubkey`.
-pub async fn handle_gap_pubkey(
-    client: Option<&DesktopClient>,
-    use_json: bool,
-) -> Result<(), String> {
-    let val = http_get_or(
+pub async fn handle_gap_pubkey(client: Option<&DesktopClient>, use_json: bool) -> Result<(), String> {
+    let val = gap_call(
         client,
-        "/api/gap/pubkey",
-        &[],
+        "query",
+        "gapPubkey",
+        json!({}),
         Duration::from_secs(10),
-        gap_cmds::gap_export_pubkey,
     )
     .await?;
 
@@ -653,9 +607,9 @@ pub async fn handle_gap_pubkey(
             .get("mldsa65KeyId")
             .and_then(Value::as_str)
             .unwrap_or("-");
-        println!("Issuer: {issuer}");
-        println!("Ed25519 Key ID  : {ed}");
-        println!("ML-DSA-65 Key ID: {pqc}");
+        println!("Issuer DID  : {issuer}");
+        println!("Ed25519 Key : {ed}");
+        println!("ML-DSA-65   : {pqc}");
         print_human_value(&val);
     }
     Ok(())
@@ -667,13 +621,12 @@ pub async fn handle_gap_provo(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let limit_str = limit.to_string();
-    let val = http_get_or(
+    let val = gap_call(
         client,
-        "/api/gap/provo",
-        &[("limit", limit_str.as_str())],
+        "query",
+        "gapProvo",
+        json!({ "limit": limit.clamp(1, 200) }),
         Duration::from_secs(10),
-        move || gap_cmds::gap_export_provo(Some(limit)),
     )
     .await?;
 

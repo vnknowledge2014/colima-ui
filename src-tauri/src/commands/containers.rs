@@ -202,15 +202,14 @@ fn is_bollard_daemon_response_error(err: &bollard::errors::Error) -> bool {
     matches!(err, bollard::errors::Error::DockerResponseServerError { .. })
 }
 
-/// List all Docker containers
-/// Always fetches fresh data: tries Bollard first (fast), falls back to Docker CLI.
-/// Returns Err if Docker daemon is unavailable.
-#[tauri::command]
-pub async fn list_containers(     state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,     all: bool, ) -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
+pub async fn list_containers_with_state(
+    state: Option<&std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,
+    all: bool,
+) -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
     async move {
     // Try Bollard SDK first (faster — uses Docker socket directly)
     let mut bollard_error: Option<String> = None;
-    {
+    if let Some(state) = state {
         let lock = state.read().await;
         if let Some(docker) = &lock.docker {
             match tokio::time::timeout(
@@ -271,6 +270,23 @@ pub async fn list_containers(     state: tauri::State<'_, std::sync::Arc<tokio::
     }
     }
     .await.map_err(|e: String| crate::error::ColimaError::from(e))
+}
+
+/// Stateless inner helper for listing Docker containers (reuses live Bollard state when available).
+pub async fn list_containers_inner(all: bool) -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
+    let state = crate::docker_state::global_docker_state();
+    list_containers_with_state(state.as_ref(), all).await
+}
+
+/// List all Docker containers
+/// Always fetches fresh data: tries Bollard first (fast), falls back to Docker CLI.
+/// Returns Err if Docker daemon is unavailable.
+#[tauri::command]
+pub async fn list_containers(
+    state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,
+    all: bool,
+) -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
+    list_containers_with_state(Some(&*state), all).await
 }
 
 /// Start a Docker container
@@ -433,15 +449,13 @@ pub async fn container_logs(container_id: String, lines: u32) -> Result<String, 
     .await.map_err(|e: String| crate::error::ColimaError::from(e))
 }
 
-/// List Docker images
-/// Always fetches fresh data: tries Bollard first (fast), falls back to Docker CLI.
-/// Returns Err if Docker daemon is unavailable.
-#[tauri::command]
-pub async fn list_images(     state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>, ) -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
+pub async fn list_images_with_state(
+    state: Option<&std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,
+) -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
     async move {
     // Try Bollard SDK first (faster — uses Docker socket directly)
     let mut bollard_error: Option<String> = None;
-    {
+    if let Some(state) = state {
         let lock = state.read().await;
         if let Some(docker) = &lock.docker {
             match tokio::time::timeout(
@@ -496,6 +510,22 @@ pub async fn list_images(     state: tauri::State<'_, std::sync::Arc<tokio::sync
     }
     }
     .await.map_err(|e: String| crate::error::ColimaError::from(e))
+}
+
+/// Stateless inner helper for listing Docker images.
+pub async fn list_images_inner() -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
+    let state = crate::docker_state::global_docker_state();
+    list_images_with_state(state.as_ref()).await
+}
+
+/// List Docker images
+/// Always fetches fresh data: tries Bollard first (fast), falls back to Docker CLI.
+/// Returns Err if Docker daemon is unavailable.
+#[tauri::command]
+pub async fn list_images(
+    state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,
+) -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
+    list_images_with_state(Some(&*state)).await
 }
 
 /// Inspect a container (raw JSON)
@@ -982,10 +1012,9 @@ pub async fn unpause_container(container_id: String) -> Result<String, crate::er
     result.map_err(|e: String| crate::error::ColimaError::from(e))
 }
 
-/// Diagnostic command to debug Docker connectivity issues from inside the app.
-/// Reports: resolved paths, socket detection, DOCKER_HOST, PATH, and test results.
-#[tauri::command]
-pub async fn docker_diagnose(     state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>, ) -> Result<serde_json::Value, crate::error::ColimaError> {
+pub async fn docker_diagnose_with_state(
+    state: Option<&std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,
+) -> Result<serde_json::Value, crate::error::ColimaError> {
     async move {
     let docker_path = crate::path_util::resolve_binary("docker");
     let colima_path = crate::path_util::resolve_binary("colima");
@@ -1000,9 +1029,11 @@ pub async fn docker_diagnose(     state: tauri::State<'_, std::sync::Arc<tokio::
         .is_some_and(|p| std::path::Path::new(p).exists());
 
     // Check Bollard state
-    let bollard_connected = {
+    let bollard_connected = if let Some(state) = state {
         let lock = state.read().await;
         lock.docker.is_some()
+    } else {
+        false
     };
 
     // Test docker CLI with timeout
@@ -1051,4 +1082,19 @@ pub async fn docker_diagnose(     state: tauri::State<'_, std::sync::Arc<tokio::
     }))
     }
     .await.map_err(|e: String| crate::error::ColimaError::from(e))
+}
+
+/// Stateless inner helper for Docker connectivity diagnostics.
+pub async fn docker_diagnose_inner() -> Result<serde_json::Value, crate::error::ColimaError> {
+    let state = crate::docker_state::global_docker_state();
+    docker_diagnose_with_state(state.as_ref()).await
+}
+
+/// Diagnostic command to debug Docker connectivity issues from inside the app.
+/// Reports: resolved paths, socket detection, DOCKER_HOST, PATH, and test results.
+#[tauri::command]
+pub async fn docker_diagnose(
+    state: tauri::State<'_, std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,
+) -> Result<serde_json::Value, crate::error::ColimaError> {
+    docker_diagnose_with_state(Some(&*state)).await
 }

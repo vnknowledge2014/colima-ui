@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 // ===== Environment resolution record =====
 // "What does the app believe, and why?" — provenance-tagged path decisions
@@ -33,5 +33,5 @@ export interface EnvironmentReport {
 
 export const environmentApi = {
   getResolutions: () =>
-    call<EnvironmentReport>("get_environment_resolutions", undefined, "GET", "/api/environment/resolutions"),
+    gapOp<EnvironmentReport>("query", "environmentResolutions"),
 };

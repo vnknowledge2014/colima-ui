@@ -1,66 +1,82 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { composeApi } from "./compose";
-import * as client from "./client";
+import * as gapClient from "./gapClient";
 
-vi.mock("./client", () => ({
-  call: vi.fn(),
-}));
+vi.mock("./gapClient", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./gapClient")>();
+  return {
+    ...actual,
+    gapOp: vi.fn(),
+  };
+});
 
 describe("composeApi", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("composeApi.start calls compose_start with projectName", async () => {
-    vi.mocked(client.call).mockResolvedValue("Started project");
+  it("composeApi.start calls composeStart mutation via GAP", async () => {
+    vi.mocked(gapClient.gapOp).mockResolvedValue("Started project");
 
     const result = await composeApi.start("backend-stack");
 
-    expect(client.call).toHaveBeenCalledWith(
-      "compose_start",
+    expect(gapClient.gapOp).toHaveBeenCalledWith(
+      "mutation",
+      "composeStart",
       { projectName: "backend-stack" },
-      "POST",
-      "/api/compose/start",
-      undefined,
-      { projectName: "backend-stack" }
     );
     expect(result).toBe("Started project");
   });
 
-  it("empirically simulates HTTP client execution to verify URL params and JSON body", async () => {
-    const realClient = await vi.importActual<typeof import("./client")>("./client");
+  it("posts GraphQL mutation body to /graphql via gapClient", async () => {
+    const actualGapClient = await vi.importActual<typeof import("./gapClient")>("./gapClient");
 
     const originalFetch = globalThis.fetch;
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({ success: true, data: "Started project" }),
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.endsWith("/api/health")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true }),
+          json: async () => ({ ok: true }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({ data: { composeStart: { ok: true, data: "Started project" } } }),
+        json: async () => ({
+          data: { composeStart: { ok: true, data: "Started project" } },
+        }),
+      };
     });
-    globalThis.fetch = fetchMock;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     try {
-      await realClient.call(
-        "compose_start",
-        { projectName: "my-stack" },
-        "POST",
-        "/api/compose/start",
-        undefined,
-        { projectName: "my-stack" }
-      );
+      await actualGapClient.gapOp("mutation", "composeStart", {
+        projectName: "my-stack",
+      });
 
-      const composeCall = fetchMock.mock.calls.find(([u]) =>
-        String(u).includes("/api/compose/start")
+      const gqlCall = fetchMock.mock.calls.find(([u]) =>
+        String(u).endsWith("/graphql"),
       );
-      expect(composeCall).toBeDefined();
-      const [calledUrl, calledOpts] = composeCall!;
+      expect(gqlCall).toBeDefined();
+      const [calledUrl, calledOpts] = gqlCall!;
 
-      expect(calledUrl).toMatch(/\/api\/compose\/start$/);
-      expect(calledUrl).not.toContain("?");
-      expect(calledOpts.method).toBe("POST");
-      expect(calledOpts.headers["Content-Type"]).toBe("application/json");
-      expect(JSON.parse(calledOpts.body)).toEqual({ projectName: "my-stack" });
+      expect(calledUrl).toMatch(/\/graphql$/);
+      expect(calledOpts?.method).toBe("POST");
+      const headers = calledOpts?.headers as Record<string, string>;
+      expect(headers["Content-Type"]).toBe("application/json");
+      const parsedBody = JSON.parse(String(calledOpts?.body)) as {
+        query: string;
+        variables: { input: { projectName: string } };
+      };
+      expect(parsedBody.query).toContain("composeStart");
+      expect(parsedBody.variables).toEqual({ input: { projectName: "my-stack" } });
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 });
-

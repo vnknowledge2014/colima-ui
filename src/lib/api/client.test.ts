@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
 }));
 
-describe("api/client dual-mode transport & HTTP error hardening", () => {
+describe("api/client Thin Shell IPC & health discovery", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
@@ -22,87 +22,52 @@ describe("api/client dual-mode transport & HTTP error hardening", () => {
     vi.unstubAllGlobals();
   });
 
-  it("routes HTTP-only endpoints (tauriCmd === '') over HTTP even inside Tauri Desktop mode", async () => {
+  it("invokes preserved Thin Shell commands with camelCase args in Tauri Desktop mode", async () => {
     tauriMode = true;
-    mockInvoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "api_token") return "desktop-token";
-      throw new Error(`Unexpected Tauri command: ${cmd}`);
-    });
+    mockInvoke.mockResolvedValue("saved-ok");
 
+    const { invokeThinShell } = await import("./client");
+    const out = await invokeThinShell<string>("configure_autostart", { enable: true });
+
+    expect(out).toBe("saved-ok");
+    expect(mockInvoke).toHaveBeenCalledWith("configure_autostart", { enable: true });
+  });
+
+  it("rejects Thin Shell commands cleanly outside Tauri Desktop mode", async () => {
+    tauriMode = false;
+    const { AppErrorException } = await import("../errors");
+    const { invokeThinShell } = await import("./client");
+
+    await expect(
+      invokeThinShell("save_ai_secret", { provider: "openai", apiKey: "k" }),
+    ).rejects.toBeInstanceOf(AppErrorException);
+  });
+
+  it("probes /api/health across ports and surfaces HTTP errors as AppErrorException", async () => {
+    tauriMode = false;
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      if (url.endsWith("/api/health")) {
+      if (url.startsWith("http://127.0.0.1:11420/api/health")) {
         return {
-          ok: true,
-          status: 200,
-          text: async () => JSON.stringify({ success: true }),
+          ok: false,
+          status: 502,
+          json: async () => ({}),
         };
       }
       return {
         ok: true,
         status: 200,
-        text: async () => JSON.stringify({ success: true, data: { healthy: true } }),
+        json: async () => ({ ok: true, status: "healthy" }),
       };
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const { call } = await import("./client");
-    const result = await call<{ healthy: boolean }>("", undefined, "GET", "/api/metrics/health");
-
-    expect(result).toEqual({ healthy: true });
-    expect(mockInvoke).not.toHaveBeenCalledWith("", expect.anything());
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:11420/api/metrics/health",
-      expect.objectContaining({
-        method: "GET",
-        headers: expect.objectContaining({
-          Authorization: "Bearer desktop-token",
-        }),
-      }),
-    );
-  });
-
-  it("throws structured AppErrorException instead of SyntaxError on empty or plain-text HTTP error body", async () => {
-    tauriMode = false;
-
-    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      if (url.endsWith("/api/health")) {
-        return {
-          ok: true,
-          status: 200,
-          text: async () => JSON.stringify({ success: true }),
-        };
-      }
-      if (url.endsWith("/api/containers")) {
-        return {
-          ok: false,
-          status: 502,
-          text: async () => "Bad Gateway: upstream closed connection",
-        };
-      }
-      return {
-        ok: false,
-        status: 500,
-        text: async () => "",
-      };
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
+    const { resolveApiBase, apiHealth, resetApiBaseCache } = await import("./client");
     const { AppErrorException } = await import("../errors");
-    const { call } = await import("./client");
 
-    let firstErr: unknown;
-    try {
-      await call("unused", undefined, "GET", "/api/containers");
-    } catch (e) {
-      firstErr = e;
-    }
-    expect(firstErr).toBeInstanceOf(AppErrorException);
-    expect((firstErr as Error).message).toContain(
-      "HTTP 502 on /api/containers: Bad Gateway: upstream closed connection",
-    );
+    resetApiBaseCache();
+    const base = await resolveApiBase();
+    expect(base).toMatch(/^http:\/\/127\.0\.0\.1:1142\d$/);
 
-    await expect(call("unused", undefined, "POST", "/api/system/prune")).rejects.toThrow(
-      "HTTP 500 on /api/system/prune",
-    );
+    await expect(apiHealth("http://127.0.0.1:11420")).rejects.toBeInstanceOf(AppErrorException);
   });
 });

@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 /**
  * Client for colima.yaml editing and the offline Help articles.
@@ -102,65 +102,31 @@ export interface Article extends ArticleSummary {
 
 export const colimaConfigApi = {
   get: (profile: string) =>
-    call<ConfigSnapshot>(
-      "get_colima_config",
-      { profile },
-      "GET",
-      "/api/instances/config",
-      { profile }
-    ),
+    gapOp<ConfigSnapshot>("query", "colimaConfig", { profile }),
 
   /** Diff + validation without writing anything. */
   preview: (profile: string, changes: ConfigChanges) =>
-    call<ApplyResult>(
-      "preview_colima_config",
-      { profile, changes },
-      "POST",
-      "/api/instances/config/preview",
-      undefined,
-      { profile, changes }
-    ),
+    gapOp<ApplyResult>("mutation", "previewColimaConfig", { profile, changes }),
 
   /**
    * Validate and write. Returns without a `backupPath` when the write was
    * refused — check `issues` for severity `error`.
    */
   apply: (profile: string, changes: ConfigChanges, expectedMtime: number) =>
-    call<ApplyResult>(
-      "apply_colima_config",
-      { profile, changes, expectedMtime },
-      "POST",
-      "/api/instances/config/apply",
-      undefined,
-      { profile, changes, expectedMtime }
-    ),
+    gapOp<ApplyResult>("mutation", "applyColimaConfig", {
+      profile,
+      changes,
+      expectedMtime,
+    }),
 };
 
 export const helpApi = {
   list: (locale: string) =>
-    call<ArticleSummary[]>(
-      "kb_list_articles",
-      { locale },
-      "GET",
-      "/api/kb/articles",
-      { locale }
-    ),
+    gapOp<ArticleSummary[]>("query", "kbArticlesList", { locale }),
 
   get: (slug: string, locale: string) =>
-    call<Article>(
-      "kb_get_article",
-      { slug, locale },
-      "GET",
-      "/api/kb/articles/get",
-      { slug, locale }
-    ),
+    gapOp<Article>("query", "kbArticleGet", { slug, locale }),
 
   search: (query: string, locale: string) =>
-    call<ArticleSummary[]>(
-      "kb_search_articles",
-      { query, locale },
-      "GET",
-      "/api/kb/articles/search",
-      { q: query, locale }
-    ),
+    gapOp<ArticleSummary[]>("query", "kbArticlesSearch", { query, locale }),
 };

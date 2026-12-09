@@ -2,13 +2,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/svelte";
 import Compose from "./Compose.svelte";
 import { composeApi } from "../lib/api/compose";
-import * as client from "../lib/api/client";
+import * as gapClient from "../lib/api/gapClient";
 import { parseComposeStatus } from "../lib/composeGrouping";
 import { refreshManual } from "../lib/dataPoller";
 import { setEventCooldown, isEventCooldownActive, clearEventCooldown, dockerState } from "../store.svelte";
 
-vi.mock("../lib/api/client", () => ({
-  call: vi.fn(),
+vi.mock("../lib/api/gapClient", () => ({
+  gapOp: vi.fn(),
+  gapExecute: vi.fn(),
+  gapDecide: vi.fn(),
+  gapSubscribe: vi.fn(),
 }));
 
 vi.mock("../lib/api/compose", () => ({
@@ -46,15 +49,12 @@ describe("Compose page actions, affordances, and status parsing", () => {
 
   it("triggers composeApi.start when starting a stopped project", async () => {
     const actualCompose = await vi.importActual<typeof import("../lib/api/compose")>("../lib/api/compose");
-    vi.mocked(client.call).mockResolvedValue("Started");
+    vi.mocked(gapClient.gapOp).mockResolvedValue("Started");
     await actualCompose.composeApi.start("my-stack");
-    expect(client.call).toHaveBeenCalledWith(
-      "compose_start",
+    expect(gapClient.gapOp).toHaveBeenCalledWith(
+      "mutation",
+      "composeStart",
       { projectName: "my-stack" },
-      "POST",
-      "/api/compose/start",
-      undefined,
-      { projectName: "my-stack" }
     );
   });
 

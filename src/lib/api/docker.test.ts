@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { dockerApi } from "./docker";
-import * as client from "./client";
+import * as gapClient from "./gapClient";
 
-vi.mock("./client", () => ({
-  call: vi.fn(),
+vi.mock("./gapClient", () => ({
+  gapOp: vi.fn(),
 }));
 
 describe("dockerApi.listContainers", () => {
@@ -46,16 +46,14 @@ describe("dockerApi.listContainers", () => {
       },
     ];
 
-    vi.mocked(client.call).mockResolvedValue(rawContainers);
+    vi.mocked(gapClient.gapOp).mockResolvedValue(rawContainers);
 
     const result = await dockerApi.listContainers(true);
 
-    expect(client.call).toHaveBeenCalledWith(
-      "list_containers",
+    expect(gapClient.gapOp).toHaveBeenCalledWith(
+      "query",
+      "containers",
       { all: true },
-      "GET",
-      "/api/containers",
-      { all: "true" }
     );
     expect(result).toHaveLength(2);
     expect(result[0]?.Labels).toEqual({
@@ -79,14 +77,14 @@ describe("dockerApi.listContainers", () => {
       },
     ];
 
-    vi.mocked(client.call).mockResolvedValue(rawContainers);
+    vi.mocked(gapClient.gapOp).mockResolvedValue(rawContainers);
 
     const result = await dockerApi.listContainers(true);
     expect(result[0]?.Labels).toEqual({});
   });
 
   it("returns empty array when raw response is null or non-array", async () => {
-    vi.mocked(client.call).mockResolvedValue(null);
+    vi.mocked(gapClient.gapOp).mockResolvedValue(null);
     const result = await dockerApi.listContainers(true);
     expect(result).toEqual([]);
   });
@@ -109,7 +107,7 @@ describe("dockerApi.listContainers", () => {
       },
     ];
 
-    vi.mocked(client.call).mockResolvedValue(rawContainers);
+    vi.mocked(gapClient.gapOp).mockResolvedValue(rawContainers);
     const result = await dockerApi.listContainers(true);
 
     expect(result).toHaveLength(1);
@@ -139,7 +137,7 @@ describe("dockerApi.listContainers", () => {
       {},
     ];
 
-    vi.mocked(client.call).mockResolvedValue(degenerateContainers);
+    vi.mocked(gapClient.gapOp).mockResolvedValue(degenerateContainers);
     const result = await dockerApi.listContainers(true);
 
     expect(result).toHaveLength(8);

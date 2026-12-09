@@ -32,7 +32,6 @@
     metagraph: `query MetaGraphSummary {
   __metaGraph {
     generation
-    branchSetHash
     groupCount
     tokensEstimate
     branches {
@@ -44,35 +43,60 @@
     }
   }
 }`,
-    traverse: `query LiveTopologyTraverse {
-  gap {
-    traverse(input: { from: "vm:default", direction: BOTH, maxDepth: 3, first: 25 }) {
-      nodes {
-        id
-        kind
-        label
-        branch
-      }
-      edges {
-        from
-        to
-        predicate
-      }
-    }
+    traverse: `query LiveContainersSnapshot {
+  containers(input: { all: true }) {
+    ok
+    data
   }
 }`,
     resolve: `query ResolveContainerIntent {
   gap {
-    resolve(input: { intent: "list running containers and inspect images", maxSideEffect: NONE, maxCandidates: 5 }) {
+    resolve(
+      intent: "list running containers and inspect images"
+      constraints: { maxSideEffect: NONE, maxCandidates: 5 }
+    ) {
       outcome
       abstentionReason
+      router
       tokensEstimate
       candidates {
-        operationId
-        branch
+        operation {
+          id
+          branch
+          kind
+        }
         score
         sideEffect
         skeleton
+      }
+    }
+  }
+}`,
+    decide: `query System1SafetyDecide {
+  gap {
+    decide(
+      input: {
+        state: { cpuPct: 92, restartCount: 6, healthy: false }
+        questions: [
+          {
+            key: "restart_ok"
+            kind: NOUL
+            instructions: "Should the container be restarted safely?"
+          }
+        ]
+      }
+    ) {
+      status
+      model
+      router
+      inputTokens
+      outputTokens
+      answers {
+        key
+        kind
+        noul
+        yes
+        confidence
       }
     }
   }
@@ -131,7 +155,10 @@
 
   const resolvedEndpoints = $derived({
     graphql: status?.endpoints?.graphql ?? "http://127.0.0.1:11420/graphql",
-    mcpGap: status?.endpoints?.mcpGap ?? "http://127.0.0.1:11420/mcp/gap",
+    graphqlStream:
+      status?.endpoints?.graphqlStream ?? "http://127.0.0.1:11420/graphql/stream",
+    mcp: status?.endpoints?.mcp ?? "http://127.0.0.1:11420/mcp",
+    a2a: status?.endpoints?.a2a ?? "http://127.0.0.1:11420/a2a",
     agUi: status?.endpoints?.agUi ?? "http://127.0.0.1:11420/ag-ui",
     agUiCapabilities:
       status?.endpoints?.agUiCapabilities ??
@@ -148,7 +175,7 @@
     {
       id: "stdio-mcp",
       title: t("gap.clients.stdio_mcp_title", {
-        default: "Stdio MCP (`cui mcp --gap`)",
+        default: "Stdio MCP (`cui mcp`)",
       }),
       desc: t("gap.clients.stdio_mcp_desc", {
         default:
@@ -157,9 +184,9 @@
       snippet: JSON.stringify(
         {
           mcpServers: {
-            "colima-ui-gap": {
+            "colima-ui": {
               command: "cui",
-              args: ["mcp", "--gap"],
+              args: ["mcp"],
             },
           },
         },
@@ -170,33 +197,37 @@
     {
       id: "http-mcp",
       title: t("gap.clients.http_mcp_title", {
-        default: "HTTP MCP 2026-07-28 (/mcp/gap)",
+        default: "HTTP MCP 2026-07-28 (/mcp)",
       }),
       desc: t("gap.clients.http_mcp_desc", {
         default:
           "Stateless streamable HTTP MCP endpoint with TTL & cache-scope metadata.",
       }),
       snippet: [
-        `curl -sS -X POST "${resolvedEndpoints.mcpGap}" \\`,
+        `curl -sS -X POST "${resolvedEndpoints.mcp}" \\`,
         `  -H "Content-Type: application/json" \\`,
+        `  -H "Accept: application/json, text/event-stream" \\`,
+        `  -H "Authorization: Bearer $COLIMA_API_TOKEN" \\`,
         `  -H "MCP-Protocol-Version: 2026-07-28" \\`,
-        `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`,
+        `  -H "MCP-Method: tools/list" \\`,
+        `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'`,
       ].join("\n"),
     },
     {
       id: "graphql",
       title: t("gap.clients.graphql_title", {
-        default: "GraphQL / GAP-QL (/graphql)",
+        default: "GraphQL / GAP-QL (/graphql · /graphql/stream)",
       }),
       desc: t("gap.clients.graphql_desc", {
         default:
-          "Direct GraphQL endpoint with cost limits and opt-in W3C VC v2.0 receipts.",
+          "Direct GraphQL queries, mutations, and live SSE subscriptions with opt-in W3C VC v2.0 receipts.",
       }),
       snippet: [
         `curl -sS -X POST "${resolvedEndpoints.graphql}" \\`,
         `  -H "Content-Type: application/json" \\`,
+        `  -H "Authorization: Bearer $COLIMA_API_TOKEN" \\`,
         `  -d '${JSON.stringify({
-          query: "query { __metaGraph { generation branchSetHash tokensEstimate } }",
+          query: "query { __metaGraph { generation groupCount tokensEstimate } }",
           extensions: { gap: { features: ["executionReceipt"] } },
         })}'`,
       ].join("\n"),
@@ -214,6 +245,7 @@
         `# Capabilities: GET ${resolvedEndpoints.agUiCapabilities}`,
         `curl -N -X POST "${resolvedEndpoints.agUi}" \\`,
         `  -H "Content-Type: application/json" \\`,
+        `  -H "Authorization: Bearer $COLIMA_API_TOKEN" \\`,
         `  -d '${JSON.stringify({
           threadId: "gap-thread-1",
           runId: "run-1",
@@ -221,7 +253,7 @@
             {
               id: "m1",
               role: "user",
-              content: "query { vmInstances { name status } }",
+              content: "query { instances { ok data } }",
             },
           ],
         })}'`,
@@ -230,11 +262,11 @@
     {
       id: "a2a",
       title: t("gap.clients.a2a_title", {
-        default: "A2A v1.0 Agent Card (/.well-known/agent-card.json)",
+        default: "Dual-Mode A2A v1.0 (/a2a · /.well-known/agent-card.json)",
       }),
       desc: t("gap.clients.a2a_desc", {
         default:
-          "Signed AgentCard discovery metadata and public JWKS verification endpoint.",
+          "Accepts deterministic GAP-QL ({ gapql }) and natural-language AI agent goals ({ text }), plus signed AgentCard & JWKS.",
       }),
       snippet: [
         `curl -sS "${resolvedEndpoints.agentCard}"`,
@@ -250,7 +282,7 @@
         default:
           "Run a single GAP query from the terminal and output its signed hybrid receipt.",
       }),
-      snippet: `cui gap query 'query { vmInstances { name status } }' --receipt --json`,
+      snippet: `cui gap query 'query { instances { ok data } }' --receipt --json`,
     },
   ]);
 
@@ -428,7 +460,7 @@
     approvalsError = "";
     try {
       const note = approvalNotes[item.id];
-      const res = await gapApi.decideApproval(item.id, decision, note);
+      const res = await gapApi.decideApproval(item.id, decision, note, item.taskId);
       const sigHash = extractSignatureHash(res, item.id);
       if (sigHash) {
         lastApprovalSignature = {
@@ -640,7 +672,7 @@
               {t("gap.modal.title", { default: "GraphProtocol Explorer" })}
             </h2>
             <span class="badge gap-badge-blue">
-              GAP v{status?.protocolVersion ?? "1.2.4"}
+              GAP v{status?.protocolVersion ?? "1.2.6"}
             </span>
             {#if status}
               <span class="badge gap-badge-purple">
@@ -881,7 +913,7 @@
                 onclick={() => applyPreset("traverse")}
               >
                 {t("gap.playground.preset_traverse", {
-                  default: "Live Topology Traverse",
+                  default: "Live Containers",
                 })}
               </button>
               <button
@@ -891,6 +923,15 @@
               >
                 {t("gap.playground.preset_resolve", {
                   default: "Resolve Container Intent",
+                })}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                onclick={() => applyPreset("decide")}
+              >
+                {t("gap.playground.preset_decide", {
+                  default: "System-1 Decide",
                 })}
               </button>
             </div>

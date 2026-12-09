@@ -11,7 +11,7 @@
   import { onMount, tick } from "svelte";
   import { uiState } from "../../store.svelte";
   import { aiApi, knowledgeBankApi } from "../../lib/api";
-  import { call } from "../../lib/api/client";
+  import { secretsApi } from "../../lib/api/secrets";
   import { globalToast } from "../../lib/globalToast";
   import { confirm } from "../../store/confirm.svelte";
   import Icon from "../Icon.svelte";
@@ -159,12 +159,7 @@
 
   async function refreshSecretStatus() {
     try {
-      secretStatus = await call<SecretStorageStatus>(
-        "get_secret_storage_status",
-        undefined,
-        "GET",
-        "/api/secrets/status",
-      );
+      secretStatus = await secretsApi.getStatus();
     } catch {
       // Best-effort status fetch; backend may be unavailable in pure static tests.
     }
@@ -194,14 +189,7 @@
     if (!trimmed || isSecretSentinel(trimmed)) return;
     secretBusy = true;
     try {
-      const next = await call<SecretStorageStatus>(
-        "save_ai_secret",
-        { provider: aiProvider, apiKey: trimmed },
-        "POST",
-        "/api/secrets/save",
-        undefined,
-        { provider: aiProvider, api_key: trimmed },
-      );
+      const next = await secretsApi.save(aiProvider, trimmed);
       secretStatus = next;
       mirrorKeySentinelInState(aiProvider, KEYCHAIN_SENTINEL);
       keyStoredViaSentinel = true;
@@ -221,14 +209,7 @@
   async function handleClearKeychainKey() {
     secretBusy = true;
     try {
-      const next = await call<SecretStorageStatus>(
-        "delete_ai_secret",
-        { provider: aiProvider },
-        "POST",
-        "/api/secrets/delete",
-        undefined,
-        { provider: aiProvider },
-      );
+      const next = await secretsApi.delete(aiProvider);
       secretStatus = next;
       mirrorKeySentinelInState(aiProvider, "");
       keyStoredViaSentinel = false;
@@ -251,12 +232,7 @@
   async function handleMigrateKeys() {
     secretBusy = true;
     try {
-      const next = await call<SecretStorageStatus>(
-        "migrate_ai_secrets_to_keychain",
-        undefined,
-        "POST",
-        "/api/secrets/migrate",
-      );
+      const next = await secretsApi.migrate();
       secretStatus = next;
       if (next.storedProviders.includes(aiProvider)) {
         mirrorKeySentinelInState(aiProvider, KEYCHAIN_SENTINEL);

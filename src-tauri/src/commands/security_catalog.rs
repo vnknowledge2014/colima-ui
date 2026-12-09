@@ -148,6 +148,7 @@ pub struct CatalogSuggestions {
     pub alternatives: Vec<Alternative>,
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn security_alternatives(
     image_ref: String,

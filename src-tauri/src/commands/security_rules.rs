@@ -123,6 +123,7 @@ pub fn rule_pack() -> &'static RulePack {
 
 /// The pack, for the UI: a result carries rule ids, and this is what turns an id
 /// into something a person can read and act on.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn security_rule_pack() -> Result<&'static RulePack, crate::error::ColimaError> {
     Ok(rule_pack())

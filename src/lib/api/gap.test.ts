@@ -1,13 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { gapApi } from "./gap";
-import * as client from "./client";
+import * as gapClient from "./gapClient";
 import enLocale from "../../locales/en.json";
 import viLocale from "../../locales/vi.json";
 import jaLocale from "../../locales/ja.json";
 import zhLocale from "../../locales/zh.json";
 
-vi.mock("./client", () => ({
-  call: vi.fn(),
+vi.mock("./gapClient", () => ({
+  gapOp: vi.fn(),
+  gapExecute: vi.fn(),
+  gapDecide: vi.fn(),
+  gapSubscribe: vi.fn(),
 }));
 
 describe("gapApi", () => {
@@ -15,241 +18,221 @@ describe("gapApi", () => {
     vi.clearAllMocks();
   });
 
-  it("calls gap_status via GET /api/gap/status", async () => {
+  it("calls system.gapStatus via gapOp and normalizes endpoints", async () => {
     const status = {
-      protocolVersion: "1.2.4",
+      protocolVersion: "1.2.6",
       issuer: "did:web:localhost:colima-ui",
-      snapshotGeneration: 1,
-      branchSetHash: "hash-branches-1",
-      branchCount: 8,
-      operationCount: 28,
-      readOnlyCount: 16,
-      mutatingCount: 12,
+      snapshotGeneration: 2,
+      branchSetHash: "hash-branches-2",
+      branchCount: 7,
+      operationCount: 255,
+      readOnlyCount: 112,
+      mutatingCount: 138,
       policyVersionHex: "0x1234567890abcdef",
       policyVersionU64: 42,
       ed25519KeyId: "colimaui-ed25519-aaa",
       mldsa65KeyId: "colimaui-mldsa65-bbb",
       pendingApprovals: 1,
       receiptCount: 3,
+      peerInbound: false,
+      warnings: [],
       endpoints: {
-        graphql: "http://127.0.0.1:11420/graphql",
-        mcpGap: "http://127.0.0.1:11420/mcp/gap",
-        agUi: "http://127.0.0.1:11420/ag-ui",
-        agUiCapabilities: "http://127.0.0.1:11420/ag-ui/capabilities",
-        agentCard: "http://127.0.0.1:11420/.well-known/agent-card.json",
-        jwks: "http://127.0.0.1:11420/.well-known/gap-jwks.json",
+        graphql: "/graphql",
+        graphqlStream: "/graphql/stream",
+        mcp: "/mcp",
+        a2a: "/a2a",
+        agUi: "/ag-ui",
+        agUiCapabilities: "/ag-ui/capabilities",
+        agentCard: "/.well-known/agent-card.json",
+        jwks: "/.well-known/gap-jwks.json",
       },
     };
-    vi.mocked(client.call).mockResolvedValue(status);
+    vi.mocked(gapClient.gapOp).mockResolvedValue(status);
 
     const res = await gapApi.getStatus();
 
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_status",
-      undefined,
-      "GET",
-      "/api/gap/status",
-    );
-    expect(res.protocolVersion).toBe("1.2.4");
-    expect(res.branchCount).toBe(8);
+    expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapStatus");
+    expect(res.protocolVersion).toBe("1.2.6");
+    expect(res.branchCount).toBe(7);
+    expect(res.endpoints.mcp).toBe("/mcp");
+    expect(res.endpoints.graphqlStream).toBe("/graphql/stream");
   });
 
-  it("calls gap_metagraph via GET /api/gap/metagraph", async () => {
-    const metagraph = {
-      generation: 1,
-      branchSetHash: "hash-meta-1",
-      groupCount: 8,
-      tokensEstimate: 480,
-      branches: [],
-    };
-    vi.mocked(client.call).mockResolvedValue(metagraph);
-
-    const res = await gapApi.getMetaGraph();
-
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_metagraph",
-      undefined,
-      "GET",
-      "/api/gap/metagraph",
-    );
-    expect(res.groupCount).toBe(8);
-  });
-
-  it("calls gap_search with default and explicit limits", async () => {
-    vi.mocked(client.call).mockResolvedValue({
-      query: "containers",
-      totalHits: 1,
-      tokensEstimate: 90,
-      hits: [],
+  it("queries __metaGraph and __search via gapExecute", async () => {
+    vi.mocked(gapClient.gapExecute).mockResolvedValueOnce({
+      data: {
+        __metaGraph: {
+          generation: 2,
+          groupCount: 7,
+          tokensEstimate: 480,
+          branches: [],
+        },
+      },
     });
 
-    await gapApi.search("containers");
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_search",
-      { query: "containers", limit: 8 },
-      "POST",
-      "/api/gap/search",
-      undefined,
-      { query: "containers", limit: 8 },
+    const mg = await gapApi.getMetaGraph();
+    expect(gapClient.gapExecute).toHaveBeenCalledWith(
+      expect.objectContaining({ operationName: "GapMetaGraph" }),
     );
+    expect(mg.groupCount).toBe(7);
 
-    await gapApi.search("trivy", 5);
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_search",
-      { query: "trivy", limit: 5 },
-      "POST",
-      "/api/gap/search",
-      undefined,
-      { query: "trivy", limit: 5 },
+    vi.mocked(gapClient.gapExecute).mockResolvedValueOnce({
+      data: {
+        __search: {
+          tokensEstimate: 90,
+          abstained: false,
+          hits: [
+            {
+              name: "containers",
+              branch: "docker",
+              kind: "OPERATION",
+              sideEffect: "NONE",
+              trust: "T0",
+              description: "List containers",
+              sdl: "containers(input: { all: true }) { ok data }",
+              score: 0.98,
+            },
+          ],
+        },
+      },
+    });
+
+    const sr = await gapApi.search("containers", 5);
+    expect(gapClient.gapExecute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operationName: "GapSearch",
+        variables: { q: "containers", first: 5 },
+      }),
     );
+    expect(sr.totalHits).toBe(1);
+    expect(sr.hits[0]?.id).toBe("containers");
   });
 
-  it("calls gap_execute and gap_explain with normalized camelCase args", async () => {
-    vi.mocked(client.call).mockResolvedValue({ data: { ok: true } });
+  it("executes queries, explains plans, and invokes System-1 decide", async () => {
+    vi.mocked(gapClient.gapExecute).mockResolvedValueOnce({ data: { ok: true } });
 
     await gapApi.execute({
       query: "query { __metaGraph { generation } }",
       includeReceipt: true,
       dryRun: false,
     });
+    expect(gapClient.gapExecute).toHaveBeenCalledWith({
+      query: "query { __metaGraph { generation } }",
+      includeReceipt: true,
+      dryRun: false,
+    });
 
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_execute",
-      {
-        query: "query { __metaGraph { generation } }",
-        variables: {},
-        operationName: null,
-        includeReceipt: true,
-        dryRun: false,
-        idempotencyKey: null,
-        approvedBy: null,
-        approvalId: null,
+    vi.mocked(gapClient.gapExecute).mockResolvedValueOnce({
+      data: {
+        gap: {
+          explain: {
+            plan: { operationKind: "query", maxDepth: 2, aliasCount: 0, decision: "ALLOW" },
+            branchesTouched: ["docker"],
+            estimatedCost: 1,
+            pushdowns: ["containers"],
+            warnings: [],
+          },
+        },
       },
-      "POST",
-      "/api/gap/query",
-      undefined,
-      {
-        query: "query { __metaGraph { generation } }",
-        variables: {},
-        operationName: null,
-        includeReceipt: true,
-        dryRun: false,
-        idempotencyKey: null,
-        approvedBy: null,
-        approvalId: null,
-      },
-    );
+    });
 
-    await gapApi.explain("query { vmInstances { name } }", { limit: 5 });
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_explain",
-      { query: "query { vmInstances { name } }", variables: { limit: 5 } },
-      "POST",
-      "/api/gap/explain",
-      undefined,
-      { query: "query { vmInstances { name } }", variables: { limit: 5 } },
-    );
+    const report = await gapApi.explain("query { containers { ok data } }", { all: true });
+    expect(report.valid).toBe(true);
+    expect(report.branchesTouched).toEqual(["docker"]);
+
+    vi.mocked(gapClient.gapDecide).mockResolvedValueOnce({
+      status: "COMPLETED",
+      model: "colima-s1",
+      router: "s1:colima-s1",
+      inputTokens: 10,
+      outputTokens: 0,
+      answers: [],
+    });
+    const decided = await gapApi.decide({ ok: true }, [
+      { key: "k1", kind: "NOUL", instructions: "Safe?" },
+    ]);
+    expect(decided.outputTokens).toBe(0);
+    expect(gapClient.gapDecide).toHaveBeenCalledWith({
+      state: { ok: true },
+      questions: [{ key: "k1", kind: "NOUL", instructions: "Safe?" }],
+    });
   });
 
-  it("calls gap_list_receipts and gap_verify_receipt for string and object inputs", async () => {
-    vi.mocked(client.call).mockResolvedValue([]);
+  it("handles receipts, approvals, pubkeys, PROV-O, and branch reload via GAP", async () => {
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce([]);
     await gapApi.listReceipts(15);
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_list_receipts",
-      { limit: 15 },
-      "GET",
-      "/api/gap/receipts",
-      { limit: "15" },
-    );
+    expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapReceipts", { limit: 15 });
 
-    vi.mocked(client.call).mockResolvedValue({
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
       valid: true,
       classicalValid: true,
       pqcValid: true,
       anchorValid: true,
       auditSeq: 7,
     });
-
-    const receiptObj = { id: "urn:uuid:rcpt-1", type: ["VerifiableCredential"] };
+    const receiptObj = { id: "urn:uuid:rcpt-1" };
     await gapApi.verifyReceipt(receiptObj, true, " 0xabc123 ");
-
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_verify_receipt",
-      {
-        receiptJson: JSON.stringify(receiptObj),
-        requirePqc: true,
-        expectedPolicyVersion: "0xabc123",
-      },
-      "POST",
-      "/api/gap/receipts/verify",
-      undefined,
-      {
-        receiptJson: JSON.stringify(receiptObj),
-        requirePqc: true,
-        expectedPolicyVersion: "0xabc123",
-      },
-    );
-
-    await gapApi.verifyReceipt('{"id":"rcpt-2"}');
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_verify_receipt",
-      {
-        receiptJson: '{"id":"rcpt-2"}',
-        requirePqc: false,
-        expectedPolicyVersion: null,
-      },
-      "POST",
-      "/api/gap/receipts/verify",
-      undefined,
-      {
-        receiptJson: '{"id":"rcpt-2"}',
-        requirePqc: false,
-        expectedPolicyVersion: null,
-      },
-    );
-  });
-
-  it("calls gap_list_approvals, gap_decide_approval, gap_export_pubkey, and gap_export_provo", async () => {
-    vi.mocked(client.call).mockResolvedValue([]);
-    await gapApi.listApprovals();
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_list_approvals",
-      undefined,
-      "GET",
-      "/api/gap/approvals",
-    );
-
-    vi.mocked(client.call).mockResolvedValue({
-      approval: { id: "appr-1", status: "APPROVED", approvalSignatureHash: "sig-1" },
+    expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapVerifyReceipt", {
+      receiptJson: JSON.stringify(receiptObj),
+      requirePqc: true,
+      expectedPolicyVersion: "0xabc123",
     });
-    await gapApi.decideApproval("appr-1", "APPROVE", "verified operator");
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_decide_approval",
-      { approvalId: "appr-1", decision: "APPROVE", note: "verified operator" },
-      "POST",
-      "/api/gap/approvals/decide",
-      undefined,
-      { approvalId: "appr-1", decision: "APPROVE", note: "verified operator" },
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
+      pending: [
+        {
+          id: "task-1",
+          contextId: "ctx-1",
+          state: "INPUT_REQUIRED",
+          pendingApproval: {
+            id: "appr-1",
+            action: "colima.deleteInstance",
+            summary: "Delete VM",
+            sideEffect: "IRREVERSIBLE",
+            expiresAt: "2026-12-10T00:00:00Z",
+          },
+          createdAt: "2026-12-09T00:00:00Z",
+        },
+      ],
+    });
+    const approvals = await gapApi.listApprovals();
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0]?.id).toBe("appr-1");
+    expect(approvals[0]?.taskId).toBe("task-1");
+
+    vi.mocked(gapClient.gapExecute).mockResolvedValueOnce({
+      data: {
+        gap: {
+          decideApproval: { id: "task-1", state: "COMPLETED" },
+        },
+      },
+    });
+    await gapApi.decideApproval("appr-1", "APPROVE", "verified operator", "task-1");
+    expect(gapClient.gapExecute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operationName: "GapDecideApproval",
+        variables: {
+          taskId: "task-1",
+          approvalId: "appr-1",
+          decision: "APPROVE",
+          note: "verified operator",
+        },
+      }),
     );
 
-    vi.mocked(client.call).mockResolvedValue({ issuer: "did:web:localhost:colima-ui" });
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({ issuer: "did:web:localhost:colima-ui" });
     await gapApi.exportPubkeys();
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_export_pubkey",
-      undefined,
-      "GET",
-      "/api/gap/pubkey",
-    );
+    expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapPubkey");
 
-    vi.mocked(client.call).mockResolvedValue({ "@context": {} });
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({ "@context": {} });
     await gapApi.exportProvO(12);
-    expect(client.call).toHaveBeenCalledWith(
-      "gap_export_provo",
-      { limit: 12 },
-      "GET",
-      "/api/gap/provo",
-      { limit: "12" },
-    );
+    expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapProvo", { limit: 12 });
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({ reloaded: "k8s", snapshotGeneration: 4 });
+    await gapApi.reloadBranch("k8s");
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapReloadBranch", {
+      branch: "k8s",
+    });
   });
 });
 

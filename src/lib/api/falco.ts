@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 /**
  * Runtime security events, read from Falco.
@@ -99,43 +99,18 @@ export interface FalcoExplainPayload {
 }
 
 export const falcoApi = {
-  state: () => call<FalcoState>("falco_state", undefined, "GET", "/api/security/falco/state"),
+  state: () =>
+    gapOp<FalcoState>("query", "falcoState"),
 
   events: (limit = 200) =>
-    call<FalcoEvent[]>("falco_events", { limit }, "GET", "/api/security/falco/events", {
-      limit: String(limit),
-    }),
+    gapOp<FalcoEvent[]>("query", "falcoEvents", { limit }),
 
-  /**
-   * Start or stop the reader. Stopping is never gated on entitlement — a
-   * background loop a lapsed user can see and cannot stop is indefensible.
-   */
   setWatching: (enabled: boolean) =>
-    call<boolean>(
-      "falco_set_watching",
-      { enabled },
-      "POST",
-      "/api/security/falco/watch",
-      undefined,
-      { enabled }
-    ),
+    gapOp<boolean>("mutation", "falcoSetWatching", { enabled }),
 
   watching: () =>
-    call<boolean>("falco_watching", undefined, "GET", "/api/security/falco/watch"),
+    gapOp<boolean>("query", "falcoWatching"),
 
-  /**
-   * Build (but do not send) the prompt explaining these events.
-   *
-   * The request itself is made by the caller with the user's own key, so the
-   * payload can be shown first — the same order compose diagnosis established.
-   */
   explainPayload: (eventIds: number[]) =>
-    call<FalcoExplainPayload>(
-      "falco_explain_payload",
-      { eventIds },
-      "POST",
-      "/api/security/falco/explain",
-      undefined,
-      { eventIds }
-    ),
+    gapOp<FalcoExplainPayload>("mutation", "falcoExplain", { eventIds }),
 };

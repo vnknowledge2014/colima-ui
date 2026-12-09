@@ -1,107 +1,46 @@
-//! Dual-transport HTTP client for talking to a running ColimaUI Desktop instance.
+//! HTTP + GraphProtocol client for `cui` CLI -> ColimaUI Desktop communication.
 //!
-//! Probes `~/.colima-ui/api_port` first (250ms `/api/health` check), falls back to
-//! scanning `11420..=11429` on `127.0.0.1`, and reads `~/.colima-ui/api_token`.
-//! When the Desktop server is unreachable or unauthenticated, callers fall back
-//! seamlessly to direct in-process `colima_ui_lib` execution.
+//! Probes `~/.colima-ui/api_port` first (`/api/health` liveness check), falls back to
+//! `11420..=11429`, reads `~/.colima-ui/api_token`, and executes all control-plane
+//! operations natively against `POST /graphql` and `POST /graphql/stream` (`GAP v1.2.6`).
+//!
+//! Every `reqwest::Client` explicitly calls `.no_proxy()` so proxy environment variables
+//! never hijack localhost loopback calls.
 
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use reqwest::{Client, StatusCode};
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::gap::{GapExecuteRequest, global_gateway};
 
 /// Port range used by `api_server::start_api_server`.
 pub const PORT_RANGE: std::ops::RangeInclusive<u16> = 11420..=11429;
 
-/// Parse a recorded port string and accept it only if it lies inside [`PORT_RANGE`].
-pub fn parse_recorded_port(raw: &str) -> Option<u16> {
-    raw.trim()
-        .parse::<u16>()
-        .ok()
-        .filter(|port| PORT_RANGE.contains(port))
+/// Result of calling the Desktop GraphQL endpoint.
+#[derive(Debug, Clone)]
+pub enum HttpOutcome {
+    /// Successful GraphQL or JSON response payload.
+    Ok(Value),
+    /// Server responded, but returned a GraphQL or application error.
+    ApiErr(String),
+    /// Server unreachable, auth mismatch (`401`/`403`), or unexpected transport failure —
+    /// safe to fall back to in-process execution.
+    Unavailable(String),
 }
 
-/// Inspect `~/.colima-ui/api_token` and `~/.colima-ui/api_port` metadata for `doctor`.
-#[derive(Debug, Clone)]
-pub struct CredentialStatus {
+/// Snapshot of `~/.colima-ui/{api_port,api_token}` used by `cui doctor`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CredentialsInspection {
     pub data_dir: PathBuf,
+    pub port_file_present: bool,
+    pub recorded_port: Option<u16>,
     pub token_file_present: bool,
     pub token_non_empty: bool,
     pub token_permissions_0600: bool,
-    pub recorded_port: Option<u16>,
-}
-
-pub fn inspect_credentials() -> CredentialStatus {
-    let data_dir = crate::path_util::app_data_dir();
-    let token_path = data_dir.join("api_token");
-    let port_path = data_dir.join("api_port");
-
-    let meta = fs::metadata(&token_path).ok();
-    let token_file_present = meta.is_some();
-
-    #[cfg(unix)]
-    let token_permissions_0600 = meta.as_ref().is_some_and(|m| {
-        use std::os::unix::fs::PermissionsExt;
-        (m.permissions().mode() & 0o777) == 0o600
-    });
-    #[cfg(not(unix))]
-    let token_permissions_0600 = token_file_present;
-
-    let token_non_empty = fs::read_to_string(&token_path)
-        .ok()
-        .is_some_and(|s| !s.trim().is_empty());
-
-    let recorded_port = fs::read_to_string(&port_path)
-        .ok()
-        .and_then(|raw| parse_recorded_port(&raw));
-
-    CredentialStatus {
-        data_dir,
-        token_file_present,
-        token_non_empty,
-        token_permissions_0600,
-        recorded_port,
-    }
-}
-
-pub fn percent_encode_component(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => {
-                use std::fmt::Write;
-                let _ = write!(&mut out, "%{byte:02X}");
-            }
-        }
-    }
-    out
-}
-
-pub fn build_query_url(base: &str, path: &str, params: &[(&str, &str)]) -> String {
-    if params.is_empty() {
-        return format!("{base}{path}");
-    }
-    let encoded: Vec<String> = params
-        .iter()
-        .map(|(k, v)| format!("{}={}", percent_encode_component(k), percent_encode_component(v)))
-        .collect();
-    format!("{base}{path}?{}", encoded.join("&"))
-}
-
-/// Outcome of an HTTP request to the local ColimaUI Desktop API.
-#[derive(Debug)]
-pub enum HttpOutcome {
-    /// Desktop API could not be reached, rejected auth, or lacked the route — caller may fall back.
-    Unavailable(String),
-    /// Desktop API answered with `success: true` (unwrapped `data` value).
-    Ok(Value),
-    /// Desktop API answered with an explicit application error (`success: false`).
-    ApiErr(String),
 }
 
 #[derive(Debug, Clone)]
@@ -109,13 +48,58 @@ pub struct DesktopClient {
     client: Client,
     pub base_url: String,
     pub port: u16,
-    pub token: String,
+    token: String,
+}
+
+pub fn parse_recorded_port(raw: &str) -> Option<u16> {
+    let trimmed = raw.trim();
+    let port: u16 = trimmed.parse().ok()?;
+    if PORT_RANGE.contains(&port) {
+        Some(port)
+    } else {
+        None
+    }
+}
+
+/// Inspect `~/.colima-ui/api_port` and `~/.colima-ui/api_token` without printing secrets.
+pub fn inspect_credentials() -> CredentialsInspection {
+    let data_dir = crate::path_util::app_data_dir();
+    let port_path = data_dir.join("api_port");
+    let token_path = data_dir.join("api_token");
+
+    let recorded_port = fs::read_to_string(&port_path)
+        .ok()
+        .and_then(|s| parse_recorded_port(&s));
+
+    let token_raw = fs::read_to_string(&token_path).ok();
+    let token_non_empty = token_raw
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+
+    #[cfg(unix)]
+    let token_permissions_0600 = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(&token_path)
+            .ok()
+            .is_some_and(|m| (m.permissions().mode() & 0o777) == 0o600)
+    };
+    #[cfg(not(unix))]
+    let token_permissions_0600 = token_path.exists();
+
+    CredentialsInspection {
+        data_dir,
+        port_file_present: port_path.exists(),
+        recorded_port,
+        token_file_present: token_path.exists(),
+        token_non_empty,
+        token_permissions_0600,
+    }
 }
 
 async fn probe_health(client: &Client, port: u16) -> bool {
     let url = format!("http://127.0.0.1:{port}/api/health");
     client
-        .get(&url)
+        .get(url)
         .timeout(Duration::from_millis(250))
         .send()
         .await
@@ -129,8 +113,6 @@ fn loopback_http_client_from_builder(builder: reqwest::ClientBuilder) -> Client 
         .unwrap_or_else(|_| Client::new())
 }
 
-/// Build an HTTP client for loopback Desktop API calls that bypasses HTTP_PROXY
-/// and system proxy configuration.
 fn loopback_http_client() -> Client {
     loopback_http_client_from_builder(Client::builder())
 }
@@ -201,55 +183,38 @@ impl DesktopClient {
         None
     }
 
-    pub async fn get(
+    /// Executes an arbitrary GraphQL document against `POST /graphql` and returns the
+    /// raw JSON envelope (`{ data, errors, extensions }`).
+    pub async fn graphql(
         &self,
-        path: &str,
-        query: &[(&str, &str)],
+        query: &str,
+        variables: Option<Value>,
+        extensions: Option<Value>,
         timeout: Duration,
     ) -> HttpOutcome {
-        let url = build_query_url(&self.base_url, path, query);
-        let req = self
-            .client
-            .get(url)
-            .header("Authorization", format!("Bearer {}", self.token))
-            .timeout(timeout);
-        self.send_and_unwrap(req).await
-    }
+        let mut body = serde_json::Map::new();
+        body.insert("query".to_owned(), Value::String(query.to_owned()));
+        if let Some(v) = variables {
+            if !v.is_null() {
+                body.insert("variables".to_owned(), v);
+            }
+        }
+        if let Some(ext) = extensions {
+            if !ext.is_null() {
+                body.insert("extensions".to_owned(), ext);
+            }
+        }
 
-    pub async fn post_json(
-        &self,
-        path: &str,
-        query: &[(&str, &str)],
-        body: &Value,
-        timeout: Duration,
-    ) -> HttpOutcome {
-        let url = build_query_url(&self.base_url, path, query);
-        let req = self
-            .client
-            .post(url)
-            .header("Authorization", format!("Bearer {}", self.token))
-            .json(body)
-            .timeout(timeout);
-        self.send_and_unwrap(req).await
-    }
-
-    pub async fn post_empty(
-        &self,
-        path: &str,
-        query: &[(&str, &str)],
-        timeout: Duration,
-    ) -> HttpOutcome {
-        let url = build_query_url(&self.base_url, path, query);
-        let req = self
+        let url = format!("{}/graphql", self.base_url);
+        let resp = match self
             .client
             .post(url)
             .header("Authorization", format!("Bearer {}", self.token))
-            .timeout(timeout);
-        self.send_and_unwrap(req).await
-    }
-
-    async fn send_and_unwrap(&self, req: reqwest::RequestBuilder) -> HttpOutcome {
-        let resp = match req.send().await {
+            .json(&Value::Object(body))
+            .timeout(timeout)
+            .send()
+            .await
+        {
             Ok(r) => r,
             Err(e) => return HttpOutcome::Unavailable(format!("Connection failed: {e}")),
         };
@@ -267,12 +232,76 @@ impl DesktopClient {
             Err(e) => return HttpOutcome::Unavailable(format!("Failed reading body: {e}")),
         };
 
-        unwrap_response_json(status, &text)
+        if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
+            if status.is_success() || parsed.get("errors").is_some() {
+                return HttpOutcome::Ok(parsed);
+            }
+            return HttpOutcome::ApiErr(extract_error_string(&parsed, &text));
+        }
+
+        HttpOutcome::ApiErr(format!("HTTP {status}: {text}"))
     }
 
-    /// Connect to `/api/events` SSE stream and deliver parsed events to `on_event`.
-    /// Returns `Ok(collected_count)` when `limit` is reached or stream closes.
-    pub async fn stream_sse<F>(
+    /// Executes one standard `{ <field>(input: $input) { ok data } }` branch operation
+    /// against `POST /graphql` and unwraps `data.<field>.data`.
+    pub async fn graphql_op(
+        &self,
+        kind: &str,
+        field: &str,
+        input: Option<Value>,
+        timeout: Duration,
+    ) -> HttpOutcome {
+        let doc = format!("{kind}($input: JSON) {{ {field}(input: $input) {{ ok data }} }}");
+        let vars = json!({ "input": input.unwrap_or_else(|| json!({})) });
+        match self.graphql(&doc, Some(vars), None, timeout).await {
+            HttpOutcome::Ok(envelope) => unwrap_graphql_op_envelope(&envelope, field),
+            other => other,
+        }
+    }
+
+    /// Probes canonical GAP HTTP endpoints for `cui doctor`.
+    pub async fn probe_gap_endpoints(&self) -> Value {
+        let graphql_ok = matches!(
+            self.graphql("{ __metaGraph { generation } }", None, None, Duration::from_secs(2))
+                .await,
+            HttpOutcome::Ok(v) if v.get("data").is_some()
+        );
+        let agent_card_ok = self
+            .client
+            .get(format!("{}/.well-known/agent-card.json", self.base_url))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        let jwks_ok = self
+            .client
+            .get(format!("{}/.well-known/gap-jwks.json", self.base_url))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        let mcp_ok = self
+            .client
+            .post(format!("{}/mcp", self.base_url))
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+
+        json!({
+            "graphql": graphql_ok,
+            "agentCard": agent_card_ok,
+            "jwks": jwks_ok,
+            "mcp": mcp_ok,
+        })
+    }
+
+    /// Streams GraphQL subscriptions over `POST /graphql/stream` (`graphql-sse`).
+    pub async fn stream_graphql_sse<F>(
         &self,
         topics: Option<&str>,
         filter: Option<&str>,
@@ -283,17 +312,92 @@ impl DesktopClient {
     where
         F: FnMut(&Value),
     {
-        let mut params: Vec<(&str, &str)> = Vec::new();
-        if let Some(t) = topics.map(str::trim).filter(|s| !s.is_empty()) {
-            params.push(("topics", t));
-        }
-        let url = build_query_url(&self.base_url, "/api/events", &params);
+        let raw_topics: Vec<String> = topics
+            .unwrap_or("")
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
 
+        let (sub_field, default_topics): (&str, Vec<String>) = if raw_topics.iter().any(|t| {
+            let l = t.to_ascii_lowercase();
+            l.contains("instance") || l.contains("colima")
+        }) {
+            (
+                "instanceEvents",
+                vec![
+                    "instance-state-updated".to_owned(),
+                    "colima-not-detected".to_owned(),
+                ],
+            )
+        } else if raw_topics.iter().any(|t| {
+            let l = t.to_ascii_lowercase();
+            l.contains("metric") || l.contains("alert") || l.contains("heal")
+        }) {
+            (
+                "metricsAndAlerts",
+                vec![
+                    "metrics-updated".to_owned(),
+                    "alert-fired".to_owned(),
+                    "self-heal-action".to_owned(),
+                ],
+            )
+        } else if raw_topics.iter().any(|t| {
+            let l = t.to_ascii_lowercase();
+            l.contains("security") || l.contains("falco") || l.contains("detonation")
+        }) {
+            (
+                "securityEvents",
+                vec![
+                    "security-scan-progress".to_owned(),
+                    "security-scan-complete".to_owned(),
+                    "falco-alert".to_owned(),
+                ],
+            )
+        } else if raw_topics.iter().any(|t| {
+            let l = t.to_ascii_lowercase();
+            l.contains("ui") || l.contains("chat")
+        }) {
+            (
+                "uiEvents",
+                vec![
+                    "ui-navigate".to_owned(),
+                    "agent-external-chat-turn".to_owned(),
+                ],
+            )
+        } else {
+            (
+                "dockerEvents",
+                vec![
+                    "docker-state-updated".to_owned(),
+                    "docker-connection-lost".to_owned(),
+                    "docker-reconnected".to_owned(),
+                ],
+            )
+        };
+
+        let selected_topics = if raw_topics.is_empty() {
+            default_topics
+        } else {
+            raw_topics
+        };
+
+        let query = format!(
+            "subscription($topics: [String!]) {{ {sub_field}(topics: $topics) {{ topic data }} }}"
+        );
+
+        let url = format!("{}/graphql/stream", self.base_url);
         let mut req = self
             .client
-            .get(url)
+            .post(url)
             .header("Accept", "text/event-stream")
-            .header("Authorization", format!("Bearer {}", self.token));
+            .header("Content-Type", "application/json")
+            .header("Authorization", format!("Bearer {}", self.token))
+            .json(&json!({
+                "query": query,
+                "variables": { "topics": selected_topics },
+            }));
 
         if let Some(t) = timeout {
             req = req.timeout(t);
@@ -302,10 +406,10 @@ impl DesktopClient {
         let mut resp = req
             .send()
             .await
-            .map_err(|e| format!("Failed to connect to /api/events: {e}"))?;
+            .map_err(|e| format!("Failed to connect to /graphql/stream: {e}"))?;
 
         if !resp.status().is_success() {
-            return Err(format!("/api/events returned HTTP {}", resp.status()));
+            return Err(format!("/graphql/stream returned HTTP {}", resp.status()));
         }
 
         let filter_lower = filter
@@ -316,7 +420,7 @@ impl DesktopClient {
         let mut collected = Vec::new();
         let mut line_buf = String::new();
         let mut pending_bytes: Vec<u8> = Vec::new();
-        let mut current_event = String::from("message");
+        let mut current_event = String::from("next");
         let mut current_data_lines: Vec<String> = Vec::new();
 
         loop {
@@ -366,27 +470,42 @@ impl DesktopClient {
                 if raw_line.is_empty() {
                     if !current_data_lines.is_empty() {
                         let data_joined = current_data_lines.join("\n");
-                        let parsed_data = serde_json::from_str::<Value>(&data_joined)
+                        let parsed = serde_json::from_str::<Value>(&data_joined)
                             .unwrap_or_else(|_| Value::String(data_joined.clone()));
+
+                        let inner = parsed
+                            .pointer(&format!("/payload/data/{sub_field}"))
+                            .or_else(|| parsed.pointer(&format!("/data/{sub_field}")))
+                            .cloned()
+                            .unwrap_or_else(|| parsed.clone());
+
+                        let topic_name = inner
+                            .get("topic")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&current_event)
+                            .to_owned();
+                        let event_payload = inner.get("data").cloned().unwrap_or(inner);
+
                         let envelope = json!({
-                            "event": current_event,
-                            "data": parsed_data,
+                            "event": topic_name,
+                            "data": event_payload,
                         });
 
                         let matches_filter = match &filter_lower {
                             Some(needle) => {
                                 current_event.to_ascii_lowercase().contains(needle)
+                                    || topic_name.to_ascii_lowercase().contains(needle)
                                     || data_joined.to_ascii_lowercase().contains(needle)
                             }
                             None => true,
                         };
 
-                        if matches_filter {
+                        if matches_filter && current_event != "complete" {
                             on_event(&envelope);
                             collected.push(envelope);
                         }
 
-                        current_event = String::from("message");
+                        current_event = String::from("next");
                         current_data_lines.clear();
 
                         if limit.is_some_and(|max| collected.len() >= max) {
@@ -410,6 +529,145 @@ impl DesktopClient {
 
         Ok(collected)
     }
+}
+
+fn unwrap_graphql_op_envelope(envelope: &Value, field: &str) -> HttpOutcome {
+    if let Some(errs) = envelope.get("errors").and_then(Value::as_array) {
+        if !errs.is_empty() {
+            let joined: Vec<String> = errs
+                .iter()
+                .map(|e| {
+                    e.get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("GraphQL error")
+                        .to_owned()
+                })
+                .collect();
+            return HttpOutcome::ApiErr(joined.join("; "));
+        }
+    }
+
+    if let Some(op_node) = envelope.get("data").and_then(|d| d.get(field)) {
+        if op_node.get("ok").and_then(Value::as_bool) == Some(false) {
+            return HttpOutcome::ApiErr(extract_error_string(op_node, "Operation returned ok=false"));
+        }
+        if let Some(data) = op_node.get("data") {
+            return HttpOutcome::Ok(data.clone());
+        }
+        return HttpOutcome::Ok(op_node.clone());
+    }
+
+    if let Some(data) = envelope.get("data") {
+        return HttpOutcome::Ok(data.clone());
+    }
+
+    HttpOutcome::ApiErr(format!("Missing GraphQL data for `{field}`: {envelope}"))
+}
+
+/// Executes a standard `{ <field>(input: $input) { ok data } }` operation against the live
+/// Desktop `/graphql` server or, when offline, the embedded `ColimaGapGateway` in-process.
+pub async fn gap_call(
+    client: Option<&DesktopClient>,
+    kind: &str,
+    field: &str,
+    input: Value,
+    timeout: Duration,
+) -> Result<Value, String> {
+    if let Some(c) = client {
+        match c.graphql_op(kind, field, Some(input.clone()), timeout).await {
+            HttpOutcome::Ok(v) => return Ok(v),
+            HttpOutcome::ApiErr(e) => return Err(e),
+            HttpOutcome::Unavailable(_) => {}
+        }
+    }
+
+    super::ensure_kb_init();
+    let gw = global_gateway().await?;
+    let mut vars = serde_json::Map::new();
+    vars.insert("input".to_owned(), input);
+    let doc = format!("{kind}($input: JSON) {{ {field}(input: $input) {{ ok data }} }}");
+    let resp = gw
+        .execute_local(GapExecuteRequest {
+            query: doc,
+            variables: vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+
+    let val = serde_json::to_value(&resp).map_err(|e| e.to_string())?;
+    match unwrap_graphql_op_envelope(&val, field) {
+        HttpOutcome::Ok(v) => Ok(v),
+        HttpOutcome::ApiErr(e) | HttpOutcome::Unavailable(e) => Err(e),
+    }
+}
+
+/// Converts a typed return value cleanly when calling `gap_call` expecting `T`.
+pub async fn gap_call_typed<T: for<'de> Deserialize<'de>>(
+    client: Option<&DesktopClient>,
+    kind: &str,
+    field: &str,
+    input: Value,
+    timeout: Duration,
+) -> Result<T, String> {
+    let val = gap_call(client, kind, field, input, timeout).await?;
+    serde_json::from_value(val).map_err(|e| format!("Failed decoding `{field}` payload: {e}"))
+}
+
+/// Executes an arbitrary GraphQL document over live HTTP `/graphql` or offline embedded gateway,
+/// returning the raw `{ data, errors, extensions }` JSON value.
+pub async fn gap_raw(
+    client: Option<&DesktopClient>,
+    query: &str,
+    variables: Option<Value>,
+    include_receipt: bool,
+    dry_run: bool,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let mut gap_ext = serde_json::Map::new();
+    if dry_run {
+        gap_ext.insert("dryRun".to_owned(), Value::Bool(true));
+    }
+    if include_receipt {
+        gap_ext.insert(
+            "requires".to_owned(),
+            Value::Array(vec![Value::String("executionReceipt".to_owned())]),
+        );
+    }
+    let extensions = if gap_ext.is_empty() {
+        None
+    } else {
+        Some(json!({ "gap": gap_ext }))
+    };
+
+    if let Some(c) = client {
+        match c
+            .graphql(query, variables.clone(), extensions.clone(), timeout)
+            .await
+        {
+            HttpOutcome::Ok(v) => return Ok(v),
+            HttpOutcome::ApiErr(e) => return Err(e),
+            HttpOutcome::Unavailable(_) => {}
+        }
+    }
+
+    super::ensure_kb_init();
+    let gw = global_gateway().await?;
+    let var_map = variables
+        .as_ref()
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let resp = gw
+        .execute_local(GapExecuteRequest {
+            query: query.to_owned(),
+            variables: var_map,
+            include_receipt,
+            dry_run,
+            extensions,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    serde_json::to_value(resp).map_err(|e| e.to_string())
 }
 
 fn extract_error_string(err_val: &Value, fallback: &str) -> String {
@@ -505,8 +763,6 @@ mod tests {
         assert_eq!(direct_resp.status(), StatusCode::OK);
         assert_eq!(direct_resp.text().await.expect("body"), "ok");
 
-        // Even if a builder starts with an unreachable proxy (simulating HTTP_PROXY),
-        // `.no_proxy()` must strip it and connect directly to loopback.
         let unreachable_proxy =
             reqwest::Proxy::all("http://127.0.0.1:1").expect("valid proxy definition");
         let no_proxy_resp = loopback_http_client_from_builder(Client::builder().proxy(unreachable_proxy))

@@ -113,31 +113,31 @@ describe('Tier 1: Feature Coverage (PROJECT.md 20 Features in Isolation)', () =>
   // -------------------------------------------------------------------------
   // Feature 3: HTTP API Reference Endpoint
   // -------------------------------------------------------------------------
-  describe('F3: HTTP API Reference Endpoint', async () => {
-    const libRs = await readProjectFile('src-tauri/src/lib.rs');
+  describe('F3: GAP Reference Query', async () => {
+    const systemBranchRs = await readProjectFile('src-tauri/src/gap/branches/system.rs');
     const systemRs = await readProjectFile('src-tauri/src/commands/system.rs');
     const aiApiTs = await readProjectFile('src/lib/api/ai.ts');
 
-    it('3.1: registers system::read_reference in Tauri invoke handler', () => {
-      expect(libRs).toContain('system::read_reference');
+    it('3.1: registers readReference in the GAP system branch', () => {
+      expect(systemBranchRs).toContain('"readReference"');
     });
 
-    it('3.2: read_reference command accepts app handle and path string', () => {
-      expect(systemRs).toContain('pub async fn read_reference(app: tauri::AppHandle, path: String)');
+    it('3.2: system branch delegates readReference to system::read_reference_auto', () => {
+      expect(systemBranchRs).toContain('system::read_reference_auto(&path)');
+      expect(systemRs).toContain('pub fn read_reference_auto(rel_path: &str)');
     });
 
-    it('3.3: resolves resources directory safely from app.path().resource_dir()', () => {
-      expect(systemRs).toMatch(/app\s*\.path\(\)\s*\.resource_dir\(\)/);
-      expect(systemRs).toContain('read_reference_from_dir(&resources_dir, &path)');
+    it('3.3: resolves resources directory safely via read_reference_from_dir', () => {
+      expect(systemRs).toContain('read_reference_from_dir(&dir, rel_path)');
     });
 
-    it('3.4: maps internal string errors to ColimaError', () => {
-      expect(systemRs).toMatch(/map_err\(\|e:\s*String\|\s*crate::error::ColimaError::from\(e\)\)/);
+    it('3.4: maps invalid argument or read errors to NGC errors', () => {
+      expect(systemBranchRs).toContain('read_reference_auto(&path).map_err(to_ngc_err)');
     });
 
-    it('3.5: client API provides readReference calling /api/system/reference', () => {
-      expect(aiApiTs).toContain('read_reference');
-      expect(aiApiTs).toContain('/api/system/reference');
+    it('3.5: client API provides readReference calling gapOp("query", "readReference")', () => {
+      expect(aiApiTs).toContain('readReference');
+      expect(aiApiTs).toContain('"readReference"');
     });
   });
 

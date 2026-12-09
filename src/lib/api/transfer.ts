@@ -1,4 +1,5 @@
-import { call } from "./client";
+import { invokeThinShell, isTauri } from "./client";
+import { gapOp } from "./gapClient";
 
 // ===== Background transfers =====
 //
@@ -73,69 +74,43 @@ export const transferApi = {
    * express.
    */
   saveImages: (images: string[], destDir: string, fileName: string, overwrite = false) =>
-    call<TransferStarted>(
-      "image_save",
-      { images, destDir, fileName, overwrite },
-      "POST",
-      "/api/images/save",
-      undefined,
-      { images, destDir, fileName, overwrite }
-    ),
-
-  loadImages: (tarPath: string) =>
-    call<TransferStarted>("image_load", { tarPath }, "POST", "/api/images/load", undefined, {
-      tarPath,
+    invokeThinShell<TransferStarted>("image_save", {
+      images,
+      destDir,
+      fileName,
+      overwrite,
     }),
 
+  loadImages: (tarPath: string) =>
+    invokeThinShell<TransferStarted>("image_load", { tarPath }),
+
   copyToContainer: (containerId: string, hostPath: string, containerPath: string) =>
-    call<TransferStarted>(
-      "copy_to_container",
-      { containerId, hostPath, containerPath },
-      "POST",
-      "/api/containers/cp/to",
-      undefined,
-      { containerId, hostPath, containerPath }
-    ),
+    invokeThinShell<TransferStarted>("copy_to_container", {
+      containerId,
+      hostPath,
+      containerPath,
+    }),
 
   copyFromContainer: (
     containerId: string,
     containerPath: string,
     destDir: string,
     fileName: string,
-    overwrite = false
+    overwrite = false,
   ) =>
-    call<TransferStarted>(
-      "copy_from_container",
-      { containerId, containerPath, destDir, fileName, overwrite },
-      "POST",
-      "/api/containers/cp/from",
-      undefined,
-      { containerId, containerPath, destDir, fileName, overwrite }
-    ),
-
-  /**
-   * Ask a transfer to stop.
-   *
-   * The outcome is not a boolean because the two ways it can fail need different
-   * handling: `alreadyFinished` should settle the entry, `unknownJob` means the
-   * client's view is stale and should be reconciled against `list()`. A `false`
-   * covered both and left the UI showing "cancelling…" forever.
-   *
-   * `cancelled` only means the request landed — the terminal state still arrives
-   * as a `transfer.done` event carrying `cancelled: true`.
-   */
-  cancel: (jobId: string) =>
-    call<CancelOutcome>("cancel_transfer", { jobId }, "POST", "/api/transfers/cancel", undefined, {
-      jobId,
+    invokeThinShell<TransferStarted>("copy_from_container", {
+      containerId,
+      containerPath,
+      destDir,
+      fileName,
+      overwrite,
     }),
 
-  /**
-   * Every transfer this backend knows about.
-   *
-   * Events are the fast path and are lossy — the SSE channel drops frames under
-   * lag by design — so this is the source of truth after a reconnect or a reload.
-   * Finished jobs stay listed for about a minute, which is what lets a client that
-   * missed the terminal event still learn how the job ended.
-   */
-  list: () => call<TransferSnapshot[]>("transfer_list", {}, "GET", "/api/transfers"),
+  cancel: (jobId: string) =>
+    invokeThinShell<CancelOutcome>("cancel_transfer", { jobId }),
+
+  list: () =>
+    isTauri()
+      ? invokeThinShell<TransferSnapshot[]>("transfer_list")
+      : gapOp<TransferSnapshot[]>("query", "transfers"),
 };

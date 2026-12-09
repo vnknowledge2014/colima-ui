@@ -1,16 +1,40 @@
-import { call } from "./client";
+import {
+  gapDecide,
+  gapExecute,
+  gapOp,
+  type DecisionBatchView,
+  type DecisionQuestionInput,
+  type GapExecuteRequest,
+  type GapExecuteResponse,
+} from "./gapClient";
 
-/** Discovery endpoints exposed by the GraphProtocol (GAP v1.2.4) gateway. */
+export type {
+  DecideBatchRequest,
+  DecisionAnswerView,
+  DecisionBatchView,
+  DecisionCriterionInput,
+  DecisionProbabilityView,
+  DecisionQuestionInput,
+  DecisionQuestionKind,
+  DecisionStatus,
+  GapErrorView,
+  GapExecuteRequest,
+  GapExecuteResponse,
+} from "./gapClient";
+
+/** Discovery endpoints exposed by the native `GraphProtocol v1.2.6` gateway. */
 export interface GapEndpoints {
   graphql: string;
-  mcpGap: string;
+  graphqlStream: string;
+  mcp: string;
+  a2a: string;
   agUi: string;
   agUiCapabilities: string;
   agentCard: string;
   jwks: string;
 }
 
-/** Gateway status summary returned by `gap_status` / `GET /api/gap/status`. */
+/** Gateway status summary returned by `system.gapStatus`. */
 export interface GapStatusSummary {
   protocolVersion: string;
   issuer: string;
@@ -26,6 +50,8 @@ export interface GapStatusSummary {
   mldsa65KeyId: string;
   pendingApprovals: number;
   receiptCount: number;
+  peerInbound: boolean;
+  warnings: string[];
   endpoints: GapEndpoints;
 }
 
@@ -41,11 +67,11 @@ export interface GapMetaBranch {
   operationCount: number;
   readOnlyCount: number;
   mutatingCount: number;
-  specHash: string;
-  pinnedDescHash: string;
+  specHash?: string;
+  pinnedDescHash?: string;
 }
 
-/** L0 MetaGraph catalog summary returned by `gap_metagraph` / `GET /api/gap/metagraph`. */
+/** L0 MetaGraph catalog summary returned by `Query.__metaGraph`. */
 export interface GapMetaGraph {
   generation: number;
   branchSetHash: string;
@@ -54,7 +80,7 @@ export interface GapMetaGraph {
   branches: GapMetaBranch[];
 }
 
-/** Ranked operation match returned by `gap_search` / `POST /api/gap/search`. */
+/** Ranked operation match returned by `Query.__search`. */
 export interface GapSearchHit {
   id: string;
   branch: string;
@@ -64,17 +90,20 @@ export interface GapSearchHit {
   description: string;
   skeleton: string;
   score: number;
+  path?: string;
+  group?: string | null;
 }
 
-/** Search payload returned by `gap_search` / `POST /api/gap/search`. */
+/** Search payload returned by `Query.__search`. */
 export interface GapSearchResult {
   query: string;
+  abstained?: boolean;
   totalHits: number;
   tokensEstimate: number;
   hits: GapSearchHit[];
 }
 
-/** Pre-flight GraphQL/Cedar cost & policy explain report. */
+/** Pre-flight GraphQL/Cedar cost & policy explain report from `Query.gap.explain`. */
 export interface GapExplainReport {
   valid: boolean;
   operationKind: string;
@@ -86,6 +115,8 @@ export interface GapExplainReport {
   decision: string;
   requiresApproval: boolean;
   warnings: string[];
+  pushdowns?: string[];
+  plan?: unknown;
 }
 
 /** Stored W3C VC v2.0 hybrid execution receipt summary. */
@@ -145,16 +176,7 @@ export interface GatewayPubkeyExport {
 }
 
 /** Request payload for `gapApi.execute`. */
-export interface GapExecutePayload {
-  query: string;
-  variables?: Record<string, unknown>;
-  operationName?: string | null;
-  includeReceipt?: boolean;
-  dryRun?: boolean;
-  idempotencyKey?: string | null;
-  approvedBy?: string | null;
-  approvalId?: string | null;
-}
+export type GapExecutePayload = GapExecuteRequest;
 
 /** GAP metadata extension attached to GraphQL execution responses. */
 export interface GapResponseExtension {
@@ -167,107 +189,304 @@ export interface GapResponseExtension {
   [key: string]: unknown;
 }
 
-/** GraphQL response envelope returned by `gap_execute` / `POST /api/gap/query`. */
-export interface GapExecuteResponse {
-  data?: unknown;
-  errors?: Array<{
-    message: string;
-    extensions?: Record<string, unknown>;
-    [key: string]: unknown;
-  }>;
-  extensions?: {
-    gap?: GapResponseExtension;
-    [key: string]: unknown;
-  };
-}
-
 /** Response returned after approving or denying a pending GAP mutation. */
 export interface GapApprovalDecisionResponse {
   approval?: PendingApprovalItem;
   executionResult?: GapExecuteResponse | unknown | null;
   execution?: GapExecuteResponse | null;
   id?: string;
+  state?: string;
   status?: string;
   approvalSignatureHash?: string | null;
+  error?: { code?: string; message?: string } | null;
   [key: string]: unknown;
 }
 
-/** Typed GraphProtocol (GAP v1.2.4) client spanning Tauri IPC and HTTP routes. */
+const META_GRAPH_QUERY = `query GapMetaGraph {
+  __metaGraph {
+    generation
+    groupCount
+    tokensEstimate
+    branches {
+      id
+      protocol
+      trust
+      status
+      synopsis
+      nodeCategories
+      edgePredicates
+      operationCount
+      readOnlyCount
+      mutatingCount
+    }
+  }
+}`;
+
+const SEARCH_QUERY = `query GapSearch($q: String!, $first: Int) {
+  __search(query: $q, first: $first) {
+    tokensEstimate
+    abstained
+    hits {
+      score
+      kind
+      name
+      path
+      branch
+      group
+      description
+      sdl
+      sideEffect
+      trust
+    }
+  }
+}`;
+
+const EXPLAIN_QUERY = `query GapExplain($doc: String!, $vars: JSON) {
+  gap {
+    explain(document: $doc, variables: $vars) {
+      plan
+      branchesTouched
+      estimatedCost
+      pushdowns
+      warnings
+    }
+  }
+}`;
+
+const DECIDE_APPROVAL_MUTATION = `mutation GapDecideApproval($taskId: ID!, $approvalId: ID!, $decision: ApprovalDecision!, $note: String) {
+  gap {
+    decideApproval(taskId: $taskId, approvalId: $approvalId, decision: $decision, note: $note) {
+      id
+      state
+      pendingApproval {
+        id
+        action
+        summary
+        sideEffect
+        expiresAt
+      }
+      error {
+        code
+        message
+      }
+    }
+  }
+}`;
+
+function inferOperationKind(doc: string): string {
+  const trimmed = doc.trimStart().toLowerCase();
+  if (trimmed.startsWith("mutation")) return "mutation";
+  if (trimmed.startsWith("subscription")) return "subscription";
+  return "query";
+}
+
+function mapApprovalTaskNode(raw: unknown): PendingApprovalItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const node = raw as Record<string, unknown>;
+  if (typeof node.operation === "string" && typeof node.id === "string") {
+    return raw as PendingApprovalItem;
+  }
+  const pa =
+    node.pendingApproval && typeof node.pendingApproval === "object"
+      ? (node.pendingApproval as Record<string, unknown>)
+      : null;
+  if (!pa && node.state !== "INPUT_REQUIRED") return null;
+
+  const action = String(pa?.action ?? "");
+  const [branchPart] = action.includes(".") ? action.split(".", 1) : ["colima"];
+  return {
+    id: String(pa?.id ?? node.id ?? ""),
+    taskId: String(node.id ?? ""),
+    operation: action,
+    branch: branchPart || "system",
+    sideEffect: String(pa?.sideEffect ?? "IRREVERSIBLE"),
+    summary: String(pa?.summary ?? action ?? "Pending four-eyes approval"),
+    argsHash: "",
+    idempotencyKey: String(node.contextId ?? ""),
+    policyVersionHex: "",
+    status: pa ? "PENDING" : String(node.state ?? "PENDING"),
+    createdAt: String(node.createdAt ?? ""),
+    expiresAt: String(pa?.expiresAt ?? ""),
+    decidedBy: null,
+    decidedAt: null,
+    note: null,
+    approvalSignatureHash: null,
+  };
+}
+
+/** Native GraphProtocol (`GAP v1.2.6`) client spanning Tauri IPC (`gap_execute`/`gap_decide`) and `/graphql`. */
 export const gapApi = {
-  getStatus: () =>
-    call<GapStatusSummary>(
-      "gap_status",
-      undefined,
-      "GET",
-      "/api/gap/status",
-    ),
-
-  getMetaGraph: () =>
-    call<GapMetaGraph>(
-      "gap_metagraph",
-      undefined,
-      "GET",
-      "/api/gap/metagraph",
-    ),
-
-  search: (query: string, limit = 8) =>
-    call<GapSearchResult>(
-      "gap_search",
-      { query, limit },
-      "POST",
-      "/api/gap/search",
-      undefined,
-      { query, limit },
-    ),
-
-  execute: (payload: GapExecutePayload) => {
-    const normalized = {
-      query: payload.query,
-      variables: payload.variables ?? {},
-      operationName: payload.operationName ?? null,
-      includeReceipt: payload.includeReceipt ?? false,
-      dryRun: payload.dryRun ?? false,
-      idempotencyKey: payload.idempotencyKey ?? null,
-      approvedBy: payload.approvedBy ?? null,
-      approvalId: payload.approvalId ?? null,
-    };
-    return call<GapExecuteResponse>(
-      "gap_execute",
-      {
-        query: normalized.query,
-        variables: normalized.variables,
-        operationName: normalized.operationName,
-        includeReceipt: normalized.includeReceipt,
-        dryRun: normalized.dryRun,
-        idempotencyKey: normalized.idempotencyKey,
-        approvedBy: normalized.approvedBy,
-        approvalId: normalized.approvalId,
+  getStatus: async (): Promise<GapStatusSummary> => {
+    const raw = await gapOp<Partial<GapStatusSummary>>("query", "gapStatus");
+    return {
+      protocolVersion: raw?.protocolVersion ?? "1.2.6",
+      issuer: raw?.issuer ?? "",
+      snapshotGeneration: raw?.snapshotGeneration ?? 0,
+      branchSetHash: raw?.branchSetHash ?? "",
+      branchCount: raw?.branchCount ?? 0,
+      operationCount: raw?.operationCount ?? 0,
+      readOnlyCount: raw?.readOnlyCount ?? 0,
+      mutatingCount: raw?.mutatingCount ?? 0,
+      policyVersionHex: raw?.policyVersionHex ?? "",
+      policyVersionU64: raw?.policyVersionU64 ?? 0,
+      ed25519KeyId: raw?.ed25519KeyId ?? "",
+      mldsa65KeyId: raw?.mldsa65KeyId ?? "",
+      pendingApprovals: raw?.pendingApprovals ?? 0,
+      receiptCount: raw?.receiptCount ?? 0,
+      peerInbound: raw?.peerInbound ?? false,
+      warnings: Array.isArray(raw?.warnings) ? raw.warnings : [],
+      endpoints: {
+        graphql: raw?.endpoints?.graphql ?? "/graphql",
+        graphqlStream: raw?.endpoints?.graphqlStream ?? "/graphql/stream",
+        mcp: raw?.endpoints?.mcp ?? "/mcp",
+        a2a: raw?.endpoints?.a2a ?? "/a2a",
+        agUi: raw?.endpoints?.agUi ?? "/ag-ui",
+        agUiCapabilities: raw?.endpoints?.agUiCapabilities ?? "/ag-ui/capabilities",
+        agentCard: raw?.endpoints?.agentCard ?? "/.well-known/agent-card.json",
+        jwks: raw?.endpoints?.jwks ?? "/.well-known/gap-jwks.json",
       },
-      "POST",
-      "/api/gap/query",
-      undefined,
-      normalized,
-    );
+    };
   },
 
-  explain: (query: string, variables?: Record<string, unknown>) =>
-    call<GapExplainReport>(
-      "gap_explain",
-      { query, variables: variables ?? {} },
-      "POST",
-      "/api/gap/explain",
-      undefined,
-      { query, variables: variables ?? {} },
-    ),
+  getMetaGraph: async (): Promise<GapMetaGraph> => {
+    const resp = await gapExecute({
+      query: META_GRAPH_QUERY,
+      operationName: "GapMetaGraph",
+    });
+    if (resp.errors && resp.errors.length > 0) {
+      throw new Error(resp.errors[0]?.message ?? "Failed to query __metaGraph");
+    }
+    const mg = (resp.data as { __metaGraph?: Partial<GapMetaGraph> } | undefined)
+      ?.__metaGraph;
+    return {
+      generation: mg?.generation ?? 0,
+      branchSetHash: mg?.branchSetHash ?? "",
+      groupCount: mg?.groupCount ?? 0,
+      tokensEstimate: mg?.tokensEstimate ?? 0,
+      branches: Array.isArray(mg?.branches) ? mg.branches : [],
+    };
+  },
+
+  search: async (query: string, limit = 8): Promise<GapSearchResult> => {
+    const resp = await gapExecute({
+      query: SEARCH_QUERY,
+      operationName: "GapSearch",
+      variables: { q: query, first: limit },
+    });
+    if (resp.errors && resp.errors.length > 0) {
+      throw new Error(resp.errors[0]?.message ?? "Failed to query __search");
+    }
+    const raw = (
+      resp.data as
+        | {
+            __search?: {
+              tokensEstimate?: number;
+              abstained?: boolean;
+              hits?: Array<{
+                score?: number;
+                kind?: string;
+                name?: string;
+                path?: string;
+                branch?: string;
+                group?: string | null;
+                description?: string;
+                sdl?: string;
+                sideEffect?: string | null;
+                trust?: string;
+              }>;
+            };
+          }
+        | undefined
+    )?.__search;
+
+    const hits: GapSearchHit[] = (raw?.hits ?? []).map((h) => ({
+      id: h.name ?? h.path ?? "",
+      branch: h.branch ?? "",
+      kind: h.kind ?? "OPERATION",
+      sideEffect: h.sideEffect ?? "NONE",
+      trust: h.trust ?? "T0",
+      description: h.description ?? "",
+      skeleton: h.sdl ?? h.name ?? "",
+      score: typeof h.score === "number" ? h.score : 0,
+      path: h.path,
+      group: h.group ?? null,
+    }));
+
+    return {
+      query,
+      abstained: raw?.abstained ?? false,
+      totalHits: hits.length,
+      tokensEstimate: raw?.tokensEstimate ?? 0,
+      hits,
+    };
+  },
+
+  execute: (payload: GapExecutePayload): Promise<GapExecuteResponse> =>
+    gapExecute(payload),
+
+  explain: async (
+    query: string,
+    variables?: Record<string, unknown>,
+  ): Promise<GapExplainReport> => {
+    const resp = await gapExecute({
+      query: EXPLAIN_QUERY,
+      operationName: "GapExplain",
+      variables: { doc: query, vars: variables ?? {} },
+    });
+    if (resp.errors && resp.errors.length > 0) {
+      throw new Error(resp.errors[0]?.message ?? "Failed to explain GraphQL document");
+    }
+    const raw = (
+      resp.data as
+        | {
+            gap?: {
+              explain?: {
+                plan?: unknown;
+                branchesTouched?: string[];
+                estimatedCost?: number;
+                pushdowns?: string[];
+                warnings?: string[];
+              };
+            };
+          }
+        | undefined
+    )?.gap?.explain;
+
+    const warnings = Array.isArray(raw?.warnings) ? raw.warnings : [];
+    const branchesTouched = Array.isArray(raw?.branchesTouched)
+      ? raw.branchesTouched
+      : [];
+    const pushdowns = Array.isArray(raw?.pushdowns) ? raw.pushdowns : [];
+    const planObj =
+      raw?.plan && typeof raw.plan === "object"
+        ? (raw.plan as Record<string, unknown>)
+        : null;
+
+    return {
+      valid: warnings.length === 0,
+      operationKind: String(planObj?.operationKind ?? inferOperationKind(query)),
+      branchesTouched,
+      operations: Array.isArray(planObj?.operations)
+        ? (planObj.operations as string[])
+        : pushdowns,
+      estimatedCost: raw?.estimatedCost ?? 0,
+      maxDepth: typeof planObj?.maxDepth === "number" ? planObj.maxDepth : 0,
+      aliasCount: typeof planObj?.aliasCount === "number" ? planObj.aliasCount : 0,
+      decision: String(planObj?.decision ?? "ALLOW"),
+      requiresApproval: Boolean(planObj?.requiresApproval ?? false),
+      warnings,
+      pushdowns,
+      plan: raw?.plan,
+    };
+  },
+
+  decide: (
+    state: unknown,
+    questions: DecisionQuestionInput[],
+  ): Promise<DecisionBatchView> => gapDecide({ state, questions }),
 
   listReceipts: (limit = 20) =>
-    call<StoredReceiptSummary[]>(
-      "gap_list_receipts",
-      { limit },
-      "GET",
-      "/api/gap/receipts",
-      { limit: String(limit) },
-    ),
+    gapOp<StoredReceiptSummary[]>("query", "gapReceipts", { limit }),
 
   verifyReceipt: (
     receiptJson: string | Record<string, unknown>,
@@ -275,76 +494,77 @@ export const gapApi = {
     expectedPolicyVersion?: string,
   ) => {
     const rawReceipt =
-      typeof receiptJson === "string"
-        ? receiptJson
-        : JSON.stringify(receiptJson);
+      typeof receiptJson === "string" ? receiptJson : JSON.stringify(receiptJson);
     const expectedPolicy = expectedPolicyVersion?.trim()
       ? expectedPolicyVersion.trim()
       : null;
-    return call<ReceiptVerifyReport>(
-      "gap_verify_receipt",
-      {
-        receiptJson: rawReceipt,
-        requirePqc,
-        expectedPolicyVersion: expectedPolicy,
-      },
-      "POST",
-      "/api/gap/receipts/verify",
-      undefined,
-      {
-        receiptJson: rawReceipt,
-        requirePqc,
-        expectedPolicyVersion: expectedPolicy,
-      },
-    );
+    return gapOp<ReceiptVerifyReport>("query", "gapVerifyReceipt", {
+      receiptJson: rawReceipt,
+      requirePqc,
+      ...(expectedPolicy ? { expectedPolicyVersion: expectedPolicy } : {}),
+    });
   },
 
-  listApprovals: () =>
-    call<PendingApprovalItem[]>(
-      "gap_list_approvals",
-      undefined,
-      "GET",
-      "/api/gap/approvals",
-    ),
+  listApprovals: async (): Promise<PendingApprovalItem[]> => {
+    const res = await gapOp<
+      PendingApprovalItem[] | { pending?: unknown[]; tasks?: unknown[] }
+    >("query", "gapApprovals");
+    const rawList = Array.isArray(res)
+      ? res
+      : Array.isArray(res?.pending)
+        ? res.pending
+        : Array.isArray(res?.tasks)
+          ? res.tasks
+          : [];
+    return rawList
+      .map(mapApprovalTaskNode)
+      .filter((item): item is PendingApprovalItem => item !== null);
+  },
 
-  decideApproval: (
+  decideApproval: async (
     approvalId: string,
     decision: "APPROVE" | "DENY" | string,
     note?: string,
-  ) => {
+    taskId?: string,
+  ): Promise<GapApprovalDecisionResponse> => {
     const cleanNote = note?.trim() ? note.trim() : null;
-    return call<GapApprovalDecisionResponse>(
-      "gap_decide_approval",
-      {
+    const normalizedDecision =
+      String(decision).trim().toUpperCase() === "DENY" ? "DENY" : "APPROVE";
+    const resolvedTaskId = taskId?.trim() || approvalId;
+    const resp = await gapExecute({
+      query: DECIDE_APPROVAL_MUTATION,
+      operationName: "GapDecideApproval",
+      variables: {
+        taskId: resolvedTaskId,
         approvalId,
-        decision,
+        decision: normalizedDecision,
         note: cleanNote,
       },
-      "POST",
-      "/api/gap/approvals/decide",
-      undefined,
-      {
-        approvalId,
-        decision,
-        note: cleanNote,
-      },
-    );
+    });
+    if (resp.errors && resp.errors.length > 0) {
+      throw new Error(resp.errors[0]?.message ?? "Failed to decide GAP approval");
+    }
+    const task = (
+      resp.data as { gap?: { decideApproval?: Record<string, unknown> } } | undefined
+    )?.gap?.decideApproval;
+    if (!task) {
+      return {
+        id: resolvedTaskId,
+        status: normalizedDecision === "APPROVE" ? "APPROVED" : "DENIED",
+      };
+    }
+    return {
+      ...task,
+      status: String(task.state ?? (normalizedDecision === "APPROVE" ? "COMPLETED" : "REJECTED")),
+    };
   },
 
   exportPubkeys: () =>
-    call<GatewayPubkeyExport>(
-      "gap_export_pubkey",
-      undefined,
-      "GET",
-      "/api/gap/pubkey",
-    ),
+    gapOp<GatewayPubkeyExport>("query", "gapPubkey"),
 
   exportProvO: (limit = 20) =>
-    call<Record<string, unknown>>(
-      "gap_export_provo",
-      { limit },
-      "GET",
-      "/api/gap/provo",
-      { limit: String(limit) },
-    ),
+    gapOp<Record<string, unknown>>("query", "gapProvo", { limit }),
+
+  reloadBranch: (branch = "k8s") =>
+    gapOp<Record<string, unknown>>("mutation", "gapReloadBranch", { branch }),
 };

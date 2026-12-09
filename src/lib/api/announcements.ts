@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 /**
  * The vendor announcement feed, as the backend hands it over.
@@ -40,5 +40,5 @@ export const announcementsApi = {
    * feed, so the caller can keep showing what it already had.
    */
   fetch: () =>
-    call<AnnouncementFeed>("announcements_fetch", undefined, "GET", "/api/announcements"),
+    gapOp<AnnouncementFeed>("query", "announcements"),
 };

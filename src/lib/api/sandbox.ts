@@ -1,14 +1,18 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 // ===== Shell Sandbox API =====
 
 export const sandboxApi = {
   execute: (command: string) =>
-    call<{ stdout: string; stderr: string; exit_code: number }>(
-      "sandbox_execute", { command }, "POST", "/api/sandbox/execute", undefined, { command }
+    gapOp<{ stdout: string; stderr: string; exit_code: number }>(
+      "mutation",
+      "sandboxExecute",
+      { command },
     ),
   executeApproved: (command: string) =>
-    call<{ stdout: string; stderr: string; exit_code: number }>(
-      "sandbox_execute_approved", { command }, "POST", "/api/sandbox/execute-approved", undefined, { command }
+    gapOp<{ stdout: string; stderr: string; exit_code: number }>(
+      "mutation",
+      "sandboxExecuteApproved",
+      { command },
     ),
 };

@@ -8,11 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::commands::{
-    colima, colima_config, compose, compose_autofix, compose_autofix_apply, compose_diagnose,
-    containers, k8s_cluster, k8s_resources, kind, knowledge_bank, kubernetes, lima, networks,
-    runtime, system, volumes,
-};
+use crate::commands::{colima, colima_config, k8s_cluster, k8s_resources, kubernetes, lima, runtime};
 use crate::services::container::ContainerService;
 
 use super::args::{
@@ -20,7 +16,7 @@ use super::args::{
     LimaCommand, NetworkCommand, PortForwardAction, PresetsCommand, SystemCommand, VmCommand,
     VolumeCommand,
 };
-use super::client::{DesktopClient, HttpOutcome};
+use super::client::{DesktopClient, gap_call};
 use super::ensure_kb_init;
 use super::output::{format_bytes, print_human_value, print_json_ok, truncate};
 
@@ -78,24 +74,6 @@ pub(crate) fn read_inline_or_file(raw_or_at_file: &str) -> Result<String, String
     } else {
         Ok(raw_or_at_file.to_string())
     }
-}
-
-/// Parse strictly inline YAML/JSON (no `@file` indirection, max 256 KiB) into
-/// `colima_config::ConfigChanges`. Used by MCP tools so untrusted callers cannot
-/// trigger arbitrary host file reads via `@/path`.
-pub(crate) fn parse_inline_yaml_to_config_changes(
-    content: &str,
-) -> Result<colima_config::ConfigChanges, String> {
-    if content.len() > 256 * 1024 {
-        return Err("Configuration YAML exceeds 256 KiB limit".to_string());
-    }
-    if content.trim().is_empty() {
-        return Err("Configuration YAML must not be empty".to_string());
-    }
-    if content.trim_start().starts_with('@') {
-        return Err("Inline YAML expected; '@file' paths are not permitted over MCP".to_string());
-    }
-    parse_yaml_content_to_config_changes(content)
 }
 
 /// Parse inline YAML/JSON or `@file` into `colima_config::ConfigChanges`, supporting
@@ -263,19 +241,7 @@ pub async fn handle_vm(
 ) -> Result<(), String> {
     match action {
         VmCommand::List => {
-            let val = if let Some(c) = client {
-                match c.get("/api/instances", &[], Duration::from_secs(10)).await {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let list = crate::instance_reader::list_instances_fast();
-                        serde_json::to_value(list).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let list = crate::instance_reader::list_instances_fast();
-                serde_json::to_value(list).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(client, "query", "instances", json!({}), Duration::from_secs(10)).await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -311,30 +277,14 @@ pub async fn handle_vm(
             Ok(())
         }
         VmCommand::Status { profile } => {
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/instances/status",
-                        &[("profile", profile.as_str())],
-                        Duration::from_secs(12),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let st = colima::instance_status(profile)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(st).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let st = colima::instance_status(profile)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(st).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "instanceStatus",
+                json!({ "profile": profile }),
+                Duration::from_secs(12),
+            )
+            .await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -383,100 +333,64 @@ pub async fn handle_vm(
             k8s,
         } => {
             let cfg = build_vm_start_config(&profile, cpus, memory, disk, runtime, arch, vm_type, k8s);
-            let msg = if let Some(c) = client {
-                let payload = serde_json::to_value(&cfg).map_err(|e| e.to_string())?;
-                match c
-                    .post_json("/api/instances/start", &[], &payload, Duration::from_secs(240))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Started").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => colima::start_instance(cfg)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                colima::start_instance(cfg).await.map_err(|e| e.to_string())?
-            };
+            let payload = serde_json::to_value(&cfg).map_err(|e| e.to_string())?;
+            let val = gap_call(
+                client,
+                "mutation",
+                "startInstance",
+                payload,
+                Duration::from_secs(240),
+            )
+            .await?;
+            let msg = val.as_str().unwrap_or("Started").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         VmCommand::Stop { profile, force } => {
-            let force_str = if force { "true" } else { "false" };
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/instances/stop",
-                        &[("profile", profile.as_str()), ("force", force_str)],
-                        Duration::from_secs(90),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Stopped").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => colima::stop_instance_cli(profile, force)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                colima::stop_instance_cli(profile, force)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "stopInstance",
+                json!({ "profile": profile, "force": force }),
+                Duration::from_secs(90),
+            )
+            .await?;
+            let msg = val.as_str().unwrap_or("Stopped").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         VmCommand::Restart { profile } => {
-            if let Some(c) = client {
-                let _ = c
-                    .post_empty(
-                        "/api/instances/stop",
-                        &[("profile", profile.as_str()), ("force", "false")],
-                        Duration::from_secs(90),
-                    )
-                    .await;
-                let cfg = build_vm_start_config(&profile, None, None, None, None, None, None, false);
-                let payload = serde_json::to_value(&cfg).map_err(|e| e.to_string())?;
-                match c
-                    .post_json("/api/instances/start", &[], &payload, Duration::from_secs(240))
-                    .await
-                {
-                    HttpOutcome::Ok(_) => {
-                        emit_message(&format!("Instance '{profile}' restarted"), use_json);
-                        return Ok(());
-                    }
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {}
-                }
-            }
-            let _ = colima::stop_instance_cli(profile.clone(), false).await;
+            let _ = gap_call(
+                client,
+                "mutation",
+                "stopInstance",
+                json!({ "profile": profile, "force": false }),
+                Duration::from_secs(90),
+            )
+            .await;
             let cfg = build_vm_start_config(&profile, None, None, None, None, None, None, false);
-            colima::start_instance(cfg).await.map_err(|e| e.to_string())?;
+            let payload = serde_json::to_value(&cfg).map_err(|e| e.to_string())?;
+            let _ = gap_call(
+                client,
+                "mutation",
+                "startInstance",
+                payload,
+                Duration::from_secs(240),
+            )
+            .await?;
             emit_message(&format!("Instance '{profile}' restarted"), use_json);
             Ok(())
         }
         VmCommand::Delete { profile, force } => {
-            let force_str = if force { "true" } else { "false" };
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/instances/delete",
-                        &[("profile", profile.as_str()), ("force", force_str)],
-                        Duration::from_secs(90),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Deleted").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => colima::delete_instance_cli(profile, force)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                colima::delete_instance_cli(profile, force)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "deleteInstance",
+                json!({ "profile": profile, "force": force }),
+                Duration::from_secs(90),
+            )
+            .await?;
+            let msg = val.as_str().unwrap_or("Deleted").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
@@ -543,31 +457,21 @@ pub async fn handle_vm(
             memory,
             disk,
         } => {
-            let body = json!({
-                "masterProfile": master_profile,
-                "workerProfile": worker_profile,
-                "cpus": cpus,
-                "memory": memory,
-                "disk": disk,
-            });
-            let msg = if let Some(c) = client {
-                match c
-                    .post_json("/api/instances/create-worker", &[], &body, Duration::from_secs(300))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Worker created").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        colima::create_worker_node(master_profile, worker_profile, cpus, memory)
-                            .await
-                            .map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                colima::create_worker_node(master_profile, worker_profile, cpus, memory)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "createWorkerNode",
+                json!({
+                    "masterProfile": master_profile,
+                    "workerProfile": worker_profile,
+                    "cpus": cpus,
+                    "memory": memory,
+                    "disk": disk,
+                }),
+                Duration::from_secs(300),
+            )
+            .await?;
+            let msg = val.as_str().unwrap_or("Worker created").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
@@ -599,35 +503,17 @@ pub async fn handle_config(
         }
         ConfigCommand::Preview { yaml, profile } => {
             let changes = parse_yaml_to_config_changes(&yaml)?;
-            let val = if let Some(c) = client {
-                let body = json!({
+            let val = gap_call(
+                client,
+                "mutation",
+                "previewColimaConfig",
+                json!({
                     "profile": profile,
                     "changes": config_changes_to_json(&changes),
-                });
-                match c
-                    .post_json(
-                        "/api/instances/config/preview",
-                        &[],
-                        &body,
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let res = colima_config::preview_colima_config(profile, changes)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(res).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let res = colima_config::preview_colima_config(profile, changes)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(res).map_err(|e| e.to_string())?
-            };
+                }),
+                Duration::from_secs(15),
+            )
+            .await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -645,49 +531,39 @@ pub async fn handle_config(
             let snapshot = get_config_snapshot_value(&profile, client).await?;
             let expected_mtime = snapshot.get("mtime").and_then(Value::as_i64).unwrap_or(0);
 
-            let mut val = if let Some(c) = client {
-                let body = json!({
+            let mut val = gap_call(
+                client,
+                "mutation",
+                "applyColimaConfig",
+                json!({
                     "profile": profile,
                     "changes": config_changes_to_json(&changes),
                     "expectedMtime": expected_mtime,
-                });
-                match c
-                    .post_json(
-                        "/api/instances/config/apply",
-                        &[],
-                        &body,
-                        Duration::from_secs(20),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let res = colima_config::apply_colima_config(
-                            profile.clone(),
-                            changes,
-                            expected_mtime,
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
-                        serde_json::to_value(res).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let res =
-                    colima_config::apply_colima_config(profile.clone(), changes, expected_mtime)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                serde_json::to_value(res).map_err(|e| e.to_string())?
-            };
+                }),
+                Duration::from_secs(20),
+            )
+            .await?;
 
             if restart {
-                let _ = colima::stop_instance_cli(profile.clone(), false).await;
+                let _ = gap_call(
+                    client,
+                    "mutation",
+                    "stopInstance",
+                    json!({ "profile": profile, "force": false }),
+                    Duration::from_secs(90),
+                )
+                .await;
                 let start_cfg =
                     build_vm_start_config(&profile, None, None, None, None, None, None, false);
-                colima::start_instance(start_cfg)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let payload = serde_json::to_value(&start_cfg).map_err(|e| e.to_string())?;
+                let _ = gap_call(
+                    client,
+                    "mutation",
+                    "startInstance",
+                    payload,
+                    Duration::from_secs(240),
+                )
+                .await?;
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("restarted".into(), json!(true));
                 }
@@ -707,24 +583,14 @@ pub(crate) async fn get_config_snapshot_value(
     profile: &str,
     client: Option<&DesktopClient>,
 ) -> Result<Value, String> {
-    if let Some(c) = client {
-        match c
-            .get(
-                "/api/instances/config",
-                &[("profile", profile)],
-                Duration::from_secs(10),
-            )
-            .await
-        {
-            HttpOutcome::Ok(v) => return Ok(v),
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {}
-        }
-    }
-    let snap = colima_config::get_colima_config(profile.to_string())
-        .await
-        .map_err(|e| e.to_string())?;
-    serde_json::to_value(snap).map_err(|e| e.to_string())
+    gap_call(
+        client,
+        "query",
+        "colimaConfig",
+        json!({ "profile": profile }),
+        Duration::from_secs(10),
+    )
+    .await
 }
 
 // ============================================================================
@@ -739,19 +605,7 @@ pub async fn handle_presets(
     ensure_kb_init();
     match action {
         PresetsCommand::List => {
-            let val = if let Some(c) = client {
-                match c.get("/api/presets", &[], Duration::from_secs(10)).await {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let map = knowledge_bank::get_all_presets().await?;
-                        serde_json::to_value(map).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let map = knowledge_bank::get_all_presets().await?;
-                serde_json::to_value(map).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(client, "query", "allPresets", json!({}), Duration::from_secs(10)).await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -788,72 +642,40 @@ pub async fn handle_presets(
             }))
             .map_err(|e| e.to_string())?;
 
-            let msg = if let Some(c) = client {
-                let body = json!({ "id": id, "configJson": config_json });
-                match c
-                    .post_json("/api/presets", &[], &body, Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Preset saved").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => knowledge_bank::save_preset(id, config_json)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                knowledge_bank::save_preset(id, config_json)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "savePreset",
+                json!({ "id": id, "configJson": config_json }),
+                Duration::from_secs(10),
+            )
+            .await?;
+            let msg = val.as_str().unwrap_or("Preset saved").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         PresetsCommand::Delete { id } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "id": id });
-                match c
-                    .post_json("/api/presets/delete", &[], &body, Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Preset deleted").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => knowledge_bank::delete_preset(id)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                knowledge_bank::delete_preset(id)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "deletePreset",
+                json!({ "id": id }),
+                Duration::from_secs(10),
+            )
+            .await?;
+            let msg = val.as_str().unwrap_or("Preset deleted").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         PresetsCommand::Snapshots { profile } => {
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/presets/snapshots",
-                        &[("profile", profile.as_str())],
-                        Duration::from_secs(10),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let snaps = knowledge_bank::list_all_preset_snapshots(profile)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(snaps).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let snaps = knowledge_bank::list_all_preset_snapshots(profile)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(snaps).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "allPresetSnapshots",
+                json!({ "profile": profile }),
+                Duration::from_secs(10),
+            )
+            .await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -876,23 +698,14 @@ pub async fn handle_container(
 ) -> Result<(), String> {
     match action {
         ContainerCommand::List { all } => {
-            let all_str = if all { "true" } else { "false" };
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/containers", &[("all", all_str)], Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let list = containers::list_containers_cli(all).await?;
-                        serde_json::to_value(list).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let list = containers::list_containers_cli(all).await?;
-                serde_json::to_value(list).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "containers",
+                json!({ "all": all }),
+                Duration::from_secs(15),
+            )
+            .await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -944,27 +757,15 @@ pub async fn handle_container(
             Ok(())
         }
         ContainerCommand::Logs { id, tail } => {
-            let tail_str = tail.to_string();
-            let logs = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/containers/logs",
-                        &[("containerId", id.as_str()), ("lines", tail_str.as_str())],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => containers::container_logs(id, tail)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                containers::container_logs(id, tail)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "containerLogs",
+                json!({ "containerId": id, "lines": tail }),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let logs = val.as_str().unwrap_or_default().to_string();
 
             if use_json {
                 print_json_ok(&json!({ "logs": logs }));
@@ -977,30 +778,16 @@ pub async fn handle_container(
             Ok(())
         }
         ContainerCommand::Inspect { id } => {
-            let raw = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/containers/inspect",
-                        &[("containerId", id.as_str())],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => try_parse_json_str(v),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let s = containers::inspect_container(id)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        try_parse_json_str(Value::String(s))
-                    }
-                }
-            } else {
-                let s = containers::inspect_container(id)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                try_parse_json_str(Value::String(s))
-            };
+            let raw = try_parse_json_str(
+                gap_call(
+                    client,
+                    "query",
+                    "inspectContainer",
+                    json!({ "containerId": id }),
+                    Duration::from_secs(15),
+                )
+                .await?,
+            );
 
             if use_json {
                 print_json_ok(&raw);
@@ -1010,35 +797,29 @@ pub async fn handle_container(
             Ok(())
         }
         ContainerCommand::Stats { id } => {
-            let raw = if let Some(c) = client {
-                let outcome = match &id {
-                    Some(cid) => {
-                        c.get(
-                            "/api/containers/stats",
-                            &[("containerId", cid.as_str())],
-                            Duration::from_secs(15),
-                        )
-                        .await
-                    }
-                    None => {
-                        c.get("/api/containers/stats/all", &[], Duration::from_secs(15))
-                            .await
-                    }
-                };
-                match outcome {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => ContainerService::auto_detect()
-                        .container_stats(id.as_deref())
-                        .await
-                        .map_err(|e| e.to_string())?,
+            let v = match &id {
+                Some(cid) => {
+                    gap_call(
+                        client,
+                        "query",
+                        "containerStats",
+                        json!({ "containerId": cid }),
+                        Duration::from_secs(15),
+                    )
+                    .await?
                 }
-            } else {
-                ContainerService::auto_detect()
-                    .container_stats(id.as_deref())
-                    .await
-                    .map_err(|e| e.to_string())?
+                None => {
+                    gap_call(
+                        client,
+                        "query",
+                        "allContainerStats",
+                        json!({}),
+                        Duration::from_secs(15),
+                    )
+                    .await?
+                }
             };
+            let raw = v.as_str().unwrap_or_default().to_string();
 
             let entries: Vec<Value> = raw
                 .lines()
@@ -1090,26 +871,15 @@ pub async fn handle_container(
             Ok(())
         }
         ContainerCommand::Top { id } => {
-            let out = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/containers/top",
-                        &[("containerId", id.as_str())],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => containers::container_top(id)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                containers::container_top(id)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "containerTop",
+                json!({ "containerId": id }),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let out = val.as_str().unwrap_or_default().to_string();
             emit_raw_or_json(&out, "processes", use_json);
             Ok(())
         }
@@ -1132,45 +902,29 @@ pub async fn handle_container(
             run_simple_container_action("remove", &id, force, client, use_json).await
         }
         ContainerCommand::Rename { id, new_name } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "containerId": id, "newName": new_name });
-                match c
-                    .post_json("/api/containers/rename", &[], &body, Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Renamed").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => containers::rename_container(id, new_name)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                containers::rename_container(id, new_name)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "renameContainer",
+                json!({ "containerId": id, "newName": new_name }),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let msg = val.as_str().unwrap_or("Renamed").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         ContainerCommand::Exec { id, cmd } => {
             let joined = cmd.join(" ");
-            let out = if let Some(c) = client {
-                let body = json!({ "containerId": id, "command": joined });
-                match c
-                    .post_json("/api/containers/exec", &[], &body, Duration::from_secs(60))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => containers::container_exec(id, joined)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                containers::container_exec(id, joined)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "containerExec",
+                json!({ "containerId": id, "command": joined }),
+                Duration::from_secs(60),
+            )
+            .await?;
+            let out = val.as_str().unwrap_or_default().to_string();
             emit_raw_or_json(&out, "output", use_json);
             Ok(())
         }
@@ -1182,8 +936,11 @@ pub async fn handle_container(
             detach,
         } => {
             let cname = name.unwrap_or_default();
-            let out = if let Some(c) = client {
-                let body = json!({
+            let val = gap_call(
+                client,
+                "mutation",
+                "runContainer",
+                json!({
                     "image": image,
                     "name": cname,
                     "ports": ports,
@@ -1192,40 +949,11 @@ pub async fn handle_container(
                     "detach": detach,
                     "removeOnExit": false,
                     "extraArgs": [],
-                });
-                match c
-                    .post_json("/api/containers/run", &[], &body, Duration::from_secs(300))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => containers::run_container(
-                        image,
-                        cname,
-                        ports,
-                        env,
-                        Vec::new(),
-                        detach,
-                        false,
-                        Vec::new(),
-                    )
-                    .await
-                    .map_err(|e| e.to_string())?,
-                }
-            } else {
-                containers::run_container(
-                    image,
-                    cname,
-                    ports,
-                    env,
-                    Vec::new(),
-                    detach,
-                    false,
-                    Vec::new(),
-                )
-                .await
-                .map_err(|e| e.to_string())?
-            };
+                }),
+                Duration::from_secs(300),
+            )
+            .await?;
+            let out = val.as_str().unwrap_or_default().to_string();
             emit_message(&out, use_json);
             Ok(())
         }
@@ -1246,35 +974,24 @@ async fn run_simple_container_action(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    if let Some(c) = client {
-        let path = format!("/api/containers/{verb}");
-        let force_str = if force { "true" } else { "false" };
-        let params: Vec<(&str, &str)> = if verb == "remove" {
-            vec![("containerId", id), ("force", force_str)]
-        } else {
-            vec![("containerId", id)]
-        };
-        match c.post_empty(&path, &params, Duration::from_secs(30)).await {
-            HttpOutcome::Ok(v) => {
-                emit_message(v.as_str().unwrap_or("OK"), use_json);
-                return Ok(());
-            }
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {}
-        }
-    }
-
-    let cid = id.to_string();
-    let msg = match verb {
-        "start" => containers::start_container(cid).await.map_err(|e| e.to_string())?,
-        "stop" => containers::stop_container(cid).await.map_err(|e| e.to_string())?,
-        "restart" => containers::restart_container(cid).await.map_err(|e| e.to_string())?,
-        "pause" => containers::pause_container(cid).await.map_err(|e| e.to_string())?,
-        "unpause" => containers::unpause_container(cid).await.map_err(|e| e.to_string())?,
-        "remove" => containers::remove_container(cid, force).await.map_err(|e| e.to_string())?,
+    let field = match verb {
+        "start" => "startContainer",
+        "stop" => "stopContainer",
+        "restart" => "restartContainer",
+        "pause" => "pauseContainer",
+        "unpause" => "unpauseContainer",
+        "remove" => "removeContainer",
         _ => return Err(format!("Unsupported container action: {verb}")),
     };
-    emit_message(&msg, use_json);
+    let val = gap_call(
+        client,
+        "mutation",
+        field,
+        json!({ "containerId": id, "force": force }),
+        Duration::from_secs(30),
+    )
+    .await?;
+    emit_message(val.as_str().unwrap_or("OK"), use_json);
     Ok(())
 }
 
@@ -1289,25 +1006,7 @@ pub async fn handle_image(
 ) -> Result<(), String> {
     match action {
         ImageCommand::List => {
-            let val = if let Some(c) = client {
-                match c.get("/api/images", &[], Duration::from_secs(15)).await {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let imgs = ContainerService::auto_detect()
-                            .list_images()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(imgs).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let imgs = ContainerService::auto_detect()
-                    .list_images()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(imgs).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(client, "query", "images", json!({}), Duration::from_secs(15)).await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -1342,30 +1041,16 @@ pub async fn handle_image(
             Ok(())
         }
         ImageCommand::Inspect { id } => {
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/images/inspect",
-                        &[("imageId", id.as_str())],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => try_parse_json_str(v),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let s = containers::inspect_image(id)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        try_parse_json_str(Value::String(s))
-                    }
-                }
-            } else {
-                let s = containers::inspect_image(id)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                try_parse_json_str(Value::String(s))
-            };
+            let val = try_parse_json_str(
+                gap_call(
+                    client,
+                    "query",
+                    "inspectImage",
+                    json!({ "imageId": id }),
+                    Duration::from_secs(15),
+                )
+                .await?,
+            );
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -1374,98 +1059,47 @@ pub async fn handle_image(
             Ok(())
         }
         ImageCommand::Pull { image } => {
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/images/pull",
-                        &[("imageName", image.as_str())],
-                        Duration::from_secs(300),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Pulled").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => ContainerService::auto_detect()
-                        .pull_image(&image)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                ContainerService::auto_detect()
-                    .pull_image(&image)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "pullImage",
+                json!({ "imageName": image }),
+                Duration::from_secs(300),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Pulled").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         ImageCommand::Tag { source, target } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "source": source, "target": target });
-                match c
-                    .post_json("/api/images/tag", &[], &body, Duration::from_secs(20))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Tagged").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => containers::tag_image(source, target)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                containers::tag_image(source, target)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "tagImage",
+                json!({ "source": source, "target": target }),
+                Duration::from_secs(20),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Tagged").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         ImageCommand::Remove { id, force } => {
-            let force_str = if force { "true" } else { "false" };
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/images/remove",
-                        &[("imageId", id.as_str()), ("force", force_str)],
-                        Duration::from_secs(30),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Removed").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => ContainerService::auto_detect()
-                        .remove_image(&id, force)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                ContainerService::auto_detect()
-                    .remove_image(&id, force)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "removeImage",
+                json!({ "imageId": id, "force": force }),
+                Duration::from_secs(30),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Removed").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         ImageCommand::Prune => {
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty("/api/images/prune", &[], Duration::from_secs(60))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Pruned").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => ContainerService::auto_detect()
-                        .prune_images()
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                ContainerService::auto_detect()
-                    .prune_images()
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(client, "mutation", "pruneImages", json!({}), Duration::from_secs(60)).await?;
+            let msg = v.as_str().unwrap_or("Pruned").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
@@ -1528,19 +1162,7 @@ pub async fn handle_volume(
 ) -> Result<(), String> {
     match action {
         VolumeCommand::List => {
-            let val = if let Some(c) = client {
-                match c.get("/api/volumes", &[], Duration::from_secs(15)).await {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let vols = volumes::list_volumes().await.map_err(|e| e.to_string())?;
-                        serde_json::to_value(vols).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let vols = volumes::list_volumes().await.map_err(|e| e.to_string())?;
-                serde_json::to_value(vols).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(client, "query", "volumes", json!({}), Duration::from_secs(15)).await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -1558,30 +1180,16 @@ pub async fn handle_volume(
             Ok(())
         }
         VolumeCommand::Inspect { name } => {
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/volumes/inspect",
-                        &[("name", name.as_str())],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => try_parse_json_str(v),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let s = volumes::inspect_volume(name)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        try_parse_json_str(Value::String(s))
-                    }
-                }
-            } else {
-                let s = volumes::inspect_volume(name)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                try_parse_json_str(Value::String(s))
-            };
+            let val = try_parse_json_str(
+                gap_call(
+                    client,
+                    "query",
+                    "inspectVolume",
+                    json!({ "volumeName": name }),
+                    Duration::from_secs(15),
+                )
+                .await?,
+            );
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -1590,66 +1198,34 @@ pub async fn handle_volume(
             Ok(())
         }
         VolumeCommand::Create { name, driver } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "name": name, "driver": driver });
-                match c
-                    .post_json("/api/volumes/create", &[], &body, Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Created").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => volumes::create_volume(name, driver)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                volumes::create_volume(name, driver)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "createVolume",
+                json!({ "name": name, "driver": driver }),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Created").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         VolumeCommand::Remove { name, force } => {
-            let force_str = if force { "true" } else { "false" };
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/volumes/remove",
-                        &[("name", name.as_str()), ("force", force_str)],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Removed").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => volumes::remove_volume(name, force)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                volumes::remove_volume(name, force)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "removeVolume",
+                json!({ "volumeName": name, "force": force }),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Removed").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         VolumeCommand::Prune => {
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty("/api/volumes/prune", &[], Duration::from_secs(30))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Pruned").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        volumes::prune_volumes().await.map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                volumes::prune_volumes().await.map_err(|e| e.to_string())?
-            };
+            let v = gap_call(client, "mutation", "pruneVolumes", json!({}), Duration::from_secs(30)).await?;
+            let msg = v.as_str().unwrap_or("Pruned").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
@@ -1667,19 +1243,7 @@ pub async fn handle_network(
 ) -> Result<(), String> {
     match action {
         NetworkCommand::List => {
-            let val = if let Some(c) = client {
-                match c.get("/api/networks", &[], Duration::from_secs(15)).await {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let nets = networks::list_networks().await.map_err(|e| e.to_string())?;
-                        serde_json::to_value(nets).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let nets = networks::list_networks().await.map_err(|e| e.to_string())?;
-                serde_json::to_value(nets).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(client, "query", "networks", json!({}), Duration::from_secs(15)).await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -1699,30 +1263,16 @@ pub async fn handle_network(
             Ok(())
         }
         NetworkCommand::Inspect { name } => {
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/networks/inspect",
-                        &[("name", name.as_str())],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => try_parse_json_str(v),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let s = networks::inspect_network(name)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        try_parse_json_str(Value::String(s))
-                    }
-                }
-            } else {
-                let s = networks::inspect_network(name)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                try_parse_json_str(Value::String(s))
-            };
+            let val = try_parse_json_str(
+                gap_call(
+                    client,
+                    "query",
+                    "inspectNetwork",
+                    json!({ "networkId": name }),
+                    Duration::from_secs(15),
+                )
+                .await?,
+            );
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -1735,65 +1285,34 @@ pub async fn handle_network(
             driver,
             subnet,
         } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "name": name, "driver": driver, "subnet": subnet });
-                match c
-                    .post_json("/api/networks/create", &[], &body, Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Created").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => networks::create_network(name, driver, subnet)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                networks::create_network(name, driver, subnet)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "createNetwork",
+                json!({ "name": name, "driver": driver, "subnet": subnet }),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Created").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         NetworkCommand::Remove { name } => {
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/networks/remove",
-                        &[("name", name.as_str())],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Removed").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => networks::remove_network(name)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                networks::remove_network(name)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "removeNetwork",
+                json!({ "networkId": name }),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Removed").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         NetworkCommand::Prune => {
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty("/api/networks/prune", &[], Duration::from_secs(30))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Pruned").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        networks::prune_networks().await.map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                networks::prune_networks().await.map_err(|e| e.to_string())?
-            };
+            let v = gap_call(client, "mutation", "pruneNetworks", json!({}), Duration::from_secs(30)).await?;
+            let msg = v.as_str().unwrap_or("Pruned").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
@@ -1811,23 +1330,7 @@ pub async fn handle_compose(
 ) -> Result<(), String> {
     match action {
         ComposeCommand::List => {
-            let val = if let Some(c) = client {
-                match c.get("/api/compose", &[], Duration::from_secs(15)).await {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let p = compose::list_compose_projects()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(p).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let p = compose::list_compose_projects()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(p).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(client, "query", "composeList", json!({}), Duration::from_secs(15)).await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -1849,26 +1352,15 @@ pub async fn handle_compose(
             Ok(())
         }
         ComposeCommand::Ps { project_or_dir } => {
-            let out = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/compose/ps",
-                        &[("projectName", project_or_dir.as_str())],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => compose::compose_ps(project_or_dir)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                compose::compose_ps(project_or_dir)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "query",
+                "composePs",
+                json!({ "projectName": project_or_dir }),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let out = v.as_str().unwrap_or_default().to_string();
             emit_raw_or_json(&out, "containers", use_json);
             Ok(())
         }
@@ -1876,52 +1368,29 @@ pub async fn handle_compose(
             project_or_dir,
             tail,
         } => {
-            let tail_str = tail.to_string();
-            let out = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/compose/logs",
-                        &[
-                            ("projectName", project_or_dir.as_str()),
-                            ("lines", tail_str.as_str()),
-                        ],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => compose::compose_logs(project_or_dir, tail)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                compose::compose_logs(project_or_dir, tail)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "query",
+                "composeLogs",
+                json!({ "projectName": project_or_dir, "lines": tail }),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let out = v.as_str().unwrap_or_default().to_string();
             emit_raw_or_json(&out, "logs", use_json);
             Ok(())
         }
         ComposeCommand::Up { dir, no_detach } => {
             let detach = !no_detach;
-            let msg = if let Some(c) = client {
-                let body = json!({ "projectDir": dir, "detach": detach });
-                match c
-                    .post_json("/api/compose/up", &[], &body, Duration::from_secs(300))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Compose up complete").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => compose::compose_up(dir, detach)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                compose::compose_up(dir, detach)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "composeUp",
+                json!({ "projectDir": dir, "detach": detach }),
+                Duration::from_secs(300),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Compose up complete").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
@@ -1940,27 +1409,14 @@ pub async fn handle_compose(
         ComposeCommand::Diagnose { file_or_dir } => {
             ensure_kb_init();
             let resolved = resolve_compose_file_path(&file_or_dir);
-            let val = if let Some(c) = client {
-                let body = json!({ "filePath": resolved });
-                match c
-                    .post_json("/api/compose/diagnose", &[], &body, Duration::from_secs(30))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let diag = compose_diagnose::compose_diagnose(resolved)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(diag).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let diag = compose_diagnose::compose_diagnose(resolved)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(diag).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "composeDiagnose",
+                json!({ "filePath": resolved }),
+                Duration::from_secs(30),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -1971,32 +1427,14 @@ pub async fn handle_compose(
         ComposeCommand::AutofixPropose { file_or_dir } => {
             ensure_kb_init();
             let resolved = resolve_compose_file_path(&file_or_dir);
-            let val = if let Some(c) = client {
-                let body = json!({ "filePath": resolved });
-                match c
-                    .post_json(
-                        "/api/compose/autofix/propose",
-                        &[],
-                        &body,
-                        Duration::from_secs(60),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let prop = compose_autofix::compose_autofix_propose(resolved)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(prop).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let prop = compose_autofix::compose_autofix_propose(resolved)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(prop).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "composeAutofixPropose",
+                json!({ "filePath": resolved }),
+                Duration::from_secs(60),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -2036,47 +1474,19 @@ pub async fn handle_compose(
                         .collect()
                 });
 
-            let val = if let Some(c) = client {
-                let body = json!({
+            let val = gap_call(
+                client,
+                "mutation",
+                "composeAutofixApply",
+                json!({
                     "filePath": file_path,
                     "newContent": new_content,
                     "explanation": explanation,
                     "declaredRemovals": declared_removals,
-                });
-                match c
-                    .post_json(
-                        "/api/compose/autofix/apply",
-                        &[],
-                        &body,
-                        Duration::from_secs(30),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let rec = compose_autofix_apply::compose_autofix_apply(
-                            file_path,
-                            new_content,
-                            explanation,
-                            declared_removals,
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
-                        serde_json::to_value(rec).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let rec = compose_autofix_apply::compose_autofix_apply(
-                    file_path,
-                    new_content,
-                    explanation,
-                    declared_removals,
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-                serde_json::to_value(rec).map_err(|e| e.to_string())?
-            };
+                }),
+                Duration::from_secs(30),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -2086,27 +1496,14 @@ pub async fn handle_compose(
         }
         ComposeCommand::AutofixUndo { backup_id } => {
             ensure_kb_init();
-            let val = if let Some(c) = client {
-                let body = json!({ "fixId": backup_id });
-                match c
-                    .post_json("/api/compose/autofix/undo", &[], &body, Duration::from_secs(20))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let rec = compose_autofix_apply::compose_autofix_undo(backup_id)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(rec).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let rec = compose_autofix_apply::compose_autofix_undo(backup_id)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(rec).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "composeAutofixUndo",
+                json!({ "fixId": backup_id }),
+                Duration::from_secs(20),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -2116,26 +1513,14 @@ pub async fn handle_compose(
         }
         ComposeCommand::AutofixHistory => {
             ensure_kb_init();
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/compose/autofix/history", &[], Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let hist = compose_autofix_apply::compose_autofix_history()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(hist).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let hist = compose_autofix_apply::compose_autofix_history()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(hist).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "composeAutofixHistory",
+                json!({}),
+                Duration::from_secs(15),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -2156,27 +1541,22 @@ async fn run_compose_project_action(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    if let Some(c) = client {
-        let path = format!("/api/compose/{verb}");
-        let body = json!({ "projectName": project });
-        match c.post_json(&path, &[], &body, Duration::from_secs(120)).await {
-            HttpOutcome::Ok(v) => {
-                emit_message(v.as_str().unwrap_or("OK"), use_json);
-                return Ok(());
-            }
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {}
-        }
-    }
-
-    let msg = match verb {
-        "down" => compose::compose_down(project).await.map_err(|e| e.to_string())?,
-        "start" => compose::compose_start(project).await.map_err(|e| e.to_string())?,
-        "stop" => compose::compose_stop(project).await.map_err(|e| e.to_string())?,
-        "restart" => compose::compose_restart(project).await.map_err(|e| e.to_string())?,
+    let field = match verb {
+        "down" => "composeDown",
+        "start" => "composeStart",
+        "stop" => "composeStop",
+        "restart" => "composeRestart",
         _ => return Err(format!("Unsupported compose action: {verb}")),
     };
-    emit_message(&msg, use_json);
+    let val = gap_call(
+        client,
+        "mutation",
+        field,
+        json!({ "projectName": project }),
+        Duration::from_secs(120),
+    )
+    .await?;
+    emit_message(val.as_str().unwrap_or("OK"), use_json);
     Ok(())
 }
 
@@ -2191,26 +1571,16 @@ pub async fn handle_k8s(
 ) -> Result<(), String> {
     match action {
         K8sCommand::Status => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/k8s/cluster-health", &[], Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => try_parse_json_str(v),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let s = k8s_cluster::k8s_cluster_health()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        try_parse_json_str(Value::String(s))
-                    }
-                }
-            } else {
-                let s = k8s_cluster::k8s_cluster_health()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                try_parse_json_str(Value::String(s))
-            };
+            let val = try_parse_json_str(
+                gap_call(
+                    client,
+                    "query",
+                    "k8sClusterHealth",
+                    json!({}),
+                    Duration::from_secs(15),
+                )
+                .await?,
+            );
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -2242,23 +1612,15 @@ pub async fn handle_k8s(
             Ok(())
         }
         K8sCommand::UseContext { ctx } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "context": ctx });
-                match c
-                    .post_json("/api/k8s/contexts/set", &[], &body, Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Context updated").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => k8s_cluster::k8s_set_context(ctx)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                k8s_cluster::k8s_set_context(ctx)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "k8sSetContext",
+                json!({ "context": ctx }),
+                Duration::from_secs(10),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Context updated").to_string();
             emit_message(msg.trim(), use_json);
             Ok(())
         }
@@ -2427,25 +1789,15 @@ pub async fn handle_k8s(
             let path = yaml_file.strip_prefix('@').unwrap_or(&yaml_file);
             let yaml_content = fs::read_to_string(path)
                 .map_err(|e| format!("Failed to read manifest '{path}': {e}"))?;
-            let msg = if let Some(c) = client {
-                let body = json!({ "yaml": yaml_content, "namespace": namespace });
-                match c
-                    .post_json("/api/k8s/apply", &[], &body, Duration::from_secs(30))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Applied").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        k8s_resources::k8s_apply(yaml_content, namespace)
-                            .await
-                            .map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                k8s_resources::k8s_apply(yaml_content, namespace)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "k8sApply",
+                json!({ "yaml": yaml_content, "namespace": namespace }),
+                Duration::from_secs(30),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Applied").to_string();
             emit_message(msg.trim(), use_json);
             Ok(())
         }
@@ -2454,29 +1806,19 @@ pub async fn handle_k8s(
             replicas,
             namespace,
         } => {
-            let msg = if let Some(c) = client {
-                let body = json!({
+            let v = gap_call(
+                client,
+                "mutation",
+                "k8sScale",
+                json!({
                     "namespace": namespace,
                     "deployment": deployment,
                     "replicas": replicas,
-                });
-                match c
-                    .post_json("/api/k8s/scale", &[], &body, Duration::from_secs(20))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Scaled").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        kubernetes::k8s_scale(namespace, deployment, replicas)
-                            .await
-                            .map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                kubernetes::k8s_scale(namespace, deployment, replicas)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+                }),
+                Duration::from_secs(20),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Scaled").to_string();
             emit_message(msg.trim(), use_json);
             Ok(())
         }
@@ -2505,20 +1847,8 @@ pub async fn handle_k8s(
         }
         K8sCommand::PortForward { action } => match action.unwrap_or(PortForwardAction::List) {
             PortForwardAction::List => {
-                let raw = if let Some(c) = client {
-                    match c
-                        .get("/api/k8s/port-forward/list", &[], Duration::from_secs(10))
-                        .await
-                    {
-                        HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                        HttpOutcome::ApiErr(e) => return Err(e),
-                        HttpOutcome::Unavailable(_) => {
-                            k8s_cluster::k8s_pf_list().await.map_err(|e| e.to_string())?
-                        }
-                    }
-                } else {
-                    k8s_cluster::k8s_pf_list().await.map_err(|e| e.to_string())?
-                };
+                let v = gap_call(client, "query", "k8sPfList", json!({}), Duration::from_secs(10)).await?;
+                let raw = v.as_str().unwrap_or_default().to_string();
                 let items: Vec<Value> = raw
                     .lines()
                     .filter(|l| !l.trim().is_empty())
@@ -2553,72 +1883,34 @@ pub async fn handle_k8s(
                     Some((rt, n)) => (rt.to_string(), n.to_string()),
                     None => ("pod".to_string(), target),
                 };
-                let msg = if let Some(c) = client {
-                    let body = json!({
+                let v = gap_call(
+                    client,
+                    "mutation",
+                    "k8sPfStart",
+                    json!({
                         "namespace": namespace,
                         "resourceType": resource_type,
                         "name": name,
                         "localPort": local_port,
                         "remotePort": remote_port,
-                    });
-                    match c
-                        .post_json(
-                            "/api/k8s/port-forward/start",
-                            &[],
-                            &body,
-                            Duration::from_secs(15),
-                        )
-                        .await
-                    {
-                        HttpOutcome::Ok(v) => v.as_str().unwrap_or("Started").to_string(),
-                        HttpOutcome::ApiErr(e) => return Err(e),
-                        HttpOutcome::Unavailable(_) => k8s_cluster::k8s_pf_start(
-                            namespace,
-                            name,
-                            u32::from(local_port),
-                            u32::from(remote_port),
-                            resource_type,
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?,
-                    }
-                } else {
-                    k8s_cluster::k8s_pf_start(
-                        namespace,
-                        name,
-                        u32::from(local_port),
-                        u32::from(remote_port),
-                        resource_type,
-                    )
-                    .await
-                    .map_err(|e| e.to_string())?
-                };
+                    }),
+                    Duration::from_secs(15),
+                )
+                .await?;
+                let msg = v.as_str().unwrap_or("Started").to_string();
                 emit_message(&msg, use_json);
                 Ok(())
             }
             PortForwardAction::Stop { local_port } => {
-                let msg = if let Some(c) = client {
-                    let body = json!({ "localPort": local_port });
-                    match c
-                        .post_json(
-                            "/api/k8s/port-forward/stop",
-                            &[],
-                            &body,
-                            Duration::from_secs(10),
-                        )
-                        .await
-                    {
-                        HttpOutcome::Ok(v) => v.as_str().unwrap_or("Stopped").to_string(),
-                        HttpOutcome::ApiErr(e) => return Err(e),
-                        HttpOutcome::Unavailable(_) => k8s_cluster::k8s_pf_stop(u32::from(local_port))
-                            .await
-                            .map_err(|e| e.to_string())?,
-                    }
-                } else {
-                    k8s_cluster::k8s_pf_stop(u32::from(local_port))
-                        .await
-                        .map_err(|e| e.to_string())?
-                };
+                let v = gap_call(
+                    client,
+                    "mutation",
+                    "k8sPfStop",
+                    json!({ "localPort": local_port }),
+                    Duration::from_secs(10),
+                )
+                .await?;
+                let msg = v.as_str().unwrap_or("Stopped").to_string();
                 emit_message(&msg, use_json);
                 Ok(())
             }
@@ -2696,17 +1988,8 @@ pub async fn handle_kind(
 ) -> Result<(), String> {
     match action {
         KindCommand::List => {
-            let raw = if let Some(c) = client {
-                match c.get("/api/kind", &[], Duration::from_secs(15)).await {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        kind::kind_list().await.map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                kind::kind_list().await.map_err(|e| e.to_string())?
-            };
+            let v = gap_call(client, "query", "kindList", json!({}), Duration::from_secs(15)).await?;
+            let raw = v.as_str().unwrap_or_default().to_string();
             let clusters: Vec<String> = raw
                 .lines()
                 .map(str::trim)
@@ -2725,42 +2008,28 @@ pub async fn handle_kind(
             Ok(())
         }
         KindCommand::Create { name, image } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "name": name, "image": image });
-                match c
-                    .post_json("/api/kind/create", &[], &body, Duration::from_secs(300))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Cluster created").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => kind::kind_create(name, image)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                kind::kind_create(name, image)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "kindCreate",
+                json!({ "name": name, "image": image }),
+                Duration::from_secs(300),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Cluster created").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         KindCommand::Delete { name } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "name": name });
-                match c
-                    .post_json("/api/kind/delete", &[], &body, Duration::from_secs(90))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Cluster deleted").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        kind::kind_delete(name).await.map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                kind::kind_delete(name).await.map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "kindDelete",
+                json!({ "name": name }),
+                Duration::from_secs(90),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Cluster deleted").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
@@ -2778,19 +2047,7 @@ pub async fn handle_lima(
 ) -> Result<(), String> {
     match action {
         LimaCommand::List => {
-            let val = if let Some(c) = client {
-                match c.get("/api/lima", &[], Duration::from_secs(15)).await {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let vms = lima::lima_list().await.map_err(|e| e.to_string())?;
-                        serde_json::to_value(vms).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let vms = lima::lima_list().await.map_err(|e| e.to_string())?;
-                serde_json::to_value(vms).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(client, "query", "limaList", json!({}), Duration::from_secs(15)).await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -2831,20 +2088,15 @@ pub async fn handle_lima(
             Ok(())
         }
         LimaCommand::Templates => {
-            let raw = if let Some(c) = client {
-                match c
-                    .get("/api/lima/templates", &[], Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        lima::lima_templates().await.map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                lima::lima_templates().await.map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "query",
+                "limaTemplates",
+                json!({}),
+                Duration::from_secs(15),
+            )
+            .await?;
+            let raw = v.as_str().unwrap_or_default().to_string();
             let list: Vec<String> = raw
                 .lines()
                 .map(str::trim)
@@ -2867,112 +2119,74 @@ pub async fn handle_lima(
             memory,
             disk,
         } => {
-            let msg = if let Some(c) = client {
-                let body = json!({
+            let v = gap_call(
+                client,
+                "mutation",
+                "limaCreate",
+                json!({
                     "name": name,
                     "template": template,
                     "cpus": cpus,
                     "memory": memory,
                     "disk": disk,
-                });
-                match c
-                    .post_json("/api/lima/create", &[], &body, Duration::from_secs(300))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Created").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        lima::lima_create(name, template, cpus, memory, disk)
-                            .await
-                            .map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                lima::lima_create(name, template, cpus, memory, disk)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+                }),
+                Duration::from_secs(300),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Created").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         LimaCommand::Start { name } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "name": name });
-                match c
-                    .post_json("/api/lima/start", &[], &body, Duration::from_secs(240))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Started").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        lima::lima_start(name).await.map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                lima::lima_start(name).await.map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "limaStart",
+                json!({ "name": name }),
+                Duration::from_secs(240),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Started").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         LimaCommand::Stop { name } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "name": name });
-                match c
-                    .post_json("/api/lima/stop", &[], &body, Duration::from_secs(90))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Stopped").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        lima::lima_stop(name).await.map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                lima::lima_stop(name).await.map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "limaStop",
+                json!({ "name": name }),
+                Duration::from_secs(90),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Stopped").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         LimaCommand::Delete { name, force } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "name": name, "force": force });
-                match c
-                    .post_json("/api/lima/delete", &[], &body, Duration::from_secs(90))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Deleted").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => lima::lima_delete(name, force)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                lima::lima_delete(name, force)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "limaDelete",
+                json!({ "name": name, "force": force }),
+                Duration::from_secs(90),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Deleted").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         LimaCommand::Shell { name, cmd } => {
             let command_str = cmd.join(" ");
-            let out = if let Some(c) = client {
-                let body = json!({ "name": name, "command": command_str });
-                match c
-                    .post_json("/api/lima/shell", &[], &body, Duration::from_secs(60))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => lima::lima_shell(name, command_str)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                lima::lima_shell(name, command_str)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "limaShell",
+                json!({ "name": name, "command": command_str }),
+                Duration::from_secs(60),
+            )
+            .await?;
+            let out = v.as_str().unwrap_or_default().to_string();
             emit_raw_or_json(&out, "output", use_json);
             Ok(())
         }
@@ -2997,19 +2211,14 @@ pub async fn handle_system(
 ) -> Result<(), String> {
     match action {
         SystemCommand::Check => {
-            let val = if let Some(c) = client {
-                match c.get("/api/system/check", &[], Duration::from_secs(15)).await {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let info = system::check_system().await.map_err(|e| e.to_string())?;
-                        serde_json::to_value(info).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let info = system::check_system().await.map_err(|e| e.to_string())?;
-                serde_json::to_value(info).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "systemCheck",
+                json!({}),
+                Duration::from_secs(15),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -3018,66 +2227,33 @@ pub async fn handle_system(
             Ok(())
         }
         SystemCommand::Df => {
-            let out = if let Some(c) = client {
-                match c.get("/api/system/df", &[], Duration::from_secs(15)).await {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or_default().to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        containers::system_df().await.map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                containers::system_df().await.map_err(|e| e.to_string())?
-            };
+            let v = gap_call(client, "query", "dockerDf", json!({}), Duration::from_secs(15)).await?;
+            let out = v.as_str().unwrap_or_default().to_string();
             emit_raw_or_json(&out, "df", use_json);
             Ok(())
         }
         SystemCommand::Prune { all } => {
-            let all_str = if all { "true" } else { "false" };
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/system/prune",
-                        &[("all", all_str)],
-                        Duration::from_secs(120),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Pruned").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => containers::system_prune(all)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                containers::system_prune(all)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "dockerPrune",
+                json!({ "all": all }),
+                Duration::from_secs(120),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Pruned").to_string();
             emit_message(&msg, use_json);
             Ok(())
         }
         SystemCommand::Specs => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/system/host-specs", &[], Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let specs = tokio::task::spawn_blocking(system::detect_host_specs)
-                            .await
-                            .map_err(|e| format!("Task join error: {e}"))?;
-                        serde_json::to_value(specs).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let specs = tokio::task::spawn_blocking(system::detect_host_specs)
-                    .await
-                    .map_err(|e| format!("Task join error: {e}"))?;
-                serde_json::to_value(specs).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "hostSpecs",
+                json!({}),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -3103,14 +2279,10 @@ pub async fn handle_system(
 }
 
 pub async fn handle_status(client: Option<&DesktopClient>, use_json: bool) -> Result<(), String> {
-    let vms = if let Some(c) = client {
-        match c.get("/api/instances", &[], Duration::from_secs(10)).await {
-            HttpOutcome::Ok(v) => serde_json::from_value::<Vec<colima::ColimaInstance>>(v)
-                .unwrap_or_else(|_| crate::instance_reader::list_instances_fast()),
-            _ => crate::instance_reader::list_instances_fast(),
-        }
-    } else {
-        crate::instance_reader::list_instances_fast()
+    let vms = match gap_call(client, "query", "instances", json!({}), Duration::from_secs(10)).await {
+        Ok(v) => serde_json::from_value::<Vec<colima::ColimaInstance>>(v)
+            .unwrap_or_else(|_| crate::instance_reader::list_instances_fast()),
+        Err(_) => crate::instance_reader::list_instances_fast(),
     };
 
     let any_vm_running = vms

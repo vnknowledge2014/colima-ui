@@ -184,6 +184,7 @@ fn build_payload(audit: &SecurityAudit, items: &[TriageItem]) -> String {
 }
 
 /// Triage a stored audit.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn security_triage(
     audit: SecurityAudit,
@@ -200,6 +201,7 @@ pub async fn security_triage(
 /// but the contents travel no further than this process, and the name is
 /// checked first so this cannot become a general-purpose file reader for a
 /// browser-mode client.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn security_autofix_propose(
     dockerfile_path: String,

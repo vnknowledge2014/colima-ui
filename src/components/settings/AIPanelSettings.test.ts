@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/svelte";
 
-const { mockCall, mockGlobalToast, mockListModels, mockSearch, mockGetAllMemories } = vi.hoisted(() => ({
-  mockCall: vi.fn(),
+const { mockInvokeThinShell, mockGlobalToast, mockListModels, mockSearch, mockGetAllMemories } = vi.hoisted(() => ({
+  mockInvokeThinShell: vi.fn(),
   mockGlobalToast: vi.fn(),
   mockListModels: vi.fn().mockResolvedValue("[]"),
   mockSearch: vi.fn().mockResolvedValue([]),
@@ -10,7 +10,7 @@ const { mockCall, mockGlobalToast, mockListModels, mockSearch, mockGetAllMemorie
 }));
 
 vi.mock("../../lib/api/client", () => ({
-  call: mockCall,
+  invokeThinShell: mockInvokeThinShell,
   isTauri: () => true,
 }));
 
@@ -68,7 +68,7 @@ describe("AIPanelSettings OS Keychain integration", () => {
       ai_api_key: "__keychain__",
     });
 
-    mockCall.mockImplementation(async (cmd: string) => {
+    mockInvokeThinShell.mockImplementation(async (cmd: string) => {
       if (cmd === "get_secret_storage_status") {
         return {
           backend: "macos-keychain",
@@ -96,7 +96,7 @@ describe("AIPanelSettings OS Keychain integration", () => {
   });
 
   it("saves an API key to OS Keychain and mirrors __keychain__ sentinel", async () => {
-    mockCall.mockImplementation(async (cmd: string) => {
+    mockInvokeThinShell.mockImplementation(async (cmd: string) => {
       if (cmd === "get_secret_storage_status") {
         return {
           backend: "macos-keychain",
@@ -127,14 +127,10 @@ describe("AIPanelSettings OS Keychain integration", () => {
     await fireEvent.click(saveBtn);
 
     await waitFor(() => {
-      expect(mockCall).toHaveBeenCalledWith(
-        "save_ai_secret",
-        { provider: "anthropic", apiKey: "sk-ant-new-secret-key" },
-        "POST",
-        "/api/secrets/save",
-        undefined,
-        { provider: "anthropic", api_key: "sk-ant-new-secret-key" },
-      );
+      expect(mockInvokeThinShell).toHaveBeenCalledWith("save_ai_secret", {
+        provider: "anthropic",
+        apiKey: "sk-ant-new-secret-key",
+      });
     });
 
     expect(await screen.findByText("Stored in OS Keychain")).toBeInTheDocument();
@@ -151,7 +147,7 @@ describe("AIPanelSettings OS Keychain integration", () => {
       ai_api_key: "sk-ant-plaintext-legacy",
     });
 
-    mockCall.mockImplementation(async (cmd: string) => {
+    mockInvokeThinShell.mockImplementation(async (cmd: string) => {
       if (cmd === "get_secret_storage_status") {
         return {
           backend: "macos-keychain",
@@ -180,12 +176,7 @@ describe("AIPanelSettings OS Keychain integration", () => {
     await fireEvent.click(migrateBtn);
 
     await waitFor(() => {
-      expect(mockCall).toHaveBeenCalledWith(
-        "migrate_ai_secrets_to_keychain",
-        undefined,
-        "POST",
-        "/api/secrets/migrate",
-      );
+      expect(mockInvokeThinShell).toHaveBeenCalledWith("migrate_ai_secrets_to_keychain");
     });
 
     expect(await screen.findByText("Stored in OS Keychain")).toBeInTheDocument();
@@ -200,7 +191,7 @@ describe("AIPanelSettings OS Keychain integration", () => {
       ai_api_key: "__keychain__",
     });
 
-    mockCall.mockImplementation(async (cmd: string) => {
+    mockInvokeThinShell.mockImplementation(async (cmd: string) => {
       if (cmd === "get_secret_storage_status") {
         return {
           backend: "macos-keychain",
@@ -228,14 +219,9 @@ describe("AIPanelSettings OS Keychain integration", () => {
     await fireEvent.click(clearBtn);
 
     await waitFor(() => {
-      expect(mockCall).toHaveBeenCalledWith(
-        "delete_ai_secret",
-        { provider: "anthropic" },
-        "POST",
-        "/api/secrets/delete",
-        undefined,
-        { provider: "anthropic" },
-      );
+      expect(mockInvokeThinShell).toHaveBeenCalledWith("delete_ai_secret", {
+        provider: "anthropic",
+      });
     });
 
     expect(await screen.findByText("Keychain ready")).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 // ===== Topology API =====
 
@@ -51,7 +51,7 @@ export const topologyApi = {
    * engine, so there is nothing to pass.
    */
   getTopology: async (): Promise<TopologyGraph> => {
-    const raw = await call<TopologyGraph>("get_topology", undefined, "GET", "/api/topology");
+    const raw = await gapOp<TopologyGraph>("query", "topology");
     return { nodes: raw?.nodes ?? [], edges: raw?.edges ?? [], warnings: raw?.warnings ?? [] };
   },
 };

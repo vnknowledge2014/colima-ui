@@ -8,6 +8,14 @@ const hoisted = vi.hoisted(() => ({
   unlistenSpies: [] as Array<ReturnType<typeof vi.fn>>,
   listenGate: null as (() => Promise<void>) | null,
   savedSettings: new Map<string, string>(),
+  gapSubs: [] as Array<{
+    opts: {
+      field: string;
+      variables?: Record<string, unknown>;
+      onEvent: (ev: { topic?: string; data?: unknown }) => void;
+    };
+    closed: boolean;
+  }>,
   aiApiMocks: {
     listConversations: vi.fn(),
     loadHistory: vi.fn(),
@@ -41,6 +49,20 @@ vi.mock("./api", () => ({
   getApiToken: vi.fn(async () => hoisted.apiToken),
   resolveApiBase: vi.fn(async () => hoisted.apiBase),
   aiApi: hoisted.aiApiMocks,
+}));
+
+vi.mock("./api/gapClient", () => ({
+  gapSubscribe: vi.fn((opts: {
+    field: string;
+    variables?: Record<string, unknown>;
+    onEvent: (ev: { topic?: string; data?: unknown }) => void;
+  }) => {
+    const sub = { opts, closed: false };
+    hoisted.gapSubs.push(sub);
+    return () => {
+      sub.closed = true;
+    };
+  }),
 }));
 
 vi.mock("./settingsStore.svelte", () => ({
@@ -82,45 +104,7 @@ import {
   type ExternalChatTurnPayload,
 } from "./uiBridge";
 
-class MockEventSource {
-  static instances: MockEventSource[] = [];
-  url: string;
-  closed = false;
-  onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  private listeners = new Map<string, Set<(e: MessageEvent) => void>>();
-
-  constructor(url: string) {
-    this.url = url;
-    MockEventSource.instances.push(this);
-  }
-
-  addEventListener(type: string, listener: (e: MessageEvent) => void) {
-    let set = this.listeners.get(type);
-    if (!set) {
-      set = new Set();
-      this.listeners.set(type, set);
-    }
-    set.add(listener);
-  }
-
-  emit(type: string, data: string) {
-    const set = this.listeners.get(type);
-    if (!set) return;
-    const event = { data } as MessageEvent;
-    for (const fn of set) {
-      fn(event);
-    }
-  }
-
-  close() {
-    this.closed = true;
-  }
-}
-
 describe("uiBridge & A2A Session Isolation", () => {
-  const originalEventSource = globalThis.EventSource;
-
   beforeEach(() => {
     hoisted.isTauri = false;
     hoisted.apiToken = "test-secret-token";
@@ -129,6 +113,7 @@ describe("uiBridge & A2A Session Isolation", () => {
     hoisted.unlistenSpies = [];
     hoisted.listenGate = null;
     hoisted.savedSettings.clear();
+    hoisted.gapSubs = [];
 
     hoisted.aiApiMocks.listConversations.mockResolvedValue([]);
     hoisted.aiApiMocks.loadHistory.mockResolvedValue([]);
@@ -144,13 +129,10 @@ describe("uiBridge & A2A Session Isolation", () => {
     aiState.isOpen = false;
     aiState.isProcessing = false;
 
-    MockEventSource.instances = [];
-    globalThis.EventSource = MockEventSource as unknown as typeof EventSource;
     vi.clearAllMocks();
   });
 
   afterEach(() => {
-    globalThis.EventSource = originalEventSource;
     vi.useRealTimers();
   });
 
@@ -483,39 +465,37 @@ describe("uiBridge & A2A Session Isolation", () => {
   });
 
   describe("startUiBridge transport subscriptions", () => {
-    it("connects via Browser EventSource with non-encoded repeated topics params, dispatches events, and tears down cleanly", async () => {
-      vi.useFakeTimers();
+    it("connects via GraphQL SSE uiEvents subscription, dispatches events, and tears down cleanly", async () => {
       const externalSpy = vi.fn();
       const stop = startUiBridge(externalSpy);
 
-      await vi.waitFor(() => {
-        expect(MockEventSource.instances).toHaveLength(1);
+      expect(hoisted.gapSubs).toHaveLength(1);
+      const sub = hoisted.gapSubs[0];
+      expect(sub.opts.field).toBe("uiEvents");
+      expect(sub.opts.variables).toEqual({
+        topics: [UI_NAVIGATE_EVENT, EXTERNAL_CHAT_TURN_EVENT],
       });
 
-      const es = MockEventSource.instances[0];
-      // Must NOT contain %2C so backend RawQuery topic parser matches both topics
-      expect(es.url).not.toContain("%2C");
-      expect(es.url).toContain(`topics=${UI_NAVIGATE_EVENT}`);
-      expect(es.url).toContain(`topics=${EXTERNAL_CHAT_TURN_EVENT}`);
-      expect(es.url).toContain("token=test-secret-token");
-
-      es.emit(UI_NAVIGATE_EVENT, JSON.stringify({ page: "topology", toast: "Topology view" }));
+      sub.opts.onEvent({
+        topic: UI_NAVIGATE_EVENT,
+        data: { page: "topology", toast: "Topology view" },
+      });
       expect(uiState.currentPage).toBe("topology");
       expect(globalToast).toHaveBeenCalledWith("info", "Topology view");
 
-      // Malformed JSON frame should be ignored without throwing
-      es.emit(UI_NAVIGATE_EVENT, "{bad-json");
+      // Unknown topic or malformed payload is ignored safely
+      sub.opts.onEvent({ topic: "unknown-topic", data: {} });
       expect(uiState.currentPage).toBe("topology");
 
-      es.emit(
-        EXTERNAL_CHAT_TURN_EVENT,
-        JSON.stringify({
+      sub.opts.onEvent({
+        topic: EXTERNAL_CHAT_TURN_EVENT,
+        data: {
           phase: "start",
           session_id: A2A_DEFAULT_SESSION_ID,
           mirror_ui: true,
           prompt: "Inspect network",
-        }),
-      );
+        },
+      });
       expect(externalSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           phase: "start",
@@ -525,14 +505,8 @@ describe("uiBridge & A2A Session Isolation", () => {
         }),
       );
 
-      // Reconnects on error with backoff
-      es.onerror?.();
-      expect(es.closed).toBe(true);
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(MockEventSource.instances).toHaveLength(2);
-
       stop();
-      expect(MockEventSource.instances[1].closed).toBe(true);
+      expect(sub.closed).toBe(true);
     });
 
     it("subscribes via Tauri listen and handles race-safe teardown before async listen resolves", async () => {

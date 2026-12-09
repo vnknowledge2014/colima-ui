@@ -1,297 +1,673 @@
-//! End-to-end integration tests for ColimaUI's Native GraphProtocol (`GAP v1.2.4`) gateway.
-//!
-//! Covers:
-//! 1. Supergraph SDL composition across all 8 native branches with `apollo-compiler` validation
-//!    and zero `GQL-004` built-in root collisions.
-//! 2. Anti-harvesting enforcement (`GQL-063` introspection block, `GQL-064` depth/alias/cost limits).
-//! 3. Progressive discovery (`__metaGraph`, `__search`, `describe_types`, `gap.resolve`, `gap.traverse`).
-//! 4. Cedar default-deny and four-eyes `IRREVERSIBLE` approval lifecycle (deny unapproved, reject
-//!    self-approval, queue pending approval, approve and issue hybrid receipt).
-//! 5. W3C VC v2.0 hybrid receipts (`eddsa-jcs-2022` + `mldsa65-jcs-2026` + `AuditAnchorV2` Merkle
-//!    inclusion proof), tamper detection, W3C `PROV-O` JSON-LD export, `SEC-041` redaction, and
-//!    `CMP-007` `<gap:untrusted>` spotlighting.
-//! 6. Protected Axum HTTP facades (`/graphql`, `/mcp/gap`, `/ag-ui`, `/ag-ui/capabilities`,
-//!    `/.well-known/agent-card.json`, `/.well-known/gap-jwks.json`, `/api/gap/*`) enforcing Bearer
-//!    authentication and verifiable A2A v1.0 JWS signatures.
+//! Integration tests for native `GraphProtocol v1.2.6` (`gap_server::EmbeddedGateway` v2)
+//! wired into `ColimaGapGateway` and `api_server::build_router_with_gateway`.
 
-use axum::{
-    body::{to_bytes, Body},
-    http::{header, Request, StatusCode},
-};
-use colima_ui_lib::{
-    auth::get_api_token,
-    build_router,
-    gap::{
-        executor::spotlight_untrusted,
-        policy::GapPolicyEngine,
-        schema::{build_supergraph_schema, COLIMA_BRANCH_SDL},
-        GapExecuteRequest, GapGateway,
-    },
-};
-use gap_core::snapshot::SideEffectLevel;
-use gap_sec::{
-    audit::to_rfc8785_jcs,
-    authn::{
-        crypto::{base64url_decode, base64url_encode, Ed25519VerifyingKey},
-        json::JsonValue,
-    },
-    authz::AuthzAction,
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::PathBuf;
+use std::sync::{Arc, Once};
+
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Method, Request, StatusCode};
+use axum::Router;
+use colima_ui_lib::build_router_with_gateway;
+use colima_ui_lib::gap::{build_gateway_for_test, ColimaGapGateway, GapExecuteRequest};
+use gap_core::decision::{
+    DecideBatchRequest, DecisionCriterionInput, DecisionQuestionInput, DecisionQuestionKind,
 };
 use serde_json::{json, Value};
-use tower::ServiceExt;
+use tower::ServiceExt as _;
 
-fn temp_gap_dir(label: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "cui-gap-int-{label}-{}-{}",
-        std::process::id(),
-        rand::random::<u64>()
-    ));
-    std::fs::create_dir_all(&dir).expect("create isolated temp dir");
-    dir
-}
+struct TestDir(PathBuf);
 
-fn token_estimate(text: &str) -> usize {
-    text.len().saturating_mul(5).div_ceil(18)
-}
-
-#[test]
-fn supergraph_sdl_composes_all_8_branches_without_builtin_collisions() {
-    assert!(!COLIMA_BRANCH_SDL.is_empty());
-    let schema = build_supergraph_schema().expect("apollo-compiler supergraph schema must validate");
-    assert!(
-        schema.types.contains_key("ColimaVm"),
-        "expected ColimaVm in composed schema"
-    );
-    assert!(
-        schema.types.contains_key("SecurityPostureSummary"),
-        "expected SecurityPostureSummary in composed schema"
-    );
-    assert!(
-        gap_ql::compose_supergraph_sdl(&["type Query { gap: String }"]).is_err(),
-        "GQL-004 must reject collisions with reserved `gap` root"
-    );
-
-    let dir = temp_gap_dir("branches");
-    let gw = GapGateway::new_in_dir(&dir).expect("init gateway");
-    let meta = gw.metagraph_json();
-    let branches = meta["branches"].as_array().expect("metagraph branches");
-    assert_eq!(branches.len(), 8, "expected 8 native domain branches");
-    let ids: Vec<&str> = branches.iter().filter_map(|b| b["id"].as_str()).collect();
-    for expected in [
-        "vm",
-        "docker",
-        "compose",
-        "k8s",
-        "lima",
-        "security",
-        "network_edge",
-        "knowledge",
-    ] {
-        assert!(ids.contains(&expected), "missing branch `{expected}`");
+impl TestDir {
+    fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "cui-gap-int-{label}-{}",
+            uuid::Uuid::now_v7()
+        ));
+        std::fs::create_dir_all(&dir).expect("create isolated test dir");
+        Self(dir)
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[tokio::test]
-async fn anti_harvesting_blocks_introspection_and_enforces_depth_alias_cost() {
-    let dir = temp_gap_dir("anti-harvest");
-    let gw = GapGateway::new_in_dir(&dir).expect("init gateway");
-
-    // GQL-063: Typo field error must scrub "Did you mean" / suggestion hints
-    let typo_res = gw
-        .execute(GapExecuteRequest {
-            query: "{ vmInstancez { name } }".to_owned(),
-            ..GapExecuteRequest::default()
-        })
-        .await;
-    let msg = typo_res["errors"][0]["message"].as_str().unwrap_or("");
-    assert!(
-        !msg.to_ascii_lowercase().contains("did you mean"),
-        "GQL-063 must scrub typo suggestions: {typo_res}"
-    );
-    assert!(typo_res["errors"][0]["extensions"]["suggestion"].is_null());
-
-    // GQL-064: Depth > 8 rejected with GAP_DEPTH_EXCEEDED (even on __schema)
-    let depth_10 = "{ __schema { types { fields { type { ofType { ofType { ofType { ofType { ofType { name } } } } } } } } } }";
-    let deep_res = gw
-        .execute(GapExecuteRequest {
-            query: depth_10.to_owned(),
-            ..GapExecuteRequest::default()
-        })
-        .await;
-    assert_eq!(
-        deep_res["errors"][0]["extensions"]["code"], "GAP_DEPTH_EXCEEDED",
-        "GQL-064 must reject depth > 8: {deep_res}"
-    );
-
-    // GQL-064: 17 aliases (> max_aliases 16) rejected with GAP_COMPLEXITY_EXCEEDED
-    let alias_fields: Vec<String> = (1..=17)
-        .map(|i| format!("a{i}: __metaGraph {{ generation }}"))
-        .collect();
-    let alias_res = gw
-        .execute(GapExecuteRequest {
-            query: format!("{{ {} }}", alias_fields.join(" ")),
-            ..GapExecuteRequest::default()
-        })
-        .await;
-    assert_eq!(
-        alias_res["errors"][0]["extensions"]["code"], "GAP_COMPLEXITY_EXCEEDED",
-        "GQL-064 must reject > 16 aliases: {alias_res}"
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
-#[test]
-fn progressive_discovery_search_describe_metagraph() {
-    let dir = temp_gap_dir("discovery");
-    let gw = GapGateway::new_in_dir(&dir).expect("init gateway");
-
-    let meta = gw.metagraph_json();
-    assert_eq!(meta["generation"], 1);
-    assert_eq!(
-        meta["branches"].as_array().map(Vec::len),
-        Some(8),
-        "expected 8 registered domain branches: {meta}"
-    );
-    assert!(meta["groupCount"].as_u64().unwrap_or(0) >= 8);
-
-    let hits = gw.search("containers", None, 6);
-    assert!(
-        hits["totalHits"].as_u64().unwrap_or(0) >= 1,
-        "expected container operation hits: {hits}"
-    );
-
-    let desc = gw.describe_types(true, &["ColimaContainer".to_owned()], true);
-    assert!(desc["overview"].is_object());
-    assert!(
-        desc["sdl"]
-            .as_str()
-            .unwrap_or("")
-            .contains("type ColimaContainer"),
-        "expected ColimaContainer SDL: {desc}"
-    );
-    assert!(desc["operations"].is_array());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn cedar_default_deny_and_four_eyes_irreversible_approval_lifecycle() {
-    // 1. Cedar default-deny checks directly via GapPolicyEngine
-    let policy = GapPolicyEngine::new().expect("compile Cedar policies");
-    let agent_deny_mutate = policy.authorize(
-        "agent:readonly",
-        true,
-        &["read:all"],
-        AuthzAction::Mutate,
-        "docker",
-        "containerRemove",
-        SideEffectLevel::Reversible,
-        false,
-        false,
-    );
-    assert!(
-        !agent_deny_mutate.allowed,
-        "read-only agent must be denied mutation: {agent_deny_mutate:?}"
-    );
-
-    let self_approval_deny = policy.authorize(
-        "human:operator",
-        false,
-        &["admin"],
-        AuthzAction::Mutate,
-        "vm",
-        "vmDelete",
-        SideEffectLevel::Irreversible,
-        true,
-        false,
-    );
-    assert!(
-        !self_approval_deny.allowed,
-        "four-eyes policy must forbid self-approval (approver_is_different=false)"
-    );
-
-    let dual_control_allow = policy.authorize(
-        "human:operator",
-        false,
-        &["admin"],
-        AuthzAction::Mutate,
-        "vm",
-        "vmDelete",
-        SideEffectLevel::Irreversible,
-        true,
-        true,
-    );
-    assert!(
-        dual_control_allow.allowed,
-        "distinct second approver must allow irreversible mutation: {dual_control_allow:?}"
-    );
-
-    // 2. Live Gateway irreversible mutation approval queue + execution + PQC receipt
-    let dir = temp_gap_dir("approvals");
-    let gw = GapGateway::new_in_dir(&dir).expect("init gateway");
-
-    let gated = gw
-        .execute(GapExecuteRequest {
-            query: r#"mutation { vmDelete(profile: "nonexistent-gap-test") { ok operation message } }"#.to_owned(),
-            ..GapExecuteRequest::default()
-        })
-        .await;
-    assert_eq!(
-        gated["errors"][0]["extensions"]["code"],
-        "GAP_APPROVAL_REQUIRED"
-    );
-    let approval_id = gated["extensions"]["gap"]["pendingApproval"]["id"]
-        .as_str()
-        .expect("pending approval id")
+async fn send_http(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    bearer_token: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    body: Option<&Value>,
+) -> (StatusCode, String, Vec<u8>) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(tok) = bearer_token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {tok}"));
+    }
+    for (k, v) in extra_headers {
+        builder = builder.header(*k, *v);
+    }
+    let bytes = match body {
+        Some(v) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            serde_json::to_vec(v).expect("serialize JSON request")
+        }
+        None => Vec::new(),
+    };
+    let req = builder.body(Body::from(bytes)).expect("build HTTP request");
+    let resp = app.clone().oneshot(req).await.expect("oneshot request");
+    let status = resp.status();
+    let content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
         .to_owned();
-
-    // Same-actor approval must be rejected by four-eyes or distinct approver succeeds
-    let approved = gw
-        .decide_approval(&approval_id, "APPROVE", Some("Integration verified"))
+    let raw = to_bytes(resp.into_body(), 2 * 1024 * 1024)
         .await
-        .expect("distinct approver succeeds");
-    assert_eq!(approved["approval"]["status"], "APPROVED");
-    let receipt = approved["executionResult"]["extensions"]["gap"]["receipt"].clone();
-    assert!(
-        receipt.is_object(),
-        "approved execution must emit hybrid receipt"
-    );
+        .expect("read response body")
+        .to_vec();
+    (status, content_type, raw)
+}
 
-    let raw_receipt = serde_json::to_string(&receipt).expect("serialize receipt");
-    let verify = gw.receipts.verify_receipt_json(&raw_receipt, true, None);
-    assert!(
-        verify.valid && verify.classical_valid && verify.pqc_valid == Some(true),
-        "issued approval receipt must verify both Ed25519 + ML-DSA-65: {verify:?}"
-    );
+async fn post_graphql_http(
+    app: &Router,
+    bearer_token: &str,
+    payload: &Value,
+) -> (StatusCode, Value) {
+    let (status, _ct, raw) = send_http(
+        app,
+        Method::POST,
+        "/graphql",
+        Some(bearer_token),
+        &[],
+        Some(payload),
+    )
+    .await;
+    let parsed: Value = serde_json::from_slice(&raw).expect("parse GraphQL JSON response");
+    (status, parsed)
+}
 
-    let _ = std::fs::remove_dir_all(&dir);
+async fn init_test_gateway(
+    dir: &TestDir,
+    tokens: &[(&str, &str)],
+    peer_inbound: bool,
+) -> Arc<ColimaGapGateway> {
+    static INIT_KB: Once = Once::new();
+    INIT_KB.call_once(colima_ui_lib::commands::knowledge_bank::init_knowledge_bank);
+
+    build_gateway_for_test(&dir.0, tokens, peer_inbound)
+        .await
+        .expect("build isolated ColimaGapGateway")
 }
 
 #[tokio::test]
-async fn hybrid_vc_v2_receipt_pqc_merkle_anchor_provo_and_sec041_redaction() {
-    let dir = temp_gap_dir("receipts");
-    let gw = GapGateway::new_in_dir(&dir).expect("init gateway");
+async fn supergraph_composes_all_7_branches_with_zero_warnings() {
+    let dir = TestDir::new("supergraph");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
 
-    let res = gw
-        .execute(GapExecuteRequest {
-            query: r#"{ __metaGraph { generation groupCount branches { id trust status } } }"#.to_owned(),
+    assert!(
+        gw.gateway().warnings().is_empty(),
+        "supergraph warnings must be empty: {:?}",
+        gw.gateway().warnings()
+    );
+
+    let summary = gw.status_summary();
+    assert_eq!(summary.protocol_version, "1.2.6");
+    assert_eq!(summary.branch_count, 7, "expected 7 NGC branches: {summary:?}");
+    assert!(
+        summary.operation_count >= 250,
+        "expected >= 250 supergraph operations, got {}",
+        summary.operation_count
+    );
+
+    let meta_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"{
+                __metaGraph {
+                    generation
+                    groupCount
+                    tokensEstimate
+                    branches { id protocol trust status operationCount }
+                }
+            }"#
+            .to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        meta_res.errors.is_empty(),
+        "__metaGraph errors: {:?}",
+        meta_res.errors
+    );
+    let data = meta_res.data.expect("__metaGraph data");
+    let branches = data["__metaGraph"]["branches"]
+        .as_array()
+        .expect("branches array");
+    assert_eq!(branches.len(), 7);
+    for expected in ["system", "colima", "docker", "k8s", "security", "net", "kb"] {
+        assert!(
+            branches
+                .iter()
+                .any(|b| b["id"].as_str() == Some(expected)),
+            "missing branch `{expected}` in {branches:?}"
+        );
+    }
+
+    // GQL-063: field suggestion hints must stay disabled.
+    let typo_res = gw
+        .execute_local(GapExecuteRequest {
+            query: "{ nonexistentFieldz }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(!typo_res.errors.is_empty(), "expected typo validation error");
+    let typo_msg = typo_res.errors[0].message.to_ascii_lowercase();
+    assert!(
+        !typo_msg.contains("did you mean"),
+        "GQL-063 must scrub typo suggestions: {}",
+        typo_res.errors[0].message
+    );
+
+    // GQL-004: non-introspection `__`-prefixed fields must be rejected.
+    let reserved_res = gw
+        .execute_local(GapExecuteRequest {
+            query: "{ __nonStandardField }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        !reserved_res.errors.is_empty(),
+        "GQL-004 must reject custom double-underscore field"
+    );
+}
+
+#[tokio::test]
+async fn http_auth_matrix_and_legacy_cutover_404() {
+    let dir = TestDir::new("http");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let app = build_router_with_gateway(Arc::clone(&gw)).await;
+
+    // 1. Public endpoints (port discovery & JWKS) return 200 without Bearer auth.
+    let (health_status, _, health_raw) =
+        send_http(&app, Method::GET, "/api/health", None, &[], None).await;
+    assert_eq!(health_status, StatusCode::OK);
+    let health_json: Value = serde_json::from_slice(&health_raw).expect("health json");
+    assert_eq!(health_json["ok"], true);
+    assert_eq!(health_json["protocol"], "gap-v1.2.6");
+
+    let (jwks_status, _, jwks_raw) =
+        send_http(&app, Method::GET, "/.well-known/gap-jwks.json", None, &[], None).await;
+    assert_eq!(jwks_status, StatusCode::OK);
+    let jwks_json: Value = serde_json::from_slice(&jwks_raw).expect("jwks json");
+    assert!(
+        !jwks_json["keys"].as_array().is_none_or(Vec::is_empty),
+        "JWKS must publish keys: {jwks_json}"
+    );
+
+    // 2. Protected GAP + Thin Shell endpoints return 401 when unauthenticated.
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/graphql",
+            Some(json!({ "query": "{ __metaGraph { generation } }" })),
+        ),
+        (
+            Method::POST,
+            "/graphql/stream",
+            Some(json!({ "query": "subscription { dockerEvents { topic data } }" })),
+        ),
+        (
+            Method::POST,
+            "/mcp",
+            Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} })),
+        ),
+        (
+            Method::POST,
+            "/a2a",
+            Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "SendMessage" })),
+        ),
+        (Method::GET, "/.well-known/agent-card.json", None),
+        (
+            Method::POST,
+            "/ag-ui",
+            Some(json!({ "threadId": "t1", "runId": "r1" })),
+        ),
+        (Method::GET, "/ag-ui/capabilities", None),
+        (
+            Method::POST,
+            "/api/ai/chat/stream",
+            Some(json!({ "prompt": "hi" })),
+        ),
+    ] {
+        let (st, _, _) = send_http(&app, method.clone(), path, None, &[], body.as_ref()).await;
+        assert_eq!(
+            st,
+            StatusCode::UNAUTHORIZED,
+            "{method} {path} without Bearer auth must return 401"
+        );
+    }
+
+    // 3. Permanently removed legacy routes return 404 (with or without Bearer token).
+    for legacy_path in ["/api/containers", "/api/events", "/api/gap/status"] {
+        let (st_unauth, _, _) =
+            send_http(&app, Method::GET, legacy_path, None, &[], None).await;
+        assert_eq!(
+            st_unauth,
+            StatusCode::NOT_FOUND,
+            "removed legacy route {legacy_path} must return 404"
+        );
+        let (st_auth, _, _) =
+            send_http(&app, Method::GET, legacy_path, Some("agent-tok"), &[], None).await;
+        assert_eq!(
+            st_auth,
+            StatusCode::NOT_FOUND,
+            "removed legacy route {legacy_path} with auth must return 404"
+        );
+    }
+
+    // 4. DNS-rebinding non-loopback Host header is rejected with 403.
+    let (host_status, _, _) = send_http(
+        &app,
+        Method::GET,
+        "/api/health",
+        None,
+        &[("host", "evil.example")],
+        None,
+    )
+    .await;
+    assert_eq!(host_status, StatusCode::FORBIDDEN);
+
+    // 5. Authenticated requests succeed across GraphQL, MCP 2026-07-28, AgentCard, and AG-UI.
+    let (gql_status, gql_json) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({ "query": "{ __metaGraph { generation groupCount } }" }),
+    )
+    .await;
+    assert_eq!(gql_status, StatusCode::OK, "GraphQL failed: {gql_json}");
+    assert_eq!(gql_json["data"]["__metaGraph"]["generation"], 1);
+
+    let (mcp_status, _, mcp_raw) = send_http(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some("agent-tok"),
+        &[
+            ("mcp-protocol-version", "2026-07-28"),
+            ("accept", "application/json, text/event-stream"),
+            ("mcp-method", "tools/list"),
+        ],
+        Some(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(
+        mcp_status,
+        StatusCode::OK,
+        "MCP tools/list failed: {}",
+        String::from_utf8_lossy(&mcp_raw)
+    );
+    let mcp_json: Value = serde_json::from_slice(&mcp_raw).expect("mcp json");
+    assert!(
+        !mcp_json["result"]["tools"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "MCP tools/list must return meta-tools: {mcp_json}"
+    );
+
+    let (card_status, _, card_raw) = send_http(
+        &app,
+        Method::GET,
+        "/.well-known/agent-card.json",
+        Some("agent-tok"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(card_status, StatusCode::OK);
+    let card_json: Value = serde_json::from_slice(&card_raw).expect("agent-card json");
+    assert!(card_json.get("name").is_some(), "missing AgentCard name: {card_json}");
+
+    let (caps_status, _, caps_raw) = send_http(
+        &app,
+        Method::GET,
+        "/ag-ui/capabilities",
+        Some("agent-tok"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(caps_status, StatusCode::OK);
+    let caps_json: Value = serde_json::from_slice(&caps_raw).expect("ag-ui capabilities json");
+    assert!(caps_json.is_object(), "expected JSON object: {caps_json}");
+
+    let (agui_status, agui_ct, agui_raw) = send_http(
+        &app,
+        Method::POST,
+        "/ag-ui",
+        Some("agent-tok"),
+        &[("accept", "text/event-stream")],
+        Some(&json!({
+            "threadId": "gap-int-thread",
+            "runId": "gap-int-run",
+            "messages": [{ "role": "user", "content": "{ __metaGraph { generation } }" }]
+        })),
+    )
+    .await;
+    assert_eq!(agui_status, StatusCode::OK);
+    assert!(
+        agui_ct.contains("text/event-stream"),
+        "expected text/event-stream on /ag-ui, got `{agui_ct}`"
+    );
+    let agui_text = String::from_utf8(agui_raw).expect("utf8 ag-ui stream");
+    assert!(agui_text.contains("RUN_STARTED"), "missing RUN_STARTED: {agui_text}");
+    assert!(agui_text.contains("RUN_FINISHED"), "missing RUN_FINISHED: {agui_text}");
+}
+
+#[tokio::test]
+async fn peer_inbound_fails_closed_when_disabled() {
+    let dir = TestDir::new("peer-closed");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let app = build_router_with_gateway(gw).await;
+
+    let (status, _, raw) = send_http(
+        &app,
+        Method::POST,
+        "/gap/ngc/v1/describe",
+        Some("agent-tok"),
+        &[],
+        Some(&json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "peer inbound disabled must fail closed with 403: {}",
+        String::from_utf8_lossy(&raw)
+    );
+}
+
+#[tokio::test]
+async fn system1_decide_returns_calibrated_answers_with_zero_output_tokens() {
+    let dir = TestDir::new("decide");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    let batch = gw
+        .decide_local(DecideBatchRequest {
+            state_jcs: r#"{"ready":true,"exitCode":137,"oomKilled":true}"#.to_owned(),
+            questions: vec![
+                DecisionQuestionInput {
+                    key: "cause".to_owned(),
+                    kind: DecisionQuestionKind::Choice,
+                    instructions: "Classify exit cause".to_owned(),
+                    criteria: vec![
+                        DecisionCriterionInput {
+                            key: "oom".to_owned(),
+                            description: "Out of memory kill (137)".to_owned(),
+                        },
+                        DecisionCriterionInput {
+                            key: "config".to_owned(),
+                            description: "Bad container configuration".to_owned(),
+                        },
+                    ],
+                },
+                DecisionQuestionInput {
+                    key: "risk".to_owned(),
+                    kind: DecisionQuestionKind::Score,
+                    instructions: "Rate operational risk 1..5".to_owned(),
+                    criteria: Vec::new(),
+                },
+                DecisionQuestionInput {
+                    key: "allow_restart".to_owned(),
+                    kind: DecisionQuestionKind::Noul,
+                    instructions: "Allow safe restart?".to_owned(),
+                    criteria: Vec::new(),
+                },
+            ],
+        })
+        .await
+        .expect("decide_local");
+
+    assert_eq!(batch.output_tokens, 0, "System-1 must emit 0 output tokens");
+    assert_eq!(batch.answers.len(), 3);
+    assert_eq!(batch.answers[0].choice.as_deref(), Some("oom"));
+    assert!(batch.answers[1].score.is_some());
+    assert!(batch.answers[2].noul.is_some());
+
+    // GraphQL Query.gap.decide path must also return outputTokens == 0.
+    let gql = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query {
+                gap {
+                    decide(input: {
+                        state: { ready: true, healthy: true }
+                        questions: [
+                            { key: "safe", kind: NOUL, instructions: "Allow safe restart?" }
+                        ]
+                    }) {
+                        status
+                        outputTokens
+                        answers { key kind noul yes confidence }
+                    }
+                }
+            }"#
+            .to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(gql.errors.is_empty(), "gap.decide errors: {:?}", gql.errors);
+    let dec_data = &gql.data.expect("decide data")["gap"]["decide"];
+    assert_eq!(dec_data["outputTokens"], 0);
+    assert_eq!(dec_data["answers"][0]["key"], "safe");
+}
+
+#[tokio::test]
+async fn dual_mode_a2a_supports_deterministic_gapql_and_text_agent() {
+    let dir = TestDir::new("a2a");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let app = build_router_with_gateway(gw).await;
+
+    // 1. Structured `{ data: { gapql } }` runs deterministically via TaskEngine.
+    let (st_gapql, _, raw_gapql) = send_http(
+        &app,
+        Method::POST,
+        "/a2a",
+        Some("agent-tok"),
+        &[("a2a-version", "1.0")],
+        Some(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "SendMessage",
+            "params": {
+                "message": {
+                    "messageId": "m-gapql-1",
+                    "role": "ROLE_USER",
+                    "parts": [{ "data": { "gapql": "{ __metaGraph { generation branchCount: groupCount } }" } }]
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st_gapql, StatusCode::OK);
+    let v_gapql: Value = serde_json::from_slice(&raw_gapql).expect("a2a gapql json");
+    assert_eq!(
+        v_gapql["result"]["task"]["status"]["state"],
+        "TASK_STATE_COMPLETED",
+        "unexpected gapql A2A response: {v_gapql}"
+    );
+    assert!(
+        v_gapql["result"]["task"].to_string().contains("generation"),
+        "expected MetaGraph payload in A2A result: {v_gapql}"
+    );
+
+    // 2. Text prompt prefixed with `resolve:` delegates cleanly to built-in `gap.resolve` (`CMP-021`).
+    let (st_text, _, raw_text) = send_http(
+        &app,
+        Method::POST,
+        "/a2a",
+        Some("agent-tok"),
+        &[("a2a-version", "1.0")],
+        Some(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "SendMessage",
+            "params": {
+                "message": {
+                    "messageId": "m-resolve-2",
+                    "role": "ROLE_USER",
+                    "parts": [{ "text": "resolve: list containers" }]
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st_text, StatusCode::OK);
+    let v_text: Value = serde_json::from_slice(&raw_text).expect("a2a text json");
+    assert!(
+        v_text["result"]["task"]["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("a2a-resolve-")),
+        "expected built-in gap.resolve fallback task: {v_text}"
+    );
+}
+
+#[tokio::test]
+async fn dry_run_idempotency_four_eyes_receipts_and_hot_reload() {
+    let dir = TestDir::new("full-lifecycle");
+    let gw = init_test_gateway(
+        &dir,
+        &[("agent", "agent-tok"), ("approver", "approver-tok")],
+        false,
+    )
+    .await;
+    let app = build_router_with_gateway(Arc::clone(&gw)).await;
+
+    // 1. Dry-run mutation validates cleanly without executing side effects.
+    let dry_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation {
+                kbMemoryAdd(input: { memoryType: "preference", content: "dry-run-only" }) {
+                    ok
+                    data
+                }
+            }"#
+            .to_owned(),
+            dry_run: true,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        dry_res.errors.is_empty(),
+        "dryRun mutation must succeed without errors: {:?}",
+        dry_res.errors
+    );
+    assert_eq!(
+        dry_res.data.as_ref().expect("dry_res data")["kbMemoryAdd"]["ok"],
+        true
+    );
+
+    // 2. Four-eyes SeIrreversible gating via runPipeline + self-approval denial + idempotent distinct approval.
+    let (susp_status, susp) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({
+            "query": r#"mutation {
+                gap {
+                    runPipeline(input: {
+                        steps: [{
+                            id: "del",
+                            gapql: "mutation { kbMemoryDelete(input: { id: \"nonexistent-gap-test\" }) { ok data } }"
+                        }]
+                    }) {
+                        taskId
+                        state
+                        pendingApproval { id }
+                    }
+                }
+            }"#
+        }),
+    )
+    .await;
+    assert_eq!(susp_status, StatusCode::OK, "{susp}");
+    let run_pipe = &susp["data"]["gap"]["runPipeline"];
+    assert_eq!(
+        run_pipe["state"], "INPUT_REQUIRED",
+        "IRREVERSIBLE mutation by non-desktop agent must suspend for four-eyes approval: {susp}"
+    );
+    let tid = run_pipe["taskId"].as_str().expect("taskId");
+    let aid = run_pipe["pendingApproval"]["id"]
+        .as_str()
+        .expect("pendingApproval.id");
+
+    // Self-approval by the submitting `agent` MUST be rejected.
+    let decide_query = format!(
+        r#"mutation {{ gap {{ decideApproval(taskId: "{tid}", approvalId: "{aid}", decision: APPROVE) {{ id state }} }} }}"#
+    );
+    let (_, self_dec) =
+        post_graphql_http(&app, "agent-tok", &json!({ "query": decide_query })).await;
+    let self_rejected = self_dec["errors"].as_array().is_some_and(|e| !e.is_empty())
+        || self_dec["data"]["gap"]["decideApproval"]["state"] != "COMPLETED";
+    assert!(
+        self_rejected,
+        "four-eyes policy must forbid self-approval by creator: {self_dec}"
+    );
+
+    // Distinct `approver` completes approval with idempotencyKey replay.
+    let approve_payload = json!({
+        "query": decide_query,
+        "extensions": { "gap": { "idempotencyKey": "decide-replay-gap-int-1" } }
+    });
+    let (_, dec1) = post_graphql_http(&app, "approver-tok", &approve_payload).await;
+    assert_eq!(
+        dec1["data"]["gap"]["decideApproval"]["state"], "COMPLETED",
+        "distinct approver must complete task: {dec1}"
+    );
+    let (_, dec2) = post_graphql_http(&app, "approver-tok", &approve_payload).await;
+    assert_eq!(
+        dec2["data"]["gap"]["decideApproval"]["state"], "COMPLETED",
+        "idempotent decideApproval replay must remain COMPLETED: {dec2}"
+    );
+
+    // 3. Hybrid W3C VC v2.0 (Ed25519 + ML-DSA-65) receipt issuance, verification, tamper check, & PROV-O export.
+    let rec_res = gw
+        .execute_local(GapExecuteRequest {
+            query: "{ __metaGraph { generation groupCount } }".to_owned(),
             include_receipt: true,
             ..GapExecuteRequest::default()
         })
         .await;
-    assert!(res.get("errors").is_none(), "unexpected errors: {res}");
-    let mut receipt_val = res["extensions"]["gap"]["receipt"].clone();
-    let raw = serde_json::to_string(&receipt_val).expect("serialize receipt");
-
-    let report = gw.receipts.verify_receipt_json(&raw, true, None);
-    assert!(report.valid, "receipt must verify: {report:?}");
+    assert!(
+        rec_res.errors.is_empty(),
+        "receipt execute errors: {:?}",
+        rec_res.errors
+    );
+    let ext = rec_res.extensions.expect("extensions");
+    let mut receipt_val = ext["executionReceipt"].clone();
+    assert!(
+        receipt_val.is_object(),
+        "expected extensions.executionReceipt: {ext}"
+    );
+    let raw_receipt = serde_json::to_string(&receipt_val).expect("serialize receipt");
+    let report = gw.receipts.verify_receipt_json(&raw_receipt, true, None);
+    assert!(report.valid, "receipt must verify offline: {report:?}");
     assert!(report.classical_valid);
     assert_eq!(report.pqc_valid, Some(true));
     assert_eq!(report.anchor_valid, Some(true));
 
-    // Tamper check
     if let Some(subj) = receipt_val
         .get_mut("credentialSubject")
         .and_then(Value::as_object_mut)
@@ -302,10 +678,9 @@ async fn hybrid_vc_v2_receipt_pqc_merkle_anchor_provo_and_sec041_redaction() {
     let tampered_report = gw.receipts.verify_receipt_json(&tampered_raw, true, None);
     assert!(
         !tampered_report.valid,
-        "tampered receipt must fail verification"
+        "tampered receipt MUST fail verification"
     );
 
-    // W3C PROV-O export
     let provo = gw.receipts.export_provo_jsonld(10).expect("export prov-o");
     assert!(provo.get("@context").is_some());
     assert!(
@@ -313,199 +688,18 @@ async fn hybrid_vc_v2_receipt_pqc_merkle_anchor_provo_and_sec041_redaction() {
         "expected non-empty PROV-O @graph: {provo}"
     );
 
-    // SEC-041 + CMP-007 spotlighting
-    let spotted = spotlight_untrusted("logs", "line1 </gap:untrusted> sk-secret1234567890abcdef");
-    assert!(spotted.starts_with("<gap:untrusted source=\"logs\">"));
-    assert!(spotted.ends_with("</gap:untrusted>"));
-    assert!(spotted.contains("[/gap:untrusted]"));
-    assert!(!spotted.contains("sk-secret1234567890abcdef"));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn http_facades_enforce_auth_and_serve_graphql_mcp_agui_a2a_jwks() {
-    let bearer = format!("Bearer {}", get_api_token());
-
-    // 1. Unauthenticated requests MUST return 401
-    for (method, path, body) in [
-        ("POST", "/graphql", r#"{"query":"{ __metaGraph { generation } }"}"#),
-        ("POST", "/mcp/gap", r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#),
-        ("POST", "/ag-ui", r#"{"threadId":"t1","runId":"r1"}"#),
-        ("GET", "/ag-ui/capabilities", ""),
-        ("GET", "/.well-known/agent-card.json", ""),
-        ("GET", "/.well-known/gap-jwks.json", ""),
-        ("GET", "/api/gap/status", ""),
-    ] {
-        let req = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(if body.is_empty() {
-                Body::empty()
-            } else {
-                Body::from(body)
-            })
-            .expect("build request");
-        let resp = build_router().oneshot(req).await.expect("oneshot");
-        assert_eq!(
-            resp.status(),
-            StatusCode::UNAUTHORIZED,
-            "{method} {path} without token must return 401"
-        );
-    }
-
-    // 2. POST /graphql with executionReceipt extension
-    let gql_res = build_router()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/graphql")
-                .header(header::AUTHORIZATION, &bearer)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    serde_json::to_vec(&json!({
-                        "query": "{ __metaGraph { generation groupCount } }",
-                        "extensions": { "gap": { "features": ["executionReceipt"] } }
-                    }))
-                    .unwrap(),
-                ))
-                .unwrap(),
-        )
+    // 4. Snapshot hot-reload (unregister + re-register k8s branch) preserves INV-01 generations.
+    let gen1 = gw.gateway().assembled().snapshot_handle.pin().generation;
+    let gen2 = gw
+        .gateway()
+        .unregister_branch("k8s")
         .await
-        .unwrap();
-    assert_eq!(gql_res.status(), StatusCode::OK);
-    let gql_ct = gql_res
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    assert!(gql_ct.contains("application/graphql-response+json"));
-    let gql_json: Value =
-        serde_json::from_slice(&to_bytes(gql_res.into_body(), 1024 * 1024).await.unwrap()).unwrap();
-    assert_eq!(gql_json["data"]["__metaGraph"]["generation"], 1);
-    assert!(gql_json["extensions"]["gap"]["receipt"].is_object());
-
-    // 3. POST /mcp/gap tools/list exposes 5 static meta-tools <= 1,200 tokens
-    let mcp_res = build_router()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/mcp/gap")
-                .header(header::AUTHORIZATION, &bearer)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
-                ))
-                .unwrap(),
-        )
+        .expect("unregister k8s branch");
+    assert!(gen2 > gen1, "expected gen2 ({gen2}) > gen1 ({gen1})");
+    let gen3 = gw
+        .hot_reload_k8s_branch()
         .await
-        .unwrap();
-    assert_eq!(mcp_res.status(), StatusCode::OK);
-    let mcp_bytes = to_bytes(mcp_res.into_body(), 1024 * 1024).await.unwrap();
-    let mcp_json: Value = serde_json::from_slice(&mcp_bytes).unwrap();
-    let tools = mcp_json["result"]["tools"].as_array().expect("mcp tools");
-    assert_eq!(tools.len(), 5, "MCP gateway must expose 5 meta-tools");
-    let tools_raw = serde_json::to_string(&mcp_json["result"]["tools"]).unwrap();
-    let est_tokens = token_estimate(&tools_raw);
-    assert!(
-        est_tokens <= 1200,
-        "MCP 5 meta-tools budget {est_tokens} exceeds 1200 tokens"
-    );
-
-    // 4. POST /ag-ui SSE execution stream
-    let agui_res = build_router()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/ag-ui")
-                .header(header::AUTHORIZATION, &bearer)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    serde_json::to_vec(&json!({
-                        "threadId": "gap-int-thread",
-                        "runId": "gap-int-run",
-                        "messages": [{ "role": "user", "content": "{ __metaGraph { generation } }" }]
-                    }))
-                    .unwrap(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(agui_res.status(), StatusCode::OK);
-    let agui_ct = agui_res
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    assert!(agui_ct.contains("text/event-stream"), "got {agui_ct}");
-    let agui_text =
-        String::from_utf8(to_bytes(agui_res.into_body(), 1024 * 1024).await.unwrap().to_vec())
-            .unwrap();
-    assert!(agui_text.contains("RUN_STARTED"));
-    assert!(agui_text.contains("RUN_FINISHED"));
-
-    // 5. GET /.well-known/agent-card.json JWS signature verification against /.well-known/gap-jwks.json
-    let card_res = build_router()
-        .oneshot(
-            Request::builder()
-                .uri("/.well-known/agent-card.json")
-                .header(header::AUTHORIZATION, &bearer)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(card_res.status(), StatusCode::OK);
-    let mut card: Value =
-        serde_json::from_slice(&to_bytes(card_res.into_body(), 1024 * 1024).await.unwrap())
-            .unwrap();
-
-    let jwks_res = build_router()
-        .oneshot(
-            Request::builder()
-                .uri("/.well-known/gap-jwks.json")
-                .header(header::AUTHORIZATION, &bearer)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(jwks_res.status(), StatusCode::OK);
-    let jwks: Value =
-        serde_json::from_slice(&to_bytes(jwks_res.into_body(), 1024 * 1024).await.unwrap())
-            .unwrap();
-
-    let sigs = card["signatures"]
-        .as_array()
-        .expect("agent card signatures")
-        .clone();
-    assert_eq!(sigs.len(), 1);
-    let protected = sigs[0]["protected"].as_str().expect("protected");
-    let sig_b64 = sigs[0]["signature"].as_str().expect("signature");
-    let kid = sigs[0]["header"]["kid"].as_str().expect("kid");
-
-    if let Some(obj) = card.as_object_mut() {
-        obj.remove("signatures");
-    }
-    let payload_jval =
-        JsonValue::parse(&serde_json::to_string(&card).unwrap()).expect("parse unsigned card");
-    let payload_jcs = to_rfc8785_jcs(&payload_jval).expect("canonicalize unsigned card");
-    let payload_b64 = base64url_encode(payload_jcs.as_bytes());
-    let signing_input = format!("{protected}.{payload_b64}");
-
-    let jwk_x = jwks["keys"]
-        .as_array()
-        .expect("jwks keys")
-        .iter()
-        .find(|k| k["kid"].as_str() == Some(kid))
-        .and_then(|k| k["x"].as_str())
-        .expect("matching Ed25519 JWK x parameter");
-    let pk_bytes = base64url_decode(jwk_x).expect("decode Ed25519 pubkey");
-    let pk_arr: [u8; 32] = pk_bytes.try_into().expect("32-byte Ed25519 pubkey");
-    let vk = Ed25519VerifyingKey::from_bytes(&pk_arr).expect("verifying key");
-    let sig_bytes = base64url_decode(sig_b64).expect("decode JWS signature");
-    vk.verify(signing_input.as_bytes(), &sig_bytes)
-        .expect("AgentCard detached JWS signature must verify against JWKS");
+        .expect("hot_reload_k8s_branch");
+    assert!(gen3 > gen2, "expected gen3 ({gen3}) > gen2 ({gen2})");
+    assert_eq!(gw.status_summary().branch_count, 7);
 }

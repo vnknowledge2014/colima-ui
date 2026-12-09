@@ -1,11 +1,11 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 import type { DockerVolume } from "./types";
 
 // ===== Volumes API =====
 
 export const volumesApi = {
   listVolumes: async (): Promise<DockerVolume[]> => {
-    const raw = await call<unknown>("list_volumes", undefined, "GET", "/api/volumes");
+    const raw = await gapOp<unknown>("query", "volumes");
     if (!raw) return [];
     const items = Array.isArray(raw) ? raw : [];
     return items.map((v: Record<string, unknown>) => ({
@@ -18,14 +18,14 @@ export const volumesApi = {
   },
 
   createVolume: (name: string, driver = "local") =>
-    call<string>("create_volume", { name, driver }, "POST", "/api/volumes/create", undefined, { name, driver }),
+    gapOp<string>("mutation", "createVolume", { name, driver }),
 
   removeVolume: (name: string, force = false) =>
-    call<string>("remove_volume", { name, force }, "POST", "/api/volumes/remove", { name, force: String(force) }),
+    gapOp<string>("mutation", "removeVolume", { volumeName: name, force }),
 
   pruneVolumes: () =>
-    call<string>("prune_volumes", undefined, "POST", "/api/volumes/prune"),
+    gapOp<string>("mutation", "pruneVolumes"),
 
   inspectVolume: (name: string) =>
-    call<string>("inspect_volume", { name }, "GET", "/api/volumes/inspect", { name }),
+    gapOp<string>("query", "inspectVolume", { volumeName: name }),
 };

@@ -57,15 +57,6 @@ pub async fn pro_status() -> ProStatus {
     bridge::detect().await
 }
 
-/// REST equivalent of [`pro_status`] for browser mode. Kept next to the command
-/// so the Pro boundary stays in one module rather than leaking into `routes/`.
-pub async fn api_pro_status() -> (
-    axum::http::StatusCode,
-    axum::response::Json<crate::api_server::ApiResponse<ProStatus>>,
-) {
-    crate::api_server::ok(bridge::detect().await)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,8 +14,7 @@ use serde_json::{json, Value};
 
 use crate::commands::{
     agent_loop::{self, HeadlessChatRequest},
-    ai_chat, alerts, detonation, falco_bridge, kb_articles, knowledge_bank, models, resolution,
-    security_catalog, security_history, security_rules, security_scan, security_triage, self_heal,
+    ai_chat, resolution, security_scan,
 };
 
 use super::args::{
@@ -23,7 +22,7 @@ use super::args::{
     SelfHealCommand, SessionsCommand, UiCommand,
 };
 use super::client::{
-    inspect_credentials, probe_active_port, DesktopClient, HttpOutcome,
+    inspect_credentials, probe_active_port, DesktopClient, HttpOutcome, gap_call,
 };
 use super::ensure_kb_init;
 use super::output::{
@@ -91,42 +90,24 @@ pub(crate) async fn run_sbom_export(
     };
 
     let allow_overwrite = !is_temp;
-    let written_path = if let Some(c) = client {
-        let body = json!({
+    let res_val = gap_call(
+        client,
+        "mutation",
+        "securitySbom",
+        json!({
             "imageRef": image,
             "destDir": dest_dir,
             "fileName": file_name,
             "format": format,
             "overwrite": allow_overwrite,
-        });
-        match c
-            .post_json("/api/security/sbom", &[], &body, Duration::from_secs(300))
-            .await
-        {
-            HttpOutcome::Ok(v) => v.as_str().map_or_else(
-                || Path::new(&dest_dir).join(&file_name).to_string_lossy().to_string(),
-                str::to_string,
-            ),
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {
-                let img = image.to_string();
-                let dd = dest_dir.clone();
-                let fnm = file_name.clone();
-                crate::helpers::run_blocking(move || {
-                    security_scan::export_sbom_blocking(&img, &dd, &fnm, format, allow_overwrite)
-                })
-                .await?
-            }
-        }
-    } else {
-        let img = image.to_string();
-        let dd = dest_dir.clone();
-        let fnm = file_name.clone();
-        crate::helpers::run_blocking(move || {
-            security_scan::export_sbom_blocking(&img, &dd, &fnm, format, allow_overwrite)
-        })
-        .await?
-    };
+        }),
+        Duration::from_secs(300),
+    )
+    .await?;
+    let written_path = res_val.as_str().map_or_else(
+        || Path::new(&dest_dir).join(&file_name).to_string_lossy().to_string(),
+        str::to_string,
+    );
 
     if is_temp {
         let raw_content = fs::read_to_string(&written_path)
@@ -154,31 +135,18 @@ pub async fn handle_security(
     match action {
         SecurityCommand::Scan { image, refresh } => {
             let scan_id = fresh_scan_id("cli-scan");
-            let val = if let Some(c) = client {
-                let body = json!({
+            let val = gap_call(
+                client,
+                "mutation",
+                "securityScan",
+                json!({
                     "scanId": scan_id,
                     "imageRef": image,
                     "refresh": refresh,
-                });
-                match c
-                    .post_json("/api/security/scan", &[], &body, Duration::from_secs(300))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let res = security_scan::security_scan_image(scan_id, image, Some(refresh))
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(res).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let res = security_scan::security_scan_image(scan_id, image, Some(refresh))
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(res).map_err(|e| e.to_string())?
-            };
+                }),
+                Duration::from_secs(300),
+            )
+            .await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -250,9 +218,14 @@ pub async fn handle_security(
         }
         SecurityCommand::Triage { image } => {
             let audit_val = run_security_audit(&image, false, client).await?;
-            let audit: security_scan::SecurityAudit = serde_json::from_value(audit_val)
-                .map_err(|e| format!("Failed parsing audit payload for triage: {e}"))?;
-            let triaged = security_triage::triage(&audit, security_rules::Level::default());
+            let triaged = gap_call(
+                client,
+                "mutation",
+                "securityTriage",
+                json!({ "audit": audit_val }),
+                Duration::from_secs(15),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&triaged);
             } else {
@@ -264,66 +237,79 @@ pub async fn handle_security(
             Ok(())
         }
         SecurityCommand::History { digest, limit } => {
-            let runs = match digest {
-                Some(d) => crate::helpers::run_blocking(move || security_history::history(&d)).await?,
-                None => crate::helpers::run_blocking(move || security_history::recent(limit)).await?,
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "securityHistory",
+                json!({ "imageDigest": digest, "limit": limit }),
+                Duration::from_secs(15),
+            )
+            .await?;
             if use_json {
-                print_json_ok(&runs);
-            } else if runs.is_empty() {
+                print_json_ok(&val);
+            } else if val.as_array().is_none_or(Vec::is_empty) {
                 println!("No recorded security scans.");
-            } else {
+            } else if let Some(runs) = val.as_array() {
                 println!(
                     "{:<30} {:<7} {:<6} {:<6} {:<6} {:<6}",
                     "IMAGE", "SCORE", "CRIT", "HIGH", "MED", "LOW"
                 );
-                for r in &runs {
+                for r in runs {
                     println!(
                         "{:<30} {:<7} {:<6} {:<6} {:<6} {:<6}",
-                        truncate(&r.image_ref, 29),
-                        r.score,
-                        r.critical,
-                        r.high,
-                        r.medium,
-                        r.low
+                        truncate(
+                            r.get("imageRef").and_then(Value::as_str).unwrap_or("-"),
+                            29
+                        ),
+                        r.get("score").and_then(Value::as_u64).unwrap_or(0),
+                        r.get("critical").and_then(Value::as_u64).unwrap_or(0),
+                        r.get("high").and_then(Value::as_u64).unwrap_or(0),
+                        r.get("medium").and_then(Value::as_u64).unwrap_or(0),
+                        r.get("low").and_then(Value::as_u64).unwrap_or(0)
                     );
                 }
             }
             Ok(())
         }
         SecurityCommand::Rules => {
-            let pack = security_rules::rule_pack();
+            let pack = gap_call(
+                client,
+                "query",
+                "securityRulePack",
+                json!({}),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&pack);
             } else {
-                println!("Rule Pack v{} ({} rules)", pack.pack_version, pack.rules.len());
-                for r in &pack.rules {
-                    println!("  - {:<12} {}", r.id, r.title);
+                let version = pack
+                    .get("packVersion")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                let rules = pack.get("rules").and_then(Value::as_array);
+                println!("Rule Pack v{version} ({} rules)", rules.map_or(0, Vec::len));
+                if let Some(rules) = rules {
+                    for r in rules {
+                        println!(
+                            "  - {:<12} {}",
+                            r.get("id").and_then(Value::as_str).unwrap_or("-"),
+                            r.get("title").and_then(Value::as_str).unwrap_or("-")
+                        );
+                    }
                 }
             }
             Ok(())
         }
         SecurityCommand::Alternatives { image } => {
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/security/alternatives",
-                        &[("image", image.as_str())],
-                        Duration::from_secs(10),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let sug = security_catalog::suggestions_for(&image);
-                        serde_json::to_value(sug).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let sug = security_catalog::suggestions_for(&image);
-                serde_json::to_value(sug).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "securityAlternatives",
+                json!({ "image": image }),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -332,22 +318,14 @@ pub async fn handle_security(
             Ok(())
         }
         SecurityCommand::FalcoState => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/security/falco/state", &[], Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let st = crate::helpers::run_blocking(|| Ok(falco_bridge::detect())).await?;
-                        serde_json::to_value(st).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let st = crate::helpers::run_blocking(|| Ok(falco_bridge::detect())).await?;
-                serde_json::to_value(st).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "falcoState",
+                json!({}),
+                Duration::from_secs(15),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -356,30 +334,14 @@ pub async fn handle_security(
             Ok(())
         }
         SecurityCommand::FalcoEvents { limit } => {
-            let limit_str = limit.to_string();
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/security/falco/events",
-                        &[("limit", limit_str.as_str())],
-                        Duration::from_secs(15),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let evs =
-                            crate::helpers::run_blocking(move || security_history::falco_events(limit))
-                                .await?;
-                        serde_json::to_value(evs).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let evs =
-                    crate::helpers::run_blocking(move || security_history::falco_events(limit)).await?;
-                serde_json::to_value(evs).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "falcoEvents",
+                json!({ "limit": limit }),
+                Duration::from_secs(15),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -388,21 +350,14 @@ pub async fn handle_security(
             Ok(())
         }
         SecurityCommand::DetonationList => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/detonation/list", &[], Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        serde_json::to_value(detonation::list_sessions())
-                            .map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                serde_json::to_value(detonation::list_sessions()).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "detonationList",
+                json!({}),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -419,30 +374,18 @@ pub(crate) async fn run_security_audit(
     client: Option<&DesktopClient>,
 ) -> Result<Value, String> {
     let scan_id = fresh_scan_id("cli-audit");
-    if let Some(c) = client {
-        let body = json!({
+    gap_call(
+        client,
+        "mutation",
+        "securityAudit",
+        json!({
             "scanId": scan_id,
             "imageRef": image,
             "refresh": refresh,
-        });
-        match c
-            .post_json("/api/security/audit", &[], &body, Duration::from_secs(300))
-            .await
-        {
-            HttpOutcome::Ok(v) => return Ok(v),
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {}
-        }
-    }
-    let audit = security_scan::security_audit_image(
-        scan_id,
-        image.to_string(),
-        Some(security_rules::Level::default()),
-        Some(refresh),
+        }),
+        Duration::from_secs(300),
     )
     .await
-    .map_err(|e| e.to_string())?;
-    serde_json::to_value(audit).map_err(|e| e.to_string())
 }
 
 // ============================================================================
@@ -456,30 +399,14 @@ pub async fn handle_models(
 ) -> Result<(), String> {
     match action {
         ModelsCommand::List { profile } => {
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/models",
-                        &[("profile", profile.as_str())],
-                        Duration::from_secs(20),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let list = models::list_models(profile, None)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(list).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let list = models::list_models(profile, None)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(list).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "modelsList",
+                json!({ "profile": profile }),
+                Duration::from_secs(20),
+            )
+            .await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -501,26 +428,15 @@ pub async fn handle_models(
             Ok(())
         }
         ModelsCommand::Pull { model, profile } => {
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/models/pull",
-                        &[("profile", profile.as_str()), ("modelName", model.as_str())],
-                        Duration::from_secs(600),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Model pulled").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => models::pull_model(profile, model, None)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                models::pull_model(profile, model, None)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "modelPull",
+                json!({ "profile": profile, "modelName": model }),
+                Duration::from_secs(600),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Model pulled").to_string();
             if use_json {
                 print_json_ok(&json!({ "message": msg }));
             } else {
@@ -533,31 +449,15 @@ pub async fn handle_models(
             profile,
             port,
         } => {
-            let port_str = port.to_string();
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/models/serve",
-                        &[
-                            ("profile", profile.as_str()),
-                            ("modelName", model.as_str()),
-                            ("port", port_str.as_str()),
-                        ],
-                        Duration::from_secs(60),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Serving model").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => models::serve_model(profile, model, port, None)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                models::serve_model(profile, model, port, None)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "modelServe",
+                json!({ "profile": profile, "modelName": model, "port": port }),
+                Duration::from_secs(60),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Serving model").to_string();
             if use_json {
                 print_json_ok(&json!({ "message": msg }));
             } else {
@@ -566,26 +466,15 @@ pub async fn handle_models(
             Ok(())
         }
         ModelsCommand::Delete { model, profile } => {
-            let msg = if let Some(c) = client {
-                match c
-                    .post_empty(
-                        "/api/models/delete",
-                        &[("profile", profile.as_str()), ("modelName", model.as_str())],
-                        Duration::from_secs(30),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Model deleted").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => models::delete_model(profile, model, None)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                models::delete_model(profile, model, None)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "modelDelete",
+                json!({ "profile": profile, "modelName": model }),
+                Duration::from_secs(30),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Model deleted").to_string();
             if use_json {
                 print_json_ok(&json!({ "message": msg }));
             } else {
@@ -607,22 +496,14 @@ pub async fn handle_alerts(
 ) -> Result<(), String> {
     match action {
         AlertsCommand::Rules => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/alerts/rules", &[], Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let rules = crate::helpers::run_blocking(alerts::list_rules).await?;
-                        serde_json::to_value(rules).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let rules = crate::helpers::run_blocking(alerts::list_rules).await?;
-                serde_json::to_value(rules).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "alertsRules",
+                json!({}),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -631,28 +512,14 @@ pub async fn handle_alerts(
             Ok(())
         }
         AlertsCommand::Events { limit } => {
-            let limit_str = limit.to_string();
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/alerts/events",
-                        &[("limit", limit_str.as_str())],
-                        Duration::from_secs(10),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let evs =
-                            crate::helpers::run_blocking(move || alerts::recent_events(limit)).await?;
-                        serde_json::to_value(evs).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let evs = crate::helpers::run_blocking(move || alerts::recent_events(limit)).await?;
-                serde_json::to_value(evs).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "alertsEvents",
+                json!({ "limit": limit }),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -674,18 +541,15 @@ pub async fn handle_self_heal(
 ) -> Result<(), String> {
     match action {
         SelfHealCommand::Status => {
-            let enabled = if let Some(c) = client {
-                match c
-                    .get("/api/self-heal/enabled", &[], Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_bool().unwrap_or_else(self_heal::is_enabled),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => self_heal::is_enabled(),
-                }
-            } else {
-                self_heal::is_enabled()
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "selfHealEnabled",
+                json!({}),
+                Duration::from_secs(10),
+            )
+            .await?;
+            let enabled = val.as_bool().unwrap_or(false);
             if use_json {
                 print_json_ok(&json!({ "enabled": enabled }));
             } else {
@@ -697,22 +561,14 @@ pub async fn handle_self_heal(
             Ok(())
         }
         SelfHealCommand::Rules => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/self-heal/rules", &[], Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let rules = crate::helpers::run_blocking(self_heal::list_rules).await?;
-                        serde_json::to_value(rules).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let rules = crate::helpers::run_blocking(self_heal::list_rules).await?;
-                serde_json::to_value(rules).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "selfHealRules",
+                json!({}),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -721,29 +577,14 @@ pub async fn handle_self_heal(
             Ok(())
         }
         SelfHealCommand::Log { limit } => {
-            let limit_str = limit.to_string();
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/self-heal/log",
-                        &[("limit", limit_str.as_str())],
-                        Duration::from_secs(10),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let entries =
-                            crate::helpers::run_blocking(move || self_heal::recent_log(limit)).await?;
-                        serde_json::to_value(entries).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let entries =
-                    crate::helpers::run_blocking(move || self_heal::recent_log(limit)).await?;
-                serde_json::to_value(entries).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "selfHealLog",
+                json!({ "limit": limit }),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -761,28 +602,14 @@ async fn set_self_heal_toggle(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    if let Some(c) = client {
-        let body = json!({ "on": on });
-        match c
-            .post_json("/api/self-heal/enabled", &[], &body, Duration::from_secs(10))
-            .await
-        {
-            HttpOutcome::Ok(_) => {
-                if use_json {
-                    print_json_ok(&json!({ "enabled": on }));
-                } else {
-                    println!(
-                        "Self-healing {}",
-                        if on { "enabled" } else { "disabled" }
-                    );
-                }
-                return Ok(());
-            }
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {}
-        }
-    }
-    crate::helpers::run_blocking(move || self_heal::set_enabled(on)).await?;
+    let _ = gap_call(
+        client,
+        "mutation",
+        "selfHealSetEnabled",
+        json!({ "on": on }),
+        Duration::from_secs(10),
+    )
+    .await?;
     if use_json {
         print_json_ok(&json!({ "enabled": on }));
     } else {
@@ -806,27 +633,14 @@ pub async fn handle_memories(
     ensure_kb_init();
     match action {
         MemoriesCommand::Query { text } => {
-            let val = if let Some(c) = client {
-                let body = json!({ "error_text": text });
-                match c
-                    .post_json("/api/kb/query", &[], &body, Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let res = knowledge_bank::kb_query(text)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(res).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let res = knowledge_bank::kb_query(text)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(res).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "kbQuery",
+                json!({ "errorText": text }),
+                Duration::from_secs(15),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -835,27 +649,14 @@ pub async fn handle_memories(
             Ok(())
         }
         MemoriesCommand::Search { text, limit } => {
-            let val = if let Some(c) = client {
-                let body = json!({ "query": text, "limit": limit });
-                match c
-                    .post_json("/api/kb/search", &[], &body, Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let hits = knowledge_bank::search_memory(text, limit)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(hits).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let hits = knowledge_bank::search_memory(text, limit)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(hits).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "kbMemoriesSearch",
+                json!({ "query": text, "limit": limit }),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else if let Some(arr) = val.as_array() {
@@ -872,26 +673,14 @@ pub async fn handle_memories(
             Ok(())
         }
         MemoriesCommand::List => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/kb/memories", &[], Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let items = knowledge_bank::get_all_memories()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(items).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let items = knowledge_bank::get_all_memories()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(items).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "kbMemoriesAll",
+                json!({}),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else if let Some(arr) = val.as_array() {
@@ -914,23 +703,15 @@ pub async fn handle_memories(
             Ok(())
         }
         MemoriesCommand::Add { content, category } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "memory_type": category, "content": content });
-                match c
-                    .post_json("/api/kb/memories/add", &[], &body, Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Memory added").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => knowledge_bank::add_memory(category, content)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                knowledge_bank::add_memory(category, content)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "kbMemoryAdd",
+                json!({ "memoryType": category, "content": content }),
+                Duration::from_secs(10),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Memory added").to_string();
             if use_json {
                 print_json_ok(&json!({ "message": msg }));
             } else {
@@ -939,28 +720,15 @@ pub async fn handle_memories(
             Ok(())
         }
         MemoriesCommand::Delete { id } => {
-            let msg = if let Some(c) = client {
-                let body = json!({ "id": id });
-                match c
-                    .post_json(
-                        "/api/kb/memories/delete",
-                        &[],
-                        &body,
-                        Duration::from_secs(10),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_str().unwrap_or("Memory deleted").to_string(),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => knowledge_bank::delete_memory(id)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                knowledge_bank::delete_memory(id)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "kbMemoryDelete",
+                json!({ "id": id }),
+                Duration::from_secs(10),
+            )
+            .await?;
+            let msg = v.as_str().unwrap_or("Memory deleted").to_string();
             if use_json {
                 print_json_ok(&json!({ "message": msg }));
             } else {
@@ -969,26 +737,15 @@ pub async fn handle_memories(
             Ok(())
         }
         MemoriesCommand::Learn { pattern, solution } => {
-            let solution_id = if let Some(c) = client {
-                let body = json!({
-                    "error_pattern": pattern,
-                    "solution_text": solution,
-                });
-                match c
-                    .post_json("/api/kb/learn", &[], &body, Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v.as_i64().unwrap_or(0),
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => knowledge_bank::kb_learn(pattern, solution)
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                knowledge_bank::kb_learn(pattern, solution)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let v = gap_call(
+                client,
+                "mutation",
+                "kbLearn",
+                json!({ "errorPattern": pattern, "solutionText": solution }),
+                Duration::from_secs(10),
+            )
+            .await?;
+            let solution_id = v.as_i64().unwrap_or(0);
             if use_json {
                 print_json_ok(&json!({ "id": solution_id }));
             } else {
@@ -1001,53 +758,23 @@ pub async fn handle_memories(
             locale,
         } => {
             let val = if let Some(q) = search_query {
-                if let Some(c) = client {
-                    match c
-                        .get(
-                            "/api/kb/articles/search",
-                            &[("q", q.as_str()), ("locale", locale.as_str())],
-                            Duration::from_secs(10),
-                        )
-                        .await
-                    {
-                        HttpOutcome::Ok(v) => v,
-                        HttpOutcome::ApiErr(e) => return Err(e),
-                        HttpOutcome::Unavailable(_) => {
-                            let arts = kb_articles::kb_search_articles(q, locale)
-                                .await
-                                .map_err(|e| e.to_string())?;
-                            serde_json::to_value(arts).map_err(|e| e.to_string())?
-                        }
-                    }
-                } else {
-                    let arts = kb_articles::kb_search_articles(q, locale)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    serde_json::to_value(arts).map_err(|e| e.to_string())?
-                }
-            } else if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/kb/articles",
-                        &[("locale", locale.as_str())],
-                        Duration::from_secs(10),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let arts = kb_articles::kb_list_articles(locale)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(arts).map_err(|e| e.to_string())?
-                    }
-                }
+                gap_call(
+                    client,
+                    "query",
+                    "kbArticlesSearch",
+                    json!({ "query": q, "locale": locale }),
+                    Duration::from_secs(10),
+                )
+                .await?
             } else {
-                let arts = kb_articles::kb_list_articles(locale)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(arts).map_err(|e| e.to_string())?
+                gap_call(
+                    client,
+                    "query",
+                    "kbArticlesList",
+                    json!({ "locale": locale }),
+                    Duration::from_secs(10),
+                )
+                .await?
             };
 
             if use_json {
@@ -1081,35 +808,19 @@ pub async fn handle_sessions(
     ensure_kb_init();
     match action {
         SessionsCommand::List { include_a2a } => {
-            let include_str = if include_a2a { "true" } else { "false" };
-            let filtered = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/ai/conversations",
-                        &[("include_a2a", include_str)],
-                        Duration::from_secs(10),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => {
-                        serde_json::from_value::<Vec<ai_chat::AiConversation>>(v)
-                            .map_err(|e| e.to_string())?
-                            .into_iter()
-                            .filter(|c| include_a2a || c.id != ai_chat::A2A_DEFAULT_CONVERSATION_ID)
-                            .collect::<Vec<_>>()
-                    }
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        ai_chat::ai_chat_list_conversations_filtered(include_a2a)
-                            .await
-                            .map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                ai_chat::ai_chat_list_conversations_filtered(include_a2a)
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "aiConversations",
+                json!({ "includeA2a": include_a2a }),
+                Duration::from_secs(10),
+            )
+            .await?;
+            let filtered: Vec<ai_chat::AiConversation> = serde_json::from_value::<Vec<ai_chat::AiConversation>>(val)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|c| include_a2a || c.id != ai_chat::A2A_DEFAULT_CONVERSATION_ID)
+                .collect();
 
             if use_json {
                 print_json_ok(&filtered);
@@ -1131,29 +842,16 @@ pub async fn handle_sessions(
         }
         SessionsCommand::History { session_id } => {
             let sid = session_id.unwrap_or_else(|| ai_chat::DEFAULT_CONVERSATION_ID.to_string());
-            let msgs = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/ai/history",
-                        &[("conversationId", sid.as_str())],
-                        Duration::from_secs(10),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => {
-                        serde_json::from_value::<Vec<ai_chat::AiChatHistoryMessage>>(v)
-                            .map_err(|e| e.to_string())?
-                    }
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => ai_chat::ai_chat_load_history(Some(sid.clone()))
-                        .await
-                        .map_err(|e| e.to_string())?,
-                }
-            } else {
-                ai_chat::ai_chat_load_history(Some(sid.clone()))
-                    .await
-                    .map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "aiHistory",
+                json!({ "conversationId": sid }),
+                Duration::from_secs(10),
+            )
+            .await?;
+            let msgs = serde_json::from_value::<Vec<ai_chat::AiChatHistoryMessage>>(val)
+                .map_err(|e| e.to_string())?;
 
             if use_json {
                 print_json_ok(&json!({ "session_id": sid, "messages": msgs }));
@@ -1168,27 +866,14 @@ pub async fn handle_sessions(
         }
         SessionsCommand::Clear { session_id } => {
             let sid = session_id.unwrap_or_else(|| ai_chat::DEFAULT_CONVERSATION_ID.to_string());
-            if let Some(c) = client {
-                let body = json!({ "conversationId": sid });
-                match c
-                    .post_json("/api/ai/history/clear", &[], &body, Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(_) => {
-                        if use_json {
-                            print_json_ok(&json!({ "cleared": true, "session_id": sid }));
-                        } else {
-                            println!("Cleared history for session '{sid}'.");
-                        }
-                        return Ok(());
-                    }
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {}
-                }
-            }
-            ai_chat::ai_chat_clear_history(Some(sid.clone()))
-                .await
-                .map_err(|e| e.to_string())?;
+            let _ = gap_call(
+                client,
+                "mutation",
+                "aiClearHistory",
+                json!({ "conversationId": sid }),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&json!({ "cleared": true, "session_id": sid }));
             } else {
@@ -1197,32 +882,14 @@ pub async fn handle_sessions(
             Ok(())
         }
         SessionsCommand::Delete { session_id } => {
-            if let Some(c) = client {
-                let body = json!({ "id": session_id });
-                match c
-                    .post_json(
-                        "/api/ai/conversations/delete",
-                        &[],
-                        &body,
-                        Duration::from_secs(10),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(_) => {
-                        if use_json {
-                            print_json_ok(&json!({ "deleted": true, "session_id": session_id }));
-                        } else {
-                            println!("Deleted session '{session_id}'.");
-                        }
-                        return Ok(());
-                    }
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {}
-                }
-            }
-            ai_chat::ai_chat_delete_conversation(session_id.clone())
-                .await
-                .map_err(|e| e.to_string())?;
+            let _ = gap_call(
+                client,
+                "mutation",
+                "aiConversationDelete",
+                json!({ "id": session_id }),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&json!({ "deleted": true, "session_id": session_id }));
             } else {
@@ -1254,13 +921,17 @@ pub async fn handle_ui(
                         .to_string(),
                 );
             };
-            let body = json!({
-                "page": page,
-                "section": section,
-                "toast": toast,
-            });
             match c
-                .post_json("/api/ui/navigate", &[], &body, Duration::from_secs(5))
+                .graphql_op(
+                    "mutation",
+                    "uiNavigate",
+                    Some(json!({
+                        "page": page,
+                        "section": section,
+                        "toast": toast,
+                    })),
+                    Duration::from_secs(5),
+                )
                 .await
             {
                 HttpOutcome::Ok(val) => {
@@ -1278,7 +949,7 @@ pub async fn handle_ui(
                 }
                 HttpOutcome::ApiErr(e) => Err(e),
                 HttpOutcome::Unavailable(reason) => Err(format!(
-                    "ColimaUI Desktop UI navigation endpoint unavailable ({reason}). Ensure the latest ColimaUI Desktop is running."
+                    "ColimaUI Desktop GraphQL endpoint unavailable ({reason}). Ensure the latest ColimaUI Desktop is running."
                 )),
             }
         }
@@ -1296,7 +967,7 @@ pub async fn handle_events(
 ) -> Result<(), String> {
     let Some(c) = client else {
         return Err(
-            "ColimaUI Desktop HTTP API is not running. Start ColimaUI Desktop to stream `/api/events`."
+            "ColimaUI Desktop HTTP API is not running. Start ColimaUI Desktop to stream `/graphql/stream`."
                 .to_string(),
         );
     };
@@ -1314,7 +985,7 @@ pub async fn handle_events(
     };
 
     let events = c
-        .stream_sse(
+        .stream_graphql_sse(
             args.topics.as_deref(),
             args.filter.as_deref(),
             effective_limit,
@@ -1719,6 +1390,10 @@ pub async fn handle_doctor(
 
     let checks = evaluate_doctor_checks(&probe_input);
     let summary = summarize_doctor_checks(&checks);
+    let gap_endpoints = match client {
+        Some(c) => Some(c.probe_gap_endpoints().await),
+        None => None,
+    };
 
     let report = json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -1727,6 +1402,7 @@ pub async fn handle_doctor(
         "recorded_port": creds.recorded_port,
         "token_file_present": creds.token_file_present && creds.token_non_empty,
         "token_permissions_0600": creds.token_permissions_0600,
+        "gap_endpoints": gap_endpoints,
         "ai_provider": resolved_ai.provider,
         "ai_model": resolved_ai.model,
         "knowledge_db_exists": knowledge_db_exists,
@@ -1752,6 +1428,19 @@ pub async fn handle_doctor(
                 .or(creds.recorded_port)
                 .map_or_else(|| "-".to_string(), |p| p.to_string())
         );
+        if let Some(ref ep) = gap_endpoints {
+            let gql_ok = ep.get("graphql").and_then(Value::as_bool).unwrap_or(false);
+            let mcp_ok = ep.get("mcp").and_then(Value::as_bool).unwrap_or(false);
+            let card_ok = ep.get("agentCard").and_then(Value::as_bool).unwrap_or(false);
+            let jwks_ok = ep.get("jwks").and_then(Value::as_bool).unwrap_or(false);
+            println!(
+                "GAP v1.2.6 Endpoints  : /graphql={} /mcp={} agent-card={} jwks={}",
+                if gql_ok { "ok" } else { "fail" },
+                if mcp_ok { "ok" } else { "fail" },
+                if card_ok { "ok" } else { "fail" },
+                if jwks_ok { "ok" } else { "fail" },
+            );
+        }
         println!(
             "Token File Present    : {} (0600 perms: {})",
             if creds.token_file_present && creds.token_non_empty {
@@ -1902,13 +1591,18 @@ pub async fn handle_chat(
         mirror_ui: args.mirror_ui,
     };
 
-    let outcome_res: Result<(String, Value, Option<String>), String> = if let Some(c) = client {
-        let body = serde_json::to_value(&req_payload).map_err(|e| e.to_string())?;
-        match c
-            .post_json("/api/cli/chat", &[], &body, Duration::from_secs(180))
-            .await
+    let body = serde_json::to_value(&req_payload).map_err(|e| e.to_string())?;
+    let outcome_res: Result<(String, Value, Option<String>), String> =
+        match gap_call(
+            client,
+            "mutation",
+            "aiHeadlessChat",
+            body,
+            Duration::from_secs(180),
+        )
+        .await
         {
-            HttpOutcome::Ok(v) => {
+            Ok(v) => {
                 let reply = v
                     .get("reply")
                     .and_then(Value::as_str)
@@ -1923,32 +1617,8 @@ pub async fn handle_chat(
                     .map(str::to_string);
                 Ok((reply, tools_executed, navigated_to))
             }
-            HttpOutcome::ApiErr(e) => Err(e),
-            HttpOutcome::Unavailable(_) => {
-                ensure_kb_init();
-                agent_loop::run_headless_agent_detailed(req_payload)
-                    .await
-                    .map(|o| {
-                        (
-                            o.reply,
-                            serde_json::to_value(&o.tools_executed).unwrap_or_else(|_| json!([])),
-                            o.navigated_to,
-                        )
-                    })
-            }
-        }
-    } else {
-        ensure_kb_init();
-        agent_loop::run_headless_agent_detailed(req_payload)
-            .await
-            .map(|o| {
-                (
-                    o.reply,
-                    serde_json::to_value(&o.tools_executed).unwrap_or_else(|_| json!([])),
-                    o.navigated_to,
-                )
-            })
-    };
+            Err(e) => Err(e),
+        };
 
     if !use_json {
         print!("\r\x1b[2K");
@@ -1986,7 +1656,10 @@ pub async fn handle_chat(
 // ============================================================================
 
 pub async fn handle_mcp() -> Result<(), String> {
-    crate::mcp::run_stdio_server().await
+    let gw = crate::gap::global_gateway().await?;
+    gap_server::serve_stdio(gw.gateway().assembled())
+        .await
+        .map_err(|e| format!("MCP stdio server error: {e}"))
 }
 
 #[cfg(test)]

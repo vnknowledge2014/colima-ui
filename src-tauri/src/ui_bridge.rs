@@ -1,14 +1,10 @@
-//! UI Remote Control Bridge (`/api/ui/navigate` & `/api/ui/state`).
+//! UI Remote Control Bridge (`uiState` & `uiNavigate`).
 //!
-//! Allows external agents (`cui`, MCP, A2A, Local HTTP API) and headless agent turns
-//! to navigate the live ColimaUI Desktop & Browser UI via dual Tauri IPC + SSE events.
+//! Allows external agents (`cui`, MCP, A2A, GAP) and headless agent turns
+//! to inspect and navigate the live ColimaUI Desktop & Browser UI via Tauri IPC
+//! events and GraphProtocol subscriptions.
 
-use axum::{http::StatusCode, response::Json};
-use serde::Deserialize;
 use serde_json::{json, Value};
-
-use crate::api_server::{ok, ApiResponse};
-use crate::error::ColimaError;
 
 /// Canonical set of navigable UI pages in ColimaUI.
 pub const VALID_UI_PAGES: &[&str] = &[
@@ -38,8 +34,8 @@ pub fn is_valid_ui_page(p: &str) -> bool {
     VALID_UI_PAGES.contains(&normalized.as_str())
 }
 
-/// Validate `page`, broadcast a `ui-navigate` event over both Tauri IPC and SSE,
-/// and return the emitted JSON payload.
+/// Validate `page`, broadcast a `ui-navigate` event over both Tauri IPC and the
+/// GAP subscription/event bus, and return the emitted JSON payload.
 pub fn emit_ui_navigate(
     page: &str,
     section: Option<&str>,
@@ -65,41 +61,6 @@ pub fn emit_ui_navigate(
 
     crate::sse::emit_all("ui-navigate", &payload);
     Ok(payload)
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub struct UiNavigateRequest {
-    #[serde(default)]
-    pub page: String,
-    #[serde(default)]
-    pub section: Option<String>,
-    #[serde(default)]
-    pub toast: Option<String>,
-}
-
-#[allow(clippy::unused_async)]
-pub async fn api_ui_navigate(
-    Json(body): Json<UiNavigateRequest>,
-) -> (StatusCode, Json<ApiResponse<Value>>) {
-    match emit_ui_navigate(&body.page, body.section.as_deref(), body.toast.as_deref()) {
-        Ok(payload) => ok(payload),
-        Err(msg) => (
-            StatusCode::BAD_REQUEST,
-            Json(ApiResponse {
-                success: false,
-                data: None,
-                error: Some(ColimaError::validation(msg)),
-            }),
-        ),
-    }
-}
-
-#[allow(clippy::unused_async)]
-pub async fn api_ui_state() -> (StatusCode, Json<ApiResponse<Value>>) {
-    ok(json!({
-        "valid_pages": VALID_UI_PAGES,
-        "a2a_default_session_id": crate::commands::ai_chat::A2A_DEFAULT_CONVERSATION_ID,
-    }))
 }
 
 #[cfg(test)]

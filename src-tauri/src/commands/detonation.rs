@@ -951,16 +951,19 @@ pub fn export_session(id: &str, dir: &std::path::Path, filename: &str) -> Result
 // Tauri commands
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn detonation_start(config: DetonationConfig) -> Result<String, crate::error::ColimaError> {
     start(config).map_err(crate::error::ColimaError::from)
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn detonation_cancel(session_id: String) -> Result<bool, crate::error::ColimaError> {
     Ok(cancel(&session_id))
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn detonation_get(
     session_id: String,
@@ -968,11 +971,13 @@ pub async fn detonation_get(
     Ok(get_session(&session_id))
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn detonation_list() -> Result<Vec<DetonationSession>, crate::error::ColimaError> {
     Ok(list_sessions())
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn detonation_export(
     session_id: String,

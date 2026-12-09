@@ -1,0 +1,508 @@
+//! `system` NGC branch (`TrustTier::T0`): System runtime discovery, capabilities,
+//! settings & presets, diagnostics, telemetry, subscription, UI remote bridge,
+//! and GAP gateway status / PQC receipts / four-eyes approvals.
+
+use std::collections::HashMap;
+use std::process::Command;
+
+use gap_core::error::{NgcErrorCode, NgcErrorInfo};
+use gap_ngc_sdk::connector::{BoxStream, CallScope, Connector, NgcResult};
+use gap_proto::ngc::v1::{
+    DescribeRequest, DescribeResponse, Event, MutateRequest, MutateResponse, QueryRequest,
+    QueryResponse, SideEffectHint, SubscribeRequest,
+};
+use serde_json::{Value, json};
+
+use super::{
+    BranchOpSpec, MutationCache, arg_bool, arg_opt_str, arg_req_str, arg_str, arg_u64, arg_usize,
+    arg_vec_str, build_describe_response, deserialize_input, extract_raw_map, normalize_branch_op,
+    payload_map, query_one, resolve_topics, subscribe_sse_topics, to_ngc_err,
+};
+use crate::commands::{
+    announcements, autostart, colima, diagnostics, knowledge_bank, resolution, runtime, system,
+    system_capabilities,
+};
+use crate::helpers::run_blocking;
+use crate::{platform, pro, subscription, telemetry, tls_roots, ui_bridge};
+
+const TYPES_SDL: &str = r#"
+type SystemPayload {
+  ok: Boolean!
+  data: JSON
+}
+
+type SystemEvent {
+  topic: String!
+  data: JSON
+}
+"#;
+
+const OPS: &[BranchOpSpec] = &[
+    BranchOpSpec::query("systemCheck", "SystemPayload!", "Detect installed Colima, Docker, and Lima binaries and versions (cached)."),
+    BranchOpSpec::query("colimaVersion", "SystemPayload!", "Return detected Colima CLI version."),
+    BranchOpSpec::query("systemCapabilities", "SystemPayload!", "Probe available runtimes, CLIs, and system capabilities."),
+    BranchOpSpec::query("engineResources", "SystemPayload!", "Inspect container engine CPU, memory, and disk usage."),
+    BranchOpSpec::query("environmentResolutions", "SystemPayload!", "Inspect path/socket resolution provenance and launchd-vs-shell environment duality."),
+    BranchOpSpec::query("hostSpecs", "SystemPayload!", "Detect host macOS/Linux CPU, RAM, disk, and Apple Silicon architecture."),
+    BranchOpSpec::query("platform", "SystemPayload!", "Return OS and architecture platform metadata."),
+    BranchOpSpec::query("homebrew", "SystemPayload!", "Detect Homebrew installation and version."),
+    BranchOpSpec::query("checkTool", "SystemPayload!", "Check whether an allowlisted helper CLI (kubectl, kind, helm, krunkit, nerdctl, qemu-img) is installed."),
+    BranchOpSpec::query("runtimeInfo", "SystemPayload!", "Return active container runtime socket/binary info."),
+    BranchOpSpec::query("appContext", "SystemPayload!", "Return bundled system prompt and Colima reference app context."),
+    BranchOpSpec::query("readReference", "SystemPayload!", "Read a bounded bundled CLI reference markdown file by relative path."),
+    BranchOpSpec::query("tlsTrustStatus", "SystemPayload!", "Inspect merged system + macOS Keychain TLS root certificate summary."),
+    BranchOpSpec::query("autostartStatus", "SystemPayload!", "Check launchd/systemd login autostart status."),
+    BranchOpSpec::query("diagnosticLogs", "SystemPayload!", "Collect Colima VM diagnostic logs for a profile."),
+    BranchOpSpec::query("diagnosticBundle", "SystemPayload!", "Build redacted diagnostic bundle for bug reporting."),
+    BranchOpSpec::query("announcements", "SystemPayload!", "Fetch release and security announcements feed."),
+    BranchOpSpec::query("proStatus", "SystemPayload!", "Return ColimaUI edition and unlocked capabilities status."),
+    BranchOpSpec::query("subscriptionState", "SystemPayload!", "Return current entitlement/subscription state."),
+    BranchOpSpec::query("telemetryConsent", "SystemPayload!", "Inspect local telemetry consent state."),
+    BranchOpSpec::query("telemetryShouldPrompt", "SystemPayload!", "Check if first-run telemetry consent prompt should be shown."),
+    BranchOpSpec::query("telemetryPreview", "SystemPayload!", "Preview buffered telemetry events (never transmitted)."),
+    BranchOpSpec::query("setting", "SystemPayload!", "Read one setting value by key (secret keys redacted)."),
+    BranchOpSpec::query("allSettings", "SystemPayload!", "Read all application settings (secret keys redacted)."),
+    BranchOpSpec::query("preset", "SystemPayload!", "Load a saved VM configuration preset by ID."),
+    BranchOpSpec::query("allPresets", "SystemPayload!", "List all saved VM configuration presets."),
+    BranchOpSpec::query("presetSnapshot", "SystemPayload!", "Load latest container snapshot for a preset and instance profile."),
+    BranchOpSpec::query("allPresetSnapshots", "SystemPayload!", "List latest snapshots across presets for an instance profile."),
+    BranchOpSpec::query("uiState", "SystemPayload!", "List valid UI pages and default A2A conversation session ID."),
+    BranchOpSpec::query("gapStatus", "SystemPayload!", "Inspect EmbeddedGateway v2 generation, branches, ops, keys, receipts, and approvals."),
+    BranchOpSpec::query("gapReceipts", "SystemPayload!", "List recent W3C VC v2.0 hybrid PQC execution receipts."),
+    BranchOpSpec::query("gapApprovals", "SystemPayload!", "List pending and decided four-eyes approval items."),
+    BranchOpSpec::query("gapPubkey", "SystemPayload!", "Export Ed25519 & ML-DSA-65 public keys and JWK Set."),
+    BranchOpSpec::query("gapProvo", "SystemPayload!", "Export recent audit entries as W3C PROV-O JSON-LD."),
+    BranchOpSpec::query("gapVerifyReceipt", "SystemPayload!", "Verify a W3C VC v2.0 receipt offline (Ed25519, ML-DSA-65, Merkle Anchor V2)."),
+    // Mutations
+    BranchOpSpec::mutation("setSetting", SideEffectHint::SeNone, "SystemPayload!", "Persist an application setting key/value."),
+    BranchOpSpec::mutation("savePreset", SideEffectHint::SeNone, "SystemPayload!", "Create or update a named VM preset."),
+    BranchOpSpec::mutation("deletePreset", SideEffectHint::SeIrreversible, "SystemPayload!", "Permanently delete a saved VM preset."),
+    BranchOpSpec::mutation("savePresetSnapshot", SideEffectHint::SeNone, "SystemPayload!", "Save container snapshot for a preset/profile."),
+    BranchOpSpec::mutation("setResourceSaver", SideEffectHint::SeNone, "SystemPayload!", "Configure idle VM Resource Saver daemon threshold."),
+    BranchOpSpec::mutation("subscriptionStore", SideEffectHint::SeNone, "SystemPayload!", "Store verified entitlement token payload."),
+    BranchOpSpec::mutation("subscriptionClear", SideEffectHint::SeNone, "SystemPayload!", "Clear stored subscription token cache."),
+    BranchOpSpec::mutation("telemetrySetConsent", SideEffectHint::SeNone, "SystemPayload!", "Set opt-in telemetry consent decision."),
+    BranchOpSpec::mutation("telemetryTrack", SideEffectHint::SeNone, "SystemPayload!", "Record closed-vocabulary local telemetry event when consented."),
+    BranchOpSpec::mutation("uiNavigate", SideEffectHint::SeNone, "SystemPayload!", "Navigate live ColimaUI window/browser UI to a target page."),
+    BranchOpSpec::mutation("gapReloadBranch", SideEffectHint::SeNone, "SystemPayload!", "Hot-reload Kubernetes NGC branch without dropping pinned snapshots (INV-01)."),
+    // Subscription
+    BranchOpSpec::subscription("uiEvents", "(topics: [String!])", "SystemEvent!", "Stream UI remote navigation and agent turn events."),
+];
+
+#[derive(Debug, Default)]
+pub struct SystemConnector {
+    cache: MutationCache,
+}
+
+impl SystemConnector {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+fn redact_settings_map(settings: HashMap<String, String>) -> Value {
+    let mut obj = serde_json::Map::new();
+    for (k, v) in settings {
+        let safe = if knowledge_bank::is_secret_setting_key(&k) && !v.is_empty() {
+            "[REDACTED]".to_owned()
+        } else {
+            v
+        };
+        obj.insert(k, Value::String(safe));
+    }
+    Value::Object(obj)
+}
+
+impl Connector for SystemConnector {
+    async fn describe(&self, req: DescribeRequest, _scope: CallScope) -> NgcResult<DescribeResponse> {
+        Ok(build_describe_response(
+            &req,
+            "system",
+            TYPES_SDL,
+            OPS,
+            &["SystemInfo", "HostSpecs", "Setting", "Preset", "GatewayStatus", "Receipt"],
+            &["HAS_CAPABILITY", "CONFIGURED_BY", "VERIFIED_BY"],
+            "System diagnostics, settings, presets, TLS, UI bridge & GAP status",
+        ))
+    }
+
+    async fn query(&self, req: QueryRequest, _scope: CallScope) -> NgcResult<BoxStream<QueryResponse>> {
+        let raw = extract_raw_map(req.arguments.as_ref());
+        let op = normalize_branch_op("system", &req.operation);
+        let data: Value = match op {
+            "systemCheck" => serde_json::to_value(system::get_cached_system_info().await)
+                .map_err(to_ngc_err)?,
+            "colimaVersion" => Value::String(system::get_cached_system_info().await.colima_version),
+            "systemCapabilities" => serde_json::to_value(
+                system_capabilities::get_system_capabilities()
+                    .await
+                    .map_err(to_ngc_err)?,
+            )
+            .map_err(to_ngc_err)?,
+            "engineResources" => serde_json::to_value(
+                crate::commands::engine_resources::engine_resources()
+                    .await
+                    .map_err(to_ngc_err)?,
+            )
+            .map_err(to_ngc_err)?,
+            "environmentResolutions" => {
+                serde_json::to_value(resolution::get_environment_resolutions()).map_err(to_ngc_err)?
+            }
+            "hostSpecs" => {
+                let specs = run_blocking(|| Ok(system::detect_host_specs()))
+                    .await
+                    .map_err(to_ngc_err)?;
+                serde_json::to_value(specs).map_err(to_ngc_err)?
+            }
+            "platform" => {
+                let info = run_blocking(|| Ok(platform::detect_platform()))
+                    .await
+                    .map_err(to_ngc_err)?;
+                serde_json::to_value(info).map_err(to_ngc_err)?
+            }
+            "homebrew" => {
+                let hb = run_blocking(|| Ok(system::homebrew_status_blocking()))
+                    .await
+                    .map_err(to_ngc_err)?;
+                serde_json::to_value(hb).map_err(to_ngc_err)?
+            }
+            "checkTool" => {
+                let name = arg_req_str(&raw, &["name"], "name")?;
+                let allowed = ["kubectl", "kind", "helm", "krunkit", "nerdctl", "qemu-img"];
+                if !allowed.contains(&name.as_str()) {
+                    return Err(NgcErrorInfo::new(
+                        NgcErrorCode::InvalidArgument,
+                        format!("Unknown tool: {name}"),
+                    ));
+                }
+                run_blocking(move || {
+                    let resolved = crate::path_util::resolve_binary(&name);
+                    let mut cmd = Command::new(&resolved);
+                    if name == "kubectl" {
+                        cmd.args(["version", "--client"]);
+                    } else {
+                        cmd.arg("version");
+                    }
+                    crate::path_util::apply_path_to_cmd(&mut cmd);
+                    match cmd.output() {
+                        Ok(o) if o.status.success() => {
+                            let ver = String::from_utf8_lossy(&o.stdout)
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .to_owned();
+                            Ok(json!({ "installed": true, "version": ver }))
+                        }
+                        Ok(o) => {
+                            let mut cmd2 = Command::new(&resolved);
+                            cmd2.arg("--version");
+                            crate::path_util::apply_path_to_cmd(&mut cmd2);
+                            match cmd2.output() {
+                                Ok(o2) if o2.status.success() => {
+                                    let ver = String::from_utf8_lossy(&o2.stdout)
+                                        .lines()
+                                        .next()
+                                        .unwrap_or("")
+                                        .trim()
+                                        .to_owned();
+                                    Ok(json!({ "installed": true, "version": ver }))
+                                }
+                                _ => {
+                                    let stderr = String::from_utf8_lossy(&o.stderr);
+                                    Ok(json!({
+                                        "installed": true,
+                                        "version": stderr.lines().next().unwrap_or("").trim()
+                                    }))
+                                }
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                            Ok(json!({ "installed": false, "version": "" }))
+                        }
+                        Err(e) => Err(format!("Failed to check {name}: {e}")),
+                    }
+                })
+                .await
+                .map_err(to_ngc_err)?
+            }
+            "runtimeInfo" => Value::String(runtime::get_runtime_info().await.map_err(to_ngc_err)?),
+            "appContext" => Value::String(system::get_app_context_auto()),
+            "readReference" => {
+                let path = arg_req_str(&raw, &["path", "relPath", "rel_path"], "path")?;
+                Value::String(system::read_reference_auto(&path).map_err(to_ngc_err)?)
+            }
+            "tlsTrustStatus" => serde_json::to_value(
+                tls_roots::get_tls_trust_status().await.map_err(to_ngc_err)?,
+            )
+            .map_err(to_ngc_err)?,
+            "autostartStatus" => {
+                let st = run_blocking(|| Ok(autostart::autostart_status_blocking()))
+                    .await
+                    .map_err(to_ngc_err)?;
+                serde_json::to_value(st).map_err(to_ngc_err)?
+            }
+            "diagnosticLogs" => {
+                let profile = arg_str(&raw, &["profile"], "default");
+                Value::String(colima::collect_diagnostic_logs(profile).await.map_err(to_ngc_err)?)
+            }
+            "diagnosticBundle" => {
+                let error = arg_opt_str(&raw, &["error"]).map(str::to_owned);
+                let container_id = arg_opt_str(&raw, &["containerId", "container_id"]).map(str::to_owned);
+                let log_lines = arg_u64(&raw, &["logLines", "log_lines"]).and_then(|n| u32::try_from(n).ok());
+                serde_json::to_value(diagnostics::build_bundle(error, container_id, log_lines).await)
+                    .map_err(to_ngc_err)?
+            }
+            "announcements" => serde_json::to_value(
+                announcements::announcements_fetch().await.map_err(to_ngc_err)?,
+            )
+            .map_err(to_ngc_err)?,
+            "proStatus" => serde_json::to_value(pro::pro_status().await).map_err(to_ngc_err)?,
+            "subscriptionState" => {
+                let user_id = arg_opt_str(&raw, &["userId", "user_id"]).map(str::to_owned);
+                serde_json::to_value(subscription::subscription_state(user_id).await)
+                    .map_err(to_ngc_err)?
+            }
+            "telemetryConsent" => {
+                serde_json::to_value(telemetry::telemetry_consent().await).map_err(to_ngc_err)?
+            }
+            "telemetryShouldPrompt" => Value::Bool(telemetry::telemetry_should_prompt().await),
+            "telemetryPreview" => {
+                serde_json::to_value(telemetry::telemetry_preview().await).map_err(to_ngc_err)?
+            }
+            "setting" => {
+                let key = arg_req_str(&raw, &["key"], "key")?;
+                match knowledge_bank::get_setting(key.clone()).await.map_err(to_ngc_err)? {
+                    Some(v) => {
+                        let safe = if knowledge_bank::is_secret_setting_key(&key) && !v.is_empty() {
+                            "[REDACTED]".to_owned()
+                        } else {
+                            v
+                        };
+                        Value::String(safe)
+                    }
+                    None => Value::Null,
+                }
+            }
+            "allSettings" => {
+                redact_settings_map(knowledge_bank::get_all_settings().await.map_err(to_ngc_err)?)
+            }
+            "preset" => {
+                let id = arg_req_str(&raw, &["id", "name"], "id")?;
+                serde_json::to_value(knowledge_bank::get_preset(id).await.map_err(to_ngc_err)?)
+                    .map_err(to_ngc_err)?
+            }
+            "allPresets" => {
+                serde_json::to_value(knowledge_bank::get_all_presets().await.map_err(to_ngc_err)?)
+                    .map_err(to_ngc_err)?
+            }
+            "presetSnapshot" => {
+                let preset_id = arg_req_str(&raw, &["presetId", "preset_id"], "presetId")?;
+                let profile = arg_str(&raw, &["instanceProfile", "instance_profile", "profile"], "default");
+                serde_json::to_value(
+                    knowledge_bank::load_preset_snapshot(preset_id, profile)
+                        .await
+                        .map_err(to_ngc_err)?,
+                )
+                .map_err(to_ngc_err)?
+            }
+            "allPresetSnapshots" => {
+                let profile = arg_str(&raw, &["instanceProfile", "instance_profile", "profile"], "default");
+                serde_json::to_value(
+                    knowledge_bank::list_all_preset_snapshots(profile)
+                        .await
+                        .map_err(to_ngc_err)?,
+                )
+                .map_err(to_ngc_err)?
+            }
+            "uiState" => json!({
+                "valid_pages": ui_bridge::VALID_UI_PAGES,
+                "a2a_default_session_id": crate::commands::ai_chat::A2A_DEFAULT_CONVERSATION_ID,
+            }),
+            "gapStatus" => {
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                serde_json::to_value(gw.status_summary()).map_err(to_ngc_err)?
+            }
+            "gapReceipts" => {
+                let limit = arg_usize(&raw, &["limit"]).unwrap_or(20).clamp(1, 200);
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                serde_json::to_value(gw.receipts.list_receipts(limit).map_err(to_ngc_err)?)
+                    .map_err(to_ngc_err)?
+            }
+            "gapApprovals" => {
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                serde_json::to_value(gw.list_approvals().await).map_err(to_ngc_err)?
+            }
+            "gapPubkey" => {
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                serde_json::to_value(gw.receipts.export_pubkeys()).map_err(to_ngc_err)?
+            }
+            "gapProvo" => {
+                let limit = arg_usize(&raw, &["limit"]).unwrap_or(20).clamp(1, 200);
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                gw.receipts.export_provo_jsonld(limit).map_err(to_ngc_err)?
+            }
+            "gapVerifyReceipt" => {
+                let receipt_json = arg_req_str(&raw, &["receiptJson", "receipt_json"], "receiptJson")?;
+                let require_pqc = arg_bool(&raw, &["requirePqc", "require_pqc"], false);
+                let expected = arg_opt_str(&raw, &["expectedPolicyVersion", "expected_policy_version"])
+                    .map(str::to_owned);
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                serde_json::to_value(gw.receipts.verify_receipt_json(
+                    &receipt_json,
+                    require_pqc,
+                    expected.as_deref(),
+                ))
+                .map_err(to_ngc_err)?
+            }
+            other => {
+                let _ = arg_vec_str(&raw, &["_"]);
+                return Err(NgcErrorInfo::new(
+                    NgcErrorCode::NotFound,
+                    format!("Unknown system query operation: {other}"),
+                ));
+            }
+        };
+        Ok(query_one(payload_map(data)?))
+    }
+
+    async fn mutate(&self, req: MutateRequest, _scope: CallScope) -> NgcResult<MutateResponse> {
+        let raw = extract_raw_map(req.arguments.as_ref());
+        let raw_owned = raw.clone();
+        let op = normalize_branch_op("system", &req.operation).to_owned();
+
+        self.cache
+            .run_idempotent("system", &req, &raw, move || async move {
+                let raw = raw_owned;
+                let data: Value = match op.as_str() {
+                    "setSetting" => {
+                        let key = arg_req_str(&raw, &["key"], "key")?;
+                        let value = arg_opt_str(&raw, &["value"]).unwrap_or("").to_owned();
+                        Value::String(knowledge_bank::set_setting(key, value).await.map_err(to_ngc_err)?)
+                    }
+                    "savePreset" => {
+                        let id = arg_req_str(&raw, &["id", "name"], "id")?;
+                        let config_json = arg_opt_str(&raw, &["configJson", "config_json", "config"])
+                            .map_or_else(
+                                || raw.get("config").map_or_else(String::new, |v| v.to_string()),
+                                str::to_owned,
+                            );
+                        Value::String(knowledge_bank::save_preset(id, config_json).await.map_err(to_ngc_err)?)
+                    }
+                    "deletePreset" => {
+                        let id = arg_req_str(&raw, &["id", "name"], "id")?;
+                        Value::String(knowledge_bank::delete_preset(id).await.map_err(to_ngc_err)?)
+                    }
+                    "savePresetSnapshot" => {
+                        let preset_id = arg_req_str(&raw, &["presetId", "preset_id"], "presetId")?;
+                        let profile = arg_str(&raw, &["instanceProfile", "instance_profile", "profile"], "default");
+                        let containers_json = arg_opt_str(&raw, &["containersJson", "containers_json"])
+                            .unwrap_or("[]")
+                            .to_owned();
+                        let manual = arg_bool(&raw, &["isManualOverride", "is_manual_override"], false);
+                        Value::String(
+                            knowledge_bank::save_preset_snapshot(
+                                preset_id,
+                                profile,
+                                containers_json,
+                                manual,
+                            )
+                            .await
+                            .map_err(to_ngc_err)?,
+                        )
+                    }
+                    "setResourceSaver" => {
+                        let enabled = arg_bool(&raw, &["enabled"], false);
+                        let threshold = arg_u64(&raw, &["threshold"]).unwrap_or(15);
+                        Value::String(
+                            system::set_resource_saver_shared(enabled, threshold)
+                                .await
+                                .map_err(to_ngc_err)?,
+                        )
+                    }
+                    "subscriptionStore" => {
+                        let payload: subscription::EntitlementPayload = deserialize_input(&raw)?;
+                        serde_json::to_value(
+                            subscription::subscription_store(payload)
+                                .await
+                                .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
+                    }
+                    "subscriptionClear" => serde_json::to_value(
+                        subscription::subscription_clear().await.map_err(to_ngc_err)?,
+                    )
+                    .map_err(to_ngc_err)?,
+                    "telemetrySetConsent" => {
+                        let granted = arg_bool(&raw, &["granted"], false);
+                        telemetry::telemetry_set_consent(granted)
+                            .await
+                            .map_err(to_ngc_err)?;
+                        Value::String("saved".to_owned())
+                    }
+                    "telemetryTrack" => {
+                        let kind = arg_str(&raw, &["kind", "event"], "feature_used");
+                        match kind.as_str() {
+                            "pro_gate_reached" => {
+                                let cap: telemetry::events::GatedCapability = serde_json::from_value(
+                                    raw.get("capability")
+                                        .or_else(|| raw.get("input").and_then(|i| i.get("capability")))
+                                        .cloned()
+                                        .unwrap_or(Value::Null),
+                                )
+                                .map_err(to_ngc_err)?;
+                                telemetry::telemetry_pro_gate_reached(cap).await;
+                            }
+                            "checkout_opened" => {
+                                telemetry::telemetry_checkout_opened().await;
+                            }
+                            _ => {
+                                let feat: telemetry::events::Feature = serde_json::from_value(
+                                    raw.get("feature")
+                                        .or_else(|| raw.get("input").and_then(|i| i.get("feature")))
+                                        .cloned()
+                                        .unwrap_or(Value::Null),
+                                )
+                                .map_err(to_ngc_err)?;
+                                telemetry::telemetry_feature_used(feat).await;
+                            }
+                        }
+                        Value::Bool(true)
+                    }
+                    "uiNavigate" => {
+                        let page = arg_req_str(&raw, &["page"], "page")?;
+                        let section = arg_opt_str(&raw, &["section"]);
+                        let toast = arg_opt_str(&raw, &["toast", "message"]);
+                        ui_bridge::emit_ui_navigate(&page, section, toast).map_err(to_ngc_err)?
+                    }
+                    "gapReloadBranch" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let generation = gw.hot_reload_k8s_branch().await.map_err(to_ngc_err)?;
+                        json!({ "reloaded": "k8s", "snapshotGeneration": generation })
+                    }
+                    other => {
+                        return Err(NgcErrorInfo::new(
+                            NgcErrorCode::NotFound,
+                            format!("Unknown system mutation operation: {other}"),
+                        ));
+                    }
+                };
+                payload_map(data)
+            })
+            .await
+    }
+
+    async fn subscribe(&self, req: SubscribeRequest, scope: CallScope) -> NgcResult<BoxStream<Event>> {
+        if normalize_branch_op("system", &req.operation) != "uiEvents" {
+            return Err(NgcErrorInfo::new(
+                NgcErrorCode::NotFound,
+                format!("Unknown system subscription: {}", req.operation),
+            ));
+        }
+        let topics = resolve_topics(
+            req.arguments.as_ref(),
+            &["ui-navigate", "agent-external-chat-turn"],
+        );
+        Ok(subscribe_sse_topics(topics, scope.cancel, None))
+    }
+}

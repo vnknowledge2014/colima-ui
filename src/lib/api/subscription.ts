@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 
 /** Mirrors `SubscriptionState` in `src-tauri/src/subscription/mod.rs`. */
 export interface SubscriptionState {
@@ -26,23 +26,19 @@ export interface EntitlementPayload {
 
 export const subscriptionApi = {
   state: (userId?: string) =>
-    call<SubscriptionState>(
-      "subscription_state",
-      { userId },
-      "GET",
-      `/api/subscription${userId ? `?user_id=${encodeURIComponent(userId)}` : ""}`,
+    gapOp<SubscriptionState>(
+      "query",
+      "subscriptionState",
+      userId ? { userId } : {},
     ),
 
   store: (payload: EntitlementPayload) =>
-    call<SubscriptionState>(
-      "subscription_store",
-      { payload },
-      "POST",
-      "/api/subscription/store",
-      undefined,
-      payload,
+    gapOp<SubscriptionState>(
+      "mutation",
+      "subscriptionStore",
+      payload as unknown as Record<string, unknown>,
     ),
 
   clear: () =>
-    call<SubscriptionState>("subscription_clear", undefined, "POST", "/api/subscription/clear"),
+    gapOp<SubscriptionState>("mutation", "subscriptionClear"),
 };

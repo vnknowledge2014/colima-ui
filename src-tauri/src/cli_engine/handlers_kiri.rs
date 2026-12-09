@@ -1,26 +1,23 @@
-//! Dual-transport (`HttpOrDirect`) handlers for Kiri P1 CLI subcommands:
-//! - `cui container diagnose <id>`
-//! - `cui image needs <image>`
-//! - `cui domains {list,status,start,stop,refresh,ca}`
-//! - `cui import {detect,inspect,run}`
+//! GraphProtocol-powered CLI handlers for Kiri P1 & P2 subcommands:
+//! `cui container diagnose`, `cui image needs`, `cui domains`, `cui import`,
+//! `cui share`, `cui watch`, `cui fs`, `cui secrets` (Thin Shell Keychain), `cui tls`.
 
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::commands::{
-    container_diagnose, container_fs,
-    engine_migration::{self, ExternalEngineKind, MigrationPlan},
-    file_watch_bridge, image_needs, local_domains, secret_store,
-    share_tunnel::{self, ShareProviderKind},
+    container_fs,
+    engine_migration::{ExternalEngineKind, MigrationPlan},
+    secret_store,
+    share_tunnel::ShareProviderKind,
 };
-use crate::tls_roots;
 
 use super::args::{
     DomainsCaAction, DomainsCommand, FsCommand, ImportCommand, SecretsCommand, ShareCommand,
     TlsCommand, WatchCommand,
 };
-use super::client::{DesktopClient, HttpOutcome};
+use super::client::{DesktopClient, gap_call};
 use super::output::{print_human_value, print_json_ok, truncate};
 
 /// Handle `cui container diagnose <id>`.
@@ -29,26 +26,14 @@ pub async fn handle_container_diagnose(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let val = if let Some(c) = client {
-        match c
-            .get(
-                "/api/containers/diagnose",
-                &[("containerId", id.as_str())],
-                Duration::from_secs(15),
-            )
-            .await
-        {
-            HttpOutcome::Ok(v) => v,
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {
-                let diag = container_diagnose::diagnose_stopped_container(id).await?;
-                serde_json::to_value(diag).map_err(|e| e.to_string())?
-            }
-        }
-    } else {
-        let diag = container_diagnose::diagnose_stopped_container(id).await?;
-        serde_json::to_value(diag).map_err(|e| e.to_string())?
-    };
+    let val = gap_call(
+        client,
+        "query",
+        "diagnoseStoppedContainer",
+        json!({ "containerId": id }),
+        Duration::from_secs(15),
+    )
+    .await?;
 
     if use_json {
         print_json_ok(&val);
@@ -86,26 +71,14 @@ pub async fn handle_image_needs(
     client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
-    let val = if let Some(c) = client {
-        match c
-            .get(
-                "/api/images/needs",
-                &[("image", image.as_str())],
-                Duration::from_secs(15),
-            )
-            .await
-        {
-            HttpOutcome::Ok(v) => v,
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {
-                let report = image_needs::inspect_image_needs(image).await?;
-                serde_json::to_value(report).map_err(|e| e.to_string())?
-            }
-        }
-    } else {
-        let report = image_needs::inspect_image_needs(image).await?;
-        serde_json::to_value(report).map_err(|e| e.to_string())?
-    };
+    let val = gap_call(
+        client,
+        "query",
+        "imageNeeds",
+        json!({ "image": image }),
+        Duration::from_secs(15),
+    )
+    .await?;
 
     if use_json {
         print_json_ok(&val);
@@ -122,7 +95,8 @@ pub async fn handle_image_needs(
                         .get("description")
                         .and_then(Value::as_str)
                         .unwrap_or("");
-                    let secret_tag = if item.get("isSecret").and_then(Value::as_bool) == Some(true) {
+                    let secret_tag = if item.get("isSecret").and_then(Value::as_bool) == Some(true)
+                    {
                         " [secret]"
                     } else {
                         ""
@@ -149,26 +123,14 @@ pub async fn handle_domains(
 ) -> Result<(), String> {
     match action {
         DomainsCommand::List => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/local-domains", &[], Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let routes = local_domains::list_local_domains()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(routes).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let routes = local_domains::list_local_domains()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(routes).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "localDomainsList",
+                json!({}),
+                Duration::from_secs(15),
+            )
+            .await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -203,26 +165,14 @@ pub async fn handle_domains(
             Ok(())
         }
         DomainsCommand::Status => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/local-domains/status", &[], Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let st = local_domains::get_local_domains_status()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(st).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let st = local_domains::get_local_domains_status()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(st).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "localDomainsStatus",
+                json!({}),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -235,31 +185,18 @@ pub async fn handle_domains(
             https_port,
             tls,
         } => {
-            let val = if let Some(c) = client {
-                let body = json!({
+            let val = gap_call(
+                client,
+                "mutation",
+                "localDomainsStart",
+                json!({
                     "httpPort": http_port,
                     "httpsPort": https_port,
                     "tlsEnabled": tls,
-                });
-                match c
-                    .post_json("/api/local-domains/start", &[], &body, Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let st = local_domains::start_local_domains_proxy(http_port, https_port, tls)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(st).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let st = local_domains::start_local_domains_proxy(http_port, https_port, tls)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(st).map_err(|e| e.to_string())?
-            };
+                }),
+                Duration::from_secs(15),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -268,26 +205,14 @@ pub async fn handle_domains(
             Ok(())
         }
         DomainsCommand::Stop => {
-            let val = if let Some(c) = client {
-                match c
-                    .post_empty("/api/local-domains/stop", &[], Duration::from_secs(10))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let st = local_domains::stop_local_domains_proxy()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(st).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let st = local_domains::stop_local_domains_proxy()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(st).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "localDomainsStop",
+                json!({}),
+                Duration::from_secs(10),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -296,26 +221,14 @@ pub async fn handle_domains(
             Ok(())
         }
         DomainsCommand::Refresh => {
-            let val = if let Some(c) = client {
-                match c
-                    .post_empty("/api/local-domains/refresh", &[], Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let routes = local_domains::refresh_local_domains()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(routes).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let routes = local_domains::refresh_local_domains()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                serde_json::to_value(routes).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "mutation",
+                "localDomainsRefresh",
+                json!({}),
+                Duration::from_secs(15),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -324,105 +237,15 @@ pub async fn handle_domains(
             Ok(())
         }
         DomainsCommand::Ca { action } => {
-            let sub = action.unwrap_or(DomainsCaAction::Status);
-            let val = match sub {
-                DomainsCaAction::Status => {
-                    if let Some(c) = client {
-                        match c
-                            .get("/api/local-domains/ca/status", &[], Duration::from_secs(10))
-                            .await
-                        {
-                            HttpOutcome::Ok(v) => v,
-                            HttpOutcome::ApiErr(e) => return Err(e),
-                            HttpOutcome::Unavailable(_) => {
-                                let ca = local_domains::get_local_ca_status()
-                                    .await
-                                    .map_err(|e| e.to_string())?;
-                                serde_json::to_value(ca).map_err(|e| e.to_string())?
-                            }
-                        }
-                    } else {
-                        let ca = local_domains::get_local_ca_status()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(ca).map_err(|e| e.to_string())?
-                    }
-                }
-                DomainsCaAction::Init => {
-                    if let Some(c) = client {
-                        match c
-                            .post_empty("/api/local-domains/ca/init", &[], Duration::from_secs(15))
-                            .await
-                        {
-                            HttpOutcome::Ok(v) => v,
-                            HttpOutcome::ApiErr(e) => return Err(e),
-                            HttpOutcome::Unavailable(_) => {
-                                let ca = local_domains::init_local_ca()
-                                    .await
-                                    .map_err(|e| e.to_string())?;
-                                serde_json::to_value(ca).map_err(|e| e.to_string())?
-                            }
-                        }
-                    } else {
-                        let ca = local_domains::init_local_ca()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(ca).map_err(|e| e.to_string())?
-                    }
-                }
-                DomainsCaAction::Install => {
-                    if let Some(c) = client {
-                        match c
-                            .post_empty(
-                                "/api/local-domains/ca/install",
-                                &[],
-                                Duration::from_secs(30),
-                            )
-                            .await
-                        {
-                            HttpOutcome::Ok(v) => v,
-                            HttpOutcome::ApiErr(e) => return Err(e),
-                            HttpOutcome::Unavailable(_) => {
-                                let ca = local_domains::install_local_ca()
-                                    .await
-                                    .map_err(|e| e.to_string())?;
-                                serde_json::to_value(ca).map_err(|e| e.to_string())?
-                            }
-                        }
-                    } else {
-                        let ca = local_domains::install_local_ca()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(ca).map_err(|e| e.to_string())?
-                    }
-                }
+            let (kind, field, timeout) = match action.unwrap_or(DomainsCaAction::Status) {
+                DomainsCaAction::Status => ("query", "localCaStatus", Duration::from_secs(10)),
+                DomainsCaAction::Init => ("mutation", "localCaInit", Duration::from_secs(15)),
+                DomainsCaAction::Install => ("mutation", "localCaInstall", Duration::from_secs(30)),
                 DomainsCaAction::Uninstall => {
-                    if let Some(c) = client {
-                        match c
-                            .post_empty(
-                                "/api/local-domains/ca/uninstall",
-                                &[],
-                                Duration::from_secs(30),
-                            )
-                            .await
-                        {
-                            HttpOutcome::Ok(v) => v,
-                            HttpOutcome::ApiErr(e) => return Err(e),
-                            HttpOutcome::Unavailable(_) => {
-                                let ca = local_domains::uninstall_local_ca()
-                                    .await
-                                    .map_err(|e| e.to_string())?;
-                                serde_json::to_value(ca).map_err(|e| e.to_string())?
-                            }
-                        }
-                    } else {
-                        let ca = local_domains::uninstall_local_ca()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        serde_json::to_value(ca).map_err(|e| e.to_string())?
-                    }
+                    ("mutation", "localCaUninstall", Duration::from_secs(30))
                 }
             };
+            let val = gap_call(client, kind, field, json!({}), timeout).await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -457,22 +280,14 @@ pub async fn handle_import(
 ) -> Result<(), String> {
     match action {
         ImportCommand::Detect => {
-            let val = if let Some(c) = client {
-                match c
-                    .get("/api/migration/engines", &[], Duration::from_secs(15))
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let engines = engine_migration::detect_external_engines().await?;
-                        serde_json::to_value(engines).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let engines = engine_migration::detect_external_engines().await?;
-                serde_json::to_value(engines).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "migrationEngines",
+                json!({}),
+                Duration::from_secs(15),
+            )
+            .await?;
 
             if use_json {
                 print_json_ok(&val);
@@ -509,27 +324,14 @@ pub async fn handle_import(
             Ok(())
         }
         ImportCommand::Inspect { socket_path } => {
-            let val = if let Some(c) = client {
-                match c
-                    .get(
-                        "/api/migration/inspect",
-                        &[("socketPath", socket_path.as_str())],
-                        Duration::from_secs(20),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let inv =
-                            engine_migration::inspect_engine_migration_source(socket_path).await?;
-                        serde_json::to_value(inv).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let inv = engine_migration::inspect_engine_migration_source(socket_path).await?;
-                serde_json::to_value(inv).map_err(|e| e.to_string())?
-            };
+            let val = gap_call(
+                client,
+                "query",
+                "migrationInspect",
+                json!({ "socketPath": socket_path }),
+                Duration::from_secs(20),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -552,28 +354,15 @@ pub async fn handle_import(
                 selected_volumes: volumes,
                 dry_run,
             };
-            let val = if let Some(c) = client {
-                let body = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
-                match c
-                    .post_json(
-                        "/api/migration/execute",
-                        &[],
-                        &body,
-                        Duration::from_secs(600),
-                    )
-                    .await
-                {
-                    HttpOutcome::Ok(v) => v,
-                    HttpOutcome::ApiErr(e) => return Err(e),
-                    HttpOutcome::Unavailable(_) => {
-                        let report = engine_migration::migrate_from_external_engine(plan).await?;
-                        serde_json::to_value(report).map_err(|e| e.to_string())?
-                    }
-                }
-            } else {
-                let report = engine_migration::migrate_from_external_engine(plan).await?;
-                serde_json::to_value(report).map_err(|e| e.to_string())?
-            };
+            let body = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
+            let val = gap_call(
+                client,
+                "mutation",
+                "migrationExecute",
+                json!({ "plan": body }),
+                Duration::from_secs(300),
+            )
+            .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -582,56 +371,6 @@ pub async fn handle_import(
             Ok(())
         }
     }
-}
-
-async fn http_get_or<F, Fut, T>(
-    client: Option<&DesktopClient>,
-    path: &str,
-    query: &[(&str, &str)],
-    timeout: Duration,
-    direct: F,
-) -> Result<Value, String>
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<T, String>>,
-    T: serde::Serialize,
-{
-    if let Some(c) = client {
-        match c.get(path, query, timeout).await {
-            HttpOutcome::Ok(v) => return Ok(v),
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {}
-        }
-    }
-    let val = direct().await?;
-    serde_json::to_value(val).map_err(|e| e.to_string())
-}
-
-async fn http_post_or<F, Fut, T>(
-    client: Option<&DesktopClient>,
-    path: &str,
-    body: Option<&Value>,
-    timeout: Duration,
-    direct: F,
-) -> Result<Value, String>
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<T, String>>,
-    T: serde::Serialize,
-{
-    if let Some(c) = client {
-        let outcome = match body {
-            Some(b) => c.post_json(path, &[], b, timeout).await,
-            None => c.post_empty(path, &[], timeout).await,
-        };
-        match outcome {
-            HttpOutcome::Ok(v) => return Ok(v),
-            HttpOutcome::ApiErr(e) => return Err(e),
-            HttpOutcome::Unavailable(_) => {}
-        }
-    }
-    let val = direct().await?;
-    serde_json::to_value(val).map_err(|e| e.to_string())
 }
 
 pub(crate) fn parse_share_provider_kind(raw: &str) -> Result<ShareProviderKind, String> {
@@ -654,18 +393,21 @@ pub async fn handle_share(
 ) -> Result<(), String> {
     match action {
         ShareCommand::Providers => {
-            let val = http_get_or(
+            let val = gap_call(
                 client,
-                "/api/share-tunnels/providers",
-                &[],
+                "query",
+                "shareProviders",
+                json!({}),
                 Duration::from_secs(10),
-                share_tunnel::detect_share_providers,
             )
             .await?;
             if use_json {
                 print_json_ok(&val);
             } else if let Some(arr) = val.as_array() {
-                println!("{:<34} {:<10} {:<16} INSTALL", "PROVIDER", "INSTALLED", "VERSION");
+                println!(
+                    "{:<34} {:<10} {:<16} INSTALL",
+                    "PROVIDER", "INSTALLED", "VERSION"
+                );
                 for p in arr {
                     let name = p.get("name").and_then(Value::as_str).unwrap_or("-");
                     let inst = p
@@ -688,12 +430,12 @@ pub async fn handle_share(
             Ok(())
         }
         ShareCommand::List => {
-            let val = http_get_or(
+            let val = gap_call(
                 client,
-                "/api/share-tunnels",
-                &[],
+                "query",
+                "shareList",
+                json!({}),
                 Duration::from_secs(10),
-                share_tunnel::list_share_tunnels,
             )
             .await?;
             if use_json {
@@ -702,12 +444,18 @@ pub async fn handle_share(
                 if arr.is_empty() {
                     println!("No active share tunnels.");
                 } else {
-                    println!("{:<18} {:<16} {:<8} {:<8} {:<8} PUBLIC URL", "ID", "PROVIDER", "PORT", "REQS", "STATUS");
+                    println!(
+                        "{:<18} {:<16} {:<8} {:<8} {:<8} PUBLIC URL",
+                        "ID", "PROVIDER", "PORT", "REQS", "STATUS"
+                    );
                     for t in arr {
                         let id = t.get("id").and_then(Value::as_str).unwrap_or("-");
                         let prov = t.get("provider").and_then(Value::as_str).unwrap_or("-");
                         let port = t.get("targetPort").and_then(Value::as_u64).unwrap_or(0);
-                        let reqs = t.get("requestsCount").and_then(Value::as_u64).unwrap_or(0);
+                        let reqs = t
+                            .get("requestsCount")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
                         let status = t.get("status").and_then(Value::as_str).unwrap_or("-");
                         let url = t.get("publicUrl").and_then(Value::as_str).unwrap_or("-");
                         println!(
@@ -733,18 +481,17 @@ pub async fn handle_share(
             container_name,
         } => {
             let kind = parse_share_provider_kind(&provider)?;
-            let body = json!({
-                "provider": kind,
-                "containerId": container_id,
-                "containerName": container_name,
-                "targetPort": port,
-            });
-            let val = http_post_or(
+            let val = gap_call(
                 client,
-                "/api/share-tunnels/start",
-                Some(&body),
+                "mutation",
+                "shareStart",
+                json!({
+                    "provider": kind,
+                    "containerId": container_id,
+                    "containerName": container_name,
+                    "targetPort": port,
+                }),
                 Duration::from_secs(20),
-                || share_tunnel::start_share_tunnel(kind, container_id, container_name, port),
             )
             .await?;
             if use_json {
@@ -755,13 +502,12 @@ pub async fn handle_share(
             Ok(())
         }
         ShareCommand::Stop { tunnel_id } => {
-            let body = json!({ "tunnelId": tunnel_id });
-            let val = http_post_or(
+            let val = gap_call(
                 client,
-                "/api/share-tunnels/stop",
-                Some(&body),
+                "mutation",
+                "shareStop",
+                json!({ "tunnelId": tunnel_id }),
                 Duration::from_secs(15),
-                || share_tunnel::stop_share_tunnel(tunnel_id),
             )
             .await?;
             if use_json {
@@ -782,13 +528,12 @@ pub async fn handle_watch(
 ) -> Result<(), String> {
     match action {
         WatchCommand::Mounts { container_id } => {
-            let cid = container_id.clone();
-            let val = http_get_or(
+            let val = gap_call(
                 client,
-                "/api/watch-bridges/mounts",
-                &[("containerId", container_id.as_str())],
+                "query",
+                "watchMounts",
+                json!({ "containerId": container_id }),
                 Duration::from_secs(15),
-                || file_watch_bridge::detect_container_bind_mounts(cid),
             )
             .await?;
             if use_json {
@@ -801,7 +546,10 @@ pub async fn handle_watch(
                     for m in arr {
                         let hp = m.get("hostPath").and_then(Value::as_str).unwrap_or("-");
                         let gp = m.get("guestPath").and_then(Value::as_str).unwrap_or("-");
-                        let rw = m.get("rw").and_then(Value::as_bool).map_or("ro", |b| if b { "rw" } else { "ro" });
+                        let rw = m
+                            .get("rw")
+                            .and_then(Value::as_bool)
+                            .map_or("ro", |b| if b { "rw" } else { "ro" });
                         println!("{:<38} {:<30} {}", truncate(hp, 37), truncate(gp, 29), rw);
                     }
                 }
@@ -811,12 +559,12 @@ pub async fn handle_watch(
             Ok(())
         }
         WatchCommand::List => {
-            let val = http_get_or(
+            let val = gap_call(
                 client,
-                "/api/watch-bridges",
-                &[],
+                "query",
+                "watchList",
+                json!({}),
                 Duration::from_secs(10),
-                file_watch_bridge::list_file_watch_bridges,
             )
             .await?;
             if use_json {
@@ -825,12 +573,21 @@ pub async fn handle_watch(
                 if arr.is_empty() {
                     println!("No active file watch bridges.");
                 } else {
-                    println!("{:<18} {:<16} {:<10} {:<8} HOST -> GUEST", "ID", "CONTAINER", "RUNNING", "SYNCED");
+                    println!(
+                        "{:<18} {:<16} {:<10} {:<8} HOST -> GUEST",
+                        "ID", "CONTAINER", "RUNNING", "SYNCED"
+                    );
                     for b in arr {
                         let id = b.get("id").and_then(Value::as_str).unwrap_or("-");
                         let cname = b.get("containerName").and_then(Value::as_str).unwrap_or("-");
-                        let running = b.get("running").and_then(Value::as_bool).map_or("no", |v| if v { "yes" } else { "no" });
-                        let synced = b.get("eventsSynced").and_then(Value::as_u64).unwrap_or(0);
+                        let running = b
+                            .get("running")
+                            .and_then(Value::as_bool)
+                            .map_or("no", |v| if v { "yes" } else { "no" });
+                        let synced = b
+                            .get("eventsSynced")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
                         let hp = b.get("hostPath").and_then(Value::as_str).unwrap_or("-");
                         let gp = b.get("guestPath").and_then(Value::as_str).unwrap_or("-");
                         println!(
@@ -854,17 +611,16 @@ pub async fn handle_watch(
             host_path,
             guest_path,
         } => {
-            let body = json!({
-                "containerId": container_id,
-                "hostPath": host_path,
-                "guestPath": guest_path,
-            });
-            let val = http_post_or(
+            let val = gap_call(
                 client,
-                "/api/watch-bridges/start",
-                Some(&body),
+                "mutation",
+                "watchStart",
+                json!({
+                    "containerId": container_id,
+                    "hostPath": host_path,
+                    "guestPath": guest_path,
+                }),
                 Duration::from_secs(20),
-                || file_watch_bridge::start_file_watch_bridge(container_id, host_path, guest_path),
             )
             .await?;
             if use_json {
@@ -875,13 +631,12 @@ pub async fn handle_watch(
             Ok(())
         }
         WatchCommand::Stop { bridge_id } => {
-            let body = json!({ "bridgeId": bridge_id });
-            let val = http_post_or(
+            let val = gap_call(
                 client,
-                "/api/watch-bridges/stop",
-                Some(&body),
+                "mutation",
+                "watchStop",
+                json!({ "bridgeId": bridge_id }),
                 Duration::from_secs(15),
-                || file_watch_bridge::stop_file_watch_bridge(bridge_id),
             )
             .await?;
             if use_json {
@@ -902,14 +657,12 @@ pub async fn handle_fs(
 ) -> Result<(), String> {
     match action {
         FsCommand::Ls { container_id, path } => {
-            let cid = container_id.clone();
-            let p = path.clone();
-            let val = http_get_or(
+            let val = gap_call(
                 client,
-                "/api/container-fs/browse",
-                &[("containerId", container_id.as_str()), ("path", path.as_str())],
+                "query",
+                "containerFsBrowse",
+                json!({ "containerId": container_id, "path": path }),
                 Duration::from_secs(15),
-                || container_fs::browse_container_fs(cid, p),
             )
             .await?;
             if use_json {
@@ -924,11 +677,12 @@ pub async fn handle_fs(
                         let size = e.get("size").and_then(Value::as_u64).unwrap_or(0);
                         let mod_time = e.get("modified").and_then(Value::as_str).unwrap_or("-");
                         let name = e.get("name").and_then(Value::as_str).unwrap_or("-");
-                        let suffix = if e.get("isDir").and_then(Value::as_bool) == Some(true) {
-                            "/"
-                        } else {
-                            ""
-                        };
+                        let suffix =
+                            if e.get("isDir").and_then(Value::as_bool) == Some(true) {
+                                "/"
+                            } else {
+                                ""
+                            };
                         println!(
                             "{:<12} {:<10} {:<20} {}{}",
                             truncate(mode, 11),
@@ -945,14 +699,12 @@ pub async fn handle_fs(
             Ok(())
         }
         FsCommand::Cat { container_id, path } => {
-            let cid = container_id.clone();
-            let p = path.clone();
-            let val = http_get_or(
+            let val = gap_call(
                 client,
-                "/api/container-fs/preview",
-                &[("containerId", container_id.as_str()), ("path", path.as_str())],
+                "query",
+                "containerFsPreview",
+                json!({ "containerId": container_id, "path": path }),
                 Duration::from_secs(20),
-                || container_fs::preview_container_file(cid, p),
             )
             .await?;
             if use_json {
@@ -977,18 +729,9 @@ pub async fn handle_fs(
             container_id,
             subpath,
         } => {
-            let body = json!({
-                "containerId": container_id,
-                "subpath": subpath,
-            });
-            let val = http_post_or(
-                client,
-                "/api/container-fs/open",
-                Some(&body),
-                Duration::from_secs(60),
-                || container_fs::open_container_fs_readonly(container_id, subpath),
-            )
-            .await?;
+            // Opening read-only container filesystem in OS Finder is a host Thin Shell action.
+            let opened = container_fs::open_container_fs_readonly(container_id, subpath).await?;
+            let val = serde_json::to_value(opened).map_err(|e| e.to_string())?;
             if use_json {
                 print_json_ok(&val);
             } else {
@@ -999,32 +742,20 @@ pub async fn handle_fs(
     }
 }
 
-/// Handle `cui secrets {status,migrate}`.
+/// Handle `cui secrets {status,migrate}` via OS Keychain Thin Shell directly.
 pub async fn handle_secrets(
     action: SecretsCommand,
-    client: Option<&DesktopClient>,
+    _client: Option<&DesktopClient>,
     use_json: bool,
 ) -> Result<(), String> {
     let val = match action {
         SecretsCommand::Status => {
-            http_get_or(
-                client,
-                "/api/secrets/status",
-                &[],
-                Duration::from_secs(10),
-                secret_store::get_secret_storage_status,
-            )
-            .await?
+            let st = secret_store::get_secret_storage_status().await?;
+            serde_json::to_value(st).map_err(|e| e.to_string())?
         }
         SecretsCommand::Migrate => {
-            http_post_or(
-                client,
-                "/api/secrets/migrate",
-                None,
-                Duration::from_secs(15),
-                secret_store::migrate_ai_secrets_to_keychain,
-            )
-            .await?
+            let st = secret_store::migrate_ai_secrets_to_keychain().await?;
+            serde_json::to_value(st).map_err(|e| e.to_string())?
         }
     };
     if use_json {
@@ -1043,22 +774,31 @@ pub async fn handle_tls(
 ) -> Result<(), String> {
     match action {
         TlsCommand::Status => {
-            let val = http_get_or(
+            let val = gap_call(
                 client,
-                "/api/tls/trust-status",
-                &[],
+                "query",
+                "tlsTrustStatus",
+                json!({}),
                 Duration::from_secs(10),
-                tls_roots::get_tls_trust_status,
             )
             .await?;
             if use_json {
                 print_json_ok(&val);
             } else {
                 let os_roots = val.get("osRootsLoaded").and_then(Value::as_u64).unwrap_or(0);
-                let moz_roots = val.get("mozillaRootsLoaded").and_then(Value::as_u64).unwrap_or(0);
-                let env_roots = val.get("customEnvRootsLoaded").and_then(Value::as_u64).unwrap_or(0);
+                let moz_roots = val
+                    .get("mozillaRootsLoaded")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let env_roots = val
+                    .get("customEnvRootsLoaded")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 let total = val.get("totalRoots").and_then(Value::as_u64).unwrap_or(0);
-                let env_var = val.get("customCaEnvVar").and_then(Value::as_str).unwrap_or("none");
+                let env_var = val
+                    .get("customCaEnvVar")
+                    .and_then(Value::as_str)
+                    .unwrap_or("none");
                 println!(
                     "TLS Trust Store: {total} roots (OS Keychain: {os_roots}, Mozilla WebPKI: {moz_roots}, Custom Env [{env_var}]: {env_roots})"
                 );

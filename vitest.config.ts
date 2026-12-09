@@ -17,6 +17,7 @@ export default defineConfig({
     // jsdom + forked workers leak global mocks and the ELK layout worker state
     // between files, causing flaky topology tests. vmThreads isolates properly.
     pool: 'vmThreads',
+    maxWorkers: 4,
     testTimeout: 15000,
   },
 })

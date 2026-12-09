@@ -85,7 +85,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
-  import { call } from "../../lib/api/client";
+  import { shareTunnelApi } from "../../lib/api/shareTunnel";
   import { dockerApi } from "../../lib/api/docker";
   import type { DockerContainer } from "../../lib/api/types";
   import { globalToast } from "../../lib/globalToast";
@@ -198,13 +198,8 @@
     if (isControlled) return;
     try {
       const [provList, tunList] = await Promise.all([
-        call<ShareProviderInfo[]>(
-          "detect_share_providers",
-          undefined,
-          "GET",
-          "/api/share-tunnels/providers",
-        ),
-        call<ShareTunnelInfo[]>("list_share_tunnels", undefined, "GET", "/api/share-tunnels"),
+        shareTunnelApi.detectProviders(),
+        shareTunnelApi.list(),
       ]);
       internalProviders = Array.isArray(provList) ? provList : [];
       internalTunnels = Array.isArray(tunList) ? tunList : [];
@@ -224,12 +219,7 @@
   async function pollTunnels() {
     if (isControlled) return;
     try {
-      const tunList = await call<ShareTunnelInfo[]>(
-        "list_share_tunnels",
-        undefined,
-        "GET",
-        "/api/share-tunnels",
-      );
+      const tunList = await shareTunnelApi.list();
       if (Array.isArray(tunList)) {
         internalTunnels = tunList;
       }
@@ -301,19 +291,7 @@
     internalBusy = true;
     internalError = "";
     try {
-      const started = await call<ShareTunnelInfo>(
-        "start_share_tunnel",
-        {
-          provider: payload.provider,
-          containerId: payload.containerId,
-          containerName: payload.containerName,
-          targetPort: payload.targetPort,
-        },
-        "POST",
-        "/api/share-tunnels/start",
-        undefined,
-        payload,
-      );
+      const started = await shareTunnelApi.start(payload);
       internalTunnels = [started, ...internalTunnels.filter((tun) => tun.id !== started.id)];
     } catch (e) {
       internalError = String(e);
@@ -332,14 +310,7 @@
     internalBusy = true;
     internalError = "";
     try {
-      const stopped = await call<ShareTunnelInfo>(
-        "stop_share_tunnel",
-        { tunnelId },
-        "POST",
-        "/api/share-tunnels/stop",
-        undefined,
-        { tunnelId },
-      );
+      const stopped = await shareTunnelApi.stop(tunnelId);
       internalTunnels = internalTunnels.map((tun) => (tun.id === stopped.id ? stopped : tun));
     } catch (e) {
       internalError = String(e);

@@ -1,4 +1,4 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 import type { DockerContainer, DockerImage } from "./types";
 import { normalizeContainer } from "../normalizers";
 
@@ -58,30 +58,30 @@ export interface ImageNeedsReport {
 
 export const dockerApi = {
   listContainers: async (all = true): Promise<DockerContainer[]> => {
-    const raw = await call<unknown>("list_containers", { all }, "GET", "/api/containers", { all: String(all) });
+    const raw = await gapOp<unknown>("query", "containers", { all });
     if (!raw) return [];
     const items = Array.isArray(raw) ? raw : [];
-    // Normalize field names for Tauri IPC compatibility while preserving Labels
+    // Normalize field names for GraphQL / legacy compat while preserving Labels
     return items.map((v) => normalizeContainer(v as Record<string, unknown>));
   },
 
   startContainer: (containerId: string) =>
-    call<string>("start_container", { containerId }, "POST", "/api/containers/start", { containerId }),
+    gapOp<string>("mutation", "startContainer", { containerId }),
 
   stopContainer: (containerId: string) =>
-    call<string>("stop_container", { containerId }, "POST", "/api/containers/stop", { containerId }),
+    gapOp<string>("mutation", "stopContainer", { containerId }),
 
   restartContainer: (containerId: string) =>
-    call<string>("restart_container", { containerId }, "POST", "/api/containers/restart", { containerId }),
+    gapOp<string>("mutation", "restartContainer", { containerId }),
 
   removeContainer: (containerId: string, force = false) =>
-    call<string>("remove_container", { containerId, force }, "POST", "/api/containers/remove", { containerId, force: String(force) }),
+    gapOp<string>("mutation", "removeContainer", { containerId, force }),
 
   containerLogs: (containerId: string, lines = 200) =>
-    call<string>("container_logs", { containerId, lines }, "GET", "/api/containers/logs", { containerId, lines: String(lines) }),
+    gapOp<string>("query", "containerLogs", { containerId, lines }),
 
   listImages: async (): Promise<DockerImage[]> => {
-    const raw = await call<unknown>("list_images", undefined, "GET", "/api/images");
+    const raw = await gapOp<unknown>("query", "images");
     if (!raw) return [];
     const items = Array.isArray(raw) ? raw : [];
     return items.map((v: Record<string, unknown>) => ({
@@ -94,54 +94,76 @@ export const dockerApi = {
   },
 
   inspectContainer: (containerId: string) =>
-    call<string>("inspect_container", { containerId }, "GET", "/api/containers/inspect", { containerId }),
+    gapOp<string>("query", "inspectContainer", { containerId }),
 
   // Image management
   removeImage: (imageId: string, force = false) =>
-    call<string>("remove_image", { imageId, force }, "POST", "/api/images/remove", { imageId, force: String(force) }),
+    gapOp<string>("mutation", "removeImage", { imageId, force }),
 
   pullImage: (imageName: string) =>
-    call<string>("pull_image", { imageName }, "POST", "/api/images/pull", { imageName }),
+    gapOp<string>("mutation", "pullImage", { imageName }),
 
   pruneImages: () =>
-    call<string>("prune_images", undefined, "POST", "/api/images/prune"),
+    gapOp<string>("mutation", "pruneImages"),
 
   inspectImage: (imageId: string) =>
-    call<string>("inspect_image", { imageId }, "GET", "/api/images/inspect", { imageId }),
+    gapOp<string>("query", "inspectImage", { imageId }),
 
   tagImage: (source: string, target: string) =>
-    call<string>("tag_image", { source, target }, "POST", "/api/images/tag", undefined, { source, target }),
+    gapOp<string>("mutation", "tagImage", { source, target }),
 
   // Container enhancement
   containerStats: (containerId: string) =>
-    call<string>("container_stats", { containerId }, "GET", "/api/containers/stats", { containerId }),
+    gapOp<string>("query", "containerStats", { containerId }),
 
   allContainerStats: () =>
-    call<string>("all_container_stats", undefined, "GET", "/api/containers/stats/all"),
+    gapOp<string>("query", "allContainerStats"),
 
   containerTop: (containerId: string) =>
-    call<string>("container_top", { containerId }, "GET", "/api/containers/top", { containerId }),
+    gapOp<string>("query", "containerTop", { containerId }),
 
   containerExec: (containerId: string, command: string) =>
-    call<string>("container_exec", { containerId, command }, "POST", "/api/containers/exec", undefined, { containerId, command }),
+    gapOp<string>("mutation", "containerExec", { containerId, command }),
 
-  runContainer: (image: string, name = "", ports: string[] = [], envVars: string[] = [], volumes: string[] = [], detach = true, removeOnExit = false, extraArgs: string[] = []) =>
-    call<string>("run_container", { image, name, ports, envVars, volumes, detach, removeOnExit, extraArgs }, "POST", "/api/containers/run", undefined, { image, name, ports, envVars, volumes, detach, removeOnExit, extraArgs }),
+  runContainer: (
+    image: string,
+    name = "",
+    ports: string[] = [],
+    envVars: string[] = [],
+    volumes: string[] = [],
+    detach = true,
+    removeOnExit = false,
+    extraArgs: string[] = [],
+  ) =>
+    gapOp<string>("mutation", "runContainer", {
+      image,
+      name,
+      ports,
+      envVars,
+      volumes,
+      detach,
+      removeOnExit,
+      extraArgs,
+    }),
 
   renameContainer: (containerId: string, newName: string) =>
-    call<string>("rename_container", { containerId, newName }, "POST", "/api/containers/rename", undefined, { containerId, newName }),
+    gapOp<string>("mutation", "renameContainer", { containerId, newName }),
 
   pauseContainer: (containerId: string) =>
-    call<string>("pause_container", { containerId }, "POST", "/api/containers/pause", { containerId }),
+    gapOp<string>("mutation", "pauseContainer", { containerId }),
 
   unpauseContainer: (containerId: string) =>
-    call<string>("unpause_container", { containerId }, "POST", "/api/containers/unpause", { containerId }),
+    gapOp<string>("mutation", "unpauseContainer", { containerId }),
+
   systemDf: () =>
-    call<string>("system_df", undefined, "GET", "/api/docker/df"),
+    gapOp<string>("query", "dockerDf"),
+
   systemPrune: (all = true) =>
-    call<string>("system_prune", { all }, "POST", "/api/system/prune", { all: String(all) }),
+    gapOp<string>("mutation", "dockerPrune", { all }),
+
   diagnoseStoppedContainer: (containerId: string) =>
-    call<StoppedDiagnosis>("diagnose_stopped_container", { containerId }, "GET", "/api/containers/diagnose", { containerId }),
+    gapOp<StoppedDiagnosis>("query", "diagnoseStoppedContainer", { containerId }),
+
   inspectImageNeeds: (image: string) =>
-    call<ImageNeedsReport>("inspect_image_needs", { image }, "GET", "/api/images/needs", { image }),
+    gapOp<ImageNeedsReport>("query", "imageNeeds", { image }),
 };

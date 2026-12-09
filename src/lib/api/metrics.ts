@@ -1,5 +1,4 @@
-import { call } from "./client";
-import { resolveApiBase, getApiToken } from "./client";
+import { gapOp, gapSubscribe } from "./gapClient";
 
 /**
  * Live metrics, and the history behind them.
@@ -52,8 +51,6 @@ export interface MetricsHandlers {
 
 const TOPIC = "metrics.sample";
 const LAGGED_EVENT = "stream-lagged";
-const INITIAL_RETRY_MS = 2000;
-const MAX_RETRY_MS = 30000;
 
 /**
  * Subscribe to the live sample stream until the returned function is called.
@@ -63,68 +60,28 @@ const MAX_RETRY_MS = 30000;
  * page therefore stops the daemon calls, with no stop button to forget.
  */
 export function subscribeMetrics(handlers: MetricsHandlers): () => void {
-  // One transport, in both the desktop app and the browser.
-  //
-  // The collector publishes this topic to the SSE broadcast only — there is no
-  // `app.emit` for it — and it decides whether to sample at all by counting
-  // subscribers to `/api/events`. A Tauri-event listener would therefore hear
-  // nothing *and* leave that count at zero, so nothing would be sampled to hear.
-  // The desktop webview can reach the local API exactly like the browser does.
-  let source: EventSource | null = null;
-  let cancelled = false;
-  let retryTimeout: ReturnType<typeof setTimeout> | null = null;
-  let retryDelay = INITIAL_RETRY_MS;
-
-  async function connect() {
-    const token = await getApiToken();
-    const base = await resolveApiBase();
-    if (cancelled) return;
-    // The topic is in the query string because the backend counts subscribers
-    // per topic — without it the collector never starts.
-    const params = new URLSearchParams({ topics: TOPIC });
-    if (token) params.set("token", token);
-    source = new EventSource(`${base}/api/events?${params}`);
-
-    source.addEventListener(TOPIC, (e: MessageEvent) => {
-      try {
-        handlers.onBatch?.(JSON.parse(e.data) as MetricsBatch);
-      } catch {
-        // A malformed frame is not worth tearing the page down for.
-      }
-    });
-
-    source.addEventListener(LAGGED_EVENT, (e: MessageEvent) => {
-      let dropped = 0;
-      try {
-        dropped = Number(JSON.parse(e.data)?.dropped ?? 0);
-      } catch {
-        // The count is a detail; the gap is the point.
-      }
-      handlers.onLagged?.(dropped);
-    });
-
-    source.onopen = () => {
-      retryDelay = INITIAL_RETRY_MS;
-    };
-
-    source.onerror = () => {
-      handlers.onError?.();
-      source?.close();
-      source = null;
-      if (cancelled) return;
-      retryTimeout = setTimeout(connect, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
-    };
+  return gapSubscribe<{ topic?: string; data?: unknown }>({
+    query: `subscription MetricsStream($topics: [String!]) {
+  metricsAndAlerts(topics: $topics) {
+    topic
+    data
   }
-
-  void connect();
-
-  return () => {
-    cancelled = true;
-    if (retryTimeout) clearTimeout(retryTimeout);
-    source?.close();
-    source = null;
-  };
+}`,
+    operationName: "MetricsStream",
+    variables: { topics: [TOPIC] },
+    field: "metricsAndAlerts",
+    onEvent: (ev) => {
+      if (ev?.topic === TOPIC) {
+        handlers.onBatch?.(ev.data as MetricsBatch);
+      } else if (ev?.topic === LAGGED_EVENT) {
+        const dropped = Number((ev.data as { dropped?: unknown } | undefined)?.dropped ?? 0);
+        handlers.onLagged?.(dropped);
+      }
+    },
+    onError: () => {
+      handlers.onError?.();
+    },
+  });
 }
 
 // ===== History (Pro) =====
@@ -172,25 +129,23 @@ export interface WriterHealth {
 export const metricsApi = {
   /** Sampling period, in milliseconds. Clamped by the backend. */
   setInterval: (ms: number) =>
-    call<number>("set_metrics_interval", { ms }, "POST", "/api/metrics/interval", undefined, { ms }),
+    gapOp<number>("mutation", "metricsSetInterval", { ms }),
 
   /**
    * Processes inside one container, on demand.
-   *
-   * Not part of the tick: this is one `docker top` per container per period for
-   * a panel that is usually closed.
    */
   containerTop: (containerId: string) =>
-    call<string>("container_top", { containerId }, "GET", "/api/containers/top", { containerId }),
+    gapOp<string>("query", "containerTop", { containerId }),
 
   history: (fromMs: number, toMs: number, containerIds: string[] = []) =>
-    call<HistorySeries>("", undefined, "GET", "/api/metrics/history", {
-      from: String(fromMs),
-      to: String(toMs),
-      ...(containerIds.length ? { containers: containerIds.join(",") } : {}),
+    gapOp<HistorySeries>("query", "metricsHistory", {
+      from: fromMs,
+      to: toMs,
+      ...(containerIds.length ? { containers: containerIds } : {}),
     }),
 
-  health: () => call<WriterHealth>("", undefined, "GET", "/api/metrics/health"),
+  health: () =>
+    gapOp<WriterHealth>("query", "metricsHealth"),
 };
 
 // ===== Alerts (Pro) =====
@@ -233,33 +188,29 @@ export interface BacktestResult {
 }
 
 export const alertsApi = {
-  listRules: () => call<AlertRule[]>("alerts_list_rules", undefined, "GET", "/api/alerts/rules"),
+  listRules: () =>
+    gapOp<AlertRule[]>("query", "alertsRules"),
 
   saveRule: (rule: AlertRule) =>
-    call<number>("alerts_save_rule", { rule }, "POST", "/api/alerts/rules", undefined, rule),
+    gapOp<number>(
+      "mutation",
+      "alertsSaveRule",
+      rule as unknown as Record<string, unknown>,
+    ),
 
   deleteRule: (id: number) =>
-    call<void>("alerts_delete_rule", { id }, "POST", "/api/alerts/rules/delete", undefined, { id }),
+    gapOp<void>("mutation", "alertsDeleteRule", { id }),
 
   recentEvents: (limit = 50) =>
-    call<AlertEvent[]>("alerts_recent_events", { limit }, "GET", "/api/alerts/events", {
-      limit: String(limit),
-    }),
+    gapOp<AlertEvent[]>("query", "alertsEvents", { limit }),
 
   /**
    * Replay a rule over stored history before saving it.
-   *
-   * This is how somebody picks a sensible threshold on the first try: "80% for
-   * five minutes" means nothing until you know it would have fired eleven times
-   * last week.
    */
   backtest: (rule: AlertRule, fromMs: number, toMs: number) =>
-    call<BacktestResult>(
-      "alerts_backtest",
-      { rule, fromMs, toMs },
-      "POST",
-      "/api/alerts/backtest",
-      undefined,
-      { rule, fromMs, toMs },
-    ),
+    gapOp<BacktestResult>("mutation", "alertsBacktest", {
+      rule,
+      fromMs,
+      toMs,
+    }),
 };

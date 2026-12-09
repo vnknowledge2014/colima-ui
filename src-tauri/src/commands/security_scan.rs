@@ -703,6 +703,7 @@ impl Drop for CancelGuard {
     }
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn security_scan_cancel(scan_id: String) -> Result<bool, ColimaError> {
     cancel(&scan_id).map_err(ColimaError::validation)

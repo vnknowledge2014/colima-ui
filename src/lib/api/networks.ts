@@ -1,14 +1,13 @@
-import { call } from "./client";
+import { gapOp } from "./gapClient";
 import type { DockerNetwork } from "./types";
 
 // ===== Networks API =====
 
 export const networksApi = {
   listNetworks: async (): Promise<DockerNetwork[]> => {
-    const raw = await call<unknown>("list_networks", undefined, "GET", "/api/networks");
+    const raw = await gapOp<unknown>("query", "networks");
     if (!raw) return [];
     const items = Array.isArray(raw) ? raw : [];
-    // Normalize field names for Tauri IPC compatibility
     return items.map((v: Record<string, unknown>) => ({
       Id: String(v.Id || v.id || v.ID || ""),
       Name: String(v.Name || v.name || ""),
@@ -21,14 +20,14 @@ export const networksApi = {
   },
 
   createNetwork: (name: string, driver = "bridge", subnet = "") =>
-    call<string>("create_network", { name, driver, subnet }, "POST", "/api/networks/create", undefined, { name, driver, subnet }),
+    gapOp<string>("mutation", "createNetwork", { name, driver, subnet }),
 
   removeNetwork: (name: string) =>
-    call<string>("remove_network", { name }, "POST", "/api/networks/remove", { name }),
+    gapOp<string>("mutation", "removeNetwork", { networkId: name }),
 
   inspectNetwork: (name: string) =>
-    call<string>("inspect_network", { name }, "GET", "/api/networks/inspect", { name }),
+    gapOp<string>("query", "inspectNetwork", { networkId: name }),
 
   pruneNetworks: () =>
-    call<string>("prune_networks", undefined, "POST", "/api/networks/prune"),
+    gapOp<string>("mutation", "pruneNetworks"),
 };

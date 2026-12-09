@@ -57,7 +57,7 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { call } from "../../lib/api/client";
+  import { migrationApi } from "../../lib/api/migration";
   import { t } from "../../lib/i18n.svelte";
   import * as Icons from "../Icons.svelte";
 
@@ -123,13 +123,7 @@
     try {
       const fn =
         onDetectEngines ??
-        (() =>
-          call<DetectedEngine[]>(
-            "detect_external_engines",
-            undefined,
-            "GET",
-            "/api/migration/engines"
-          ));
+        (() => migrationApi.detectEngines());
       const found = await fn();
       engines = found;
       const currentStillValid = found.some(
@@ -175,14 +169,7 @@
     try {
       const fn =
         onInspectSource ??
-        ((socketPath: string) =>
-          call<MigrationInventory>(
-            "inspect_engine_migration_source",
-            { socketPath },
-            "GET",
-            "/api/migration/inspect",
-            { socketPath }
-          ));
+        ((socketPath: string) => migrationApi.inspectSource(socketPath));
       const inv = await fn(selectedEngine.socket_path);
       inventory = inv;
       selectedImages = inv.images.map((i) => i.reference);
@@ -247,15 +234,7 @@
   async function runExecutor(plan: MigrationPlan): Promise<MigrationReport> {
     const fn =
       onExecuteMigration ??
-      ((payload: MigrationPlan) =>
-        call<MigrationReport>(
-          "migrate_from_external_engine",
-          { plan: payload },
-          "POST",
-          "/api/migration/execute",
-          undefined,
-          payload
-        ));
+      ((payload: MigrationPlan) => migrationApi.execute(payload));
     return fn(plan);
   }
 

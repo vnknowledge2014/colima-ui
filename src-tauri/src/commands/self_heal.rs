@@ -1117,11 +1117,13 @@ fn parse_size(s: &str) -> Option<i64> {
 
 // ===== Commands =====
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn self_heal_list_rules() -> Result<Vec<HealRule>, crate::error::ColimaError> {
     list_rules().map_err(crate::error::ColimaError::from)
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn self_heal_save_rule(
     id: i64,
@@ -1147,6 +1149,7 @@ pub async fn self_heal_save_rule(
     result
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn self_heal_recent_log(
     limit: Option<i64>,
@@ -1158,11 +1161,13 @@ pub async fn self_heal_recent_log(
 ///
 /// Deliberately not gated on entitlement: a person whose subscription lapsed
 /// still has to be able to see that the switch is off, and to turn it off.
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn self_heal_is_enabled() -> bool {
     is_enabled()
 }
 
+#[allow(clippy::unused_async)]
 #[tauri::command]
 pub async fn self_heal_set_enabled(on: bool) -> Result<(), crate::error::ColimaError> {
     let result = set_enabled(on).map_err(crate::error::ColimaError::from);
