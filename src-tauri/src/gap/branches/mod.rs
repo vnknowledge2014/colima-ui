@@ -266,6 +266,43 @@ pub fn normalize_branch_op<'a>(branch: &str, op: &'a str) -> &'a str {
         .unwrap_or(op)
 }
 
+/// Normalize JSON values decoded from `prost_types::Struct` back into integer JSON numbers
+/// whenever a finite `f64` `NumberValue` has zero fractional part and fits cleanly in `u64`/`i64`.
+///
+/// Protobuf `google.protobuf.Value` represents every number as an IEEE-754 `f64`, causing
+/// `serde_json::from_value` into integer struct fields (`u32`, `u64`, `i64`, etc.) to fail with
+/// `invalid type: floating point '8.0', expected u32` across all NGC branches.
+pub fn normalize_prost_json(value: Value) -> Value {
+    const U64_UPPER_EXCL: f64 = 18_446_744_073_709_551_616.0; // 2^64 (exact power of 2 in f64)
+    const I64_LOWER_INCL: f64 = -9_223_372_036_854_775_808.0; // -2^63 (exact power of 2 in f64)
+
+    match value {
+        Value::Number(num) => {
+            if num.is_u64() || num.is_i64() {
+                return Value::Number(num);
+            }
+            if let Some(f) = num.as_f64() {
+                if f.is_finite() && f.fract() == 0.0 {
+                    if (0.0..U64_UPPER_EXCL).contains(&f) {
+                        return Value::Number(serde_json::Number::from(f as u64));
+                    }
+                    if (I64_LOWER_INCL..0.0).contains(&f) {
+                        return Value::Number(serde_json::Number::from(f as i64));
+                    }
+                }
+            }
+            Value::Number(num)
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(normalize_prost_json).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (k, normalize_prost_json(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// Extract normalized JSON input from `QueryRequest::arguments` or `MutateRequest::arguments`.
 ///
 /// Supports both explicit `input` wrapper (`op(input: {...})`) and flat named fields (`op(all: true)`).
@@ -274,12 +311,13 @@ pub fn extract_input(args: Option<&prost_types::Struct>) -> Value {
         return Value::Object(Map::new());
     };
     let map = prost_struct_to_json_map(st);
-    if let Some(inner) = map.get("input") {
+    let normalized = normalize_prost_json(Value::Object(map));
+    if let Some(inner) = normalized.get("input") {
         if !inner.is_null() {
             return inner.clone();
         }
     }
-    Value::Object(map)
+    normalized
 }
 
 /// Merge flat GraphQL arguments alongside explicit `input` so helpers find either spelling.
@@ -288,7 +326,7 @@ pub fn extract_raw_map(args: Option<&prost_types::Struct>) -> Value {
         return Value::Object(Map::new());
     };
     let map = prost_struct_to_json_map(st);
-    Value::Object(map)
+    normalize_prost_json(Value::Object(map))
 }
 
 pub fn arg_opt_str<'a>(val: &'a Value, keys: &[&str]) -> Option<&'a str> {
@@ -474,7 +512,7 @@ pub fn deserialize_input<T: DeserializeOwned>(val: &Value) -> NgcResult<T> {
     } else {
         val.clone()
     };
-    serde_json::from_value::<T>(candidate).map_err(|e| {
+    serde_json::from_value::<T>(normalize_prost_json(candidate)).map_err(|e| {
         NgcErrorInfo::new(
             NgcErrorCode::InvalidArgument,
             format!("Invalid input payload: {}", crate::redact::redact(&e.to_string())),
@@ -759,4 +797,99 @@ where
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn prost_num(v: f64) -> prost_types::Value {
+        prost_types::Value {
+            kind: Some(prost_types::value::Kind::NumberValue(v)),
+        }
+    }
+
+    fn prost_str(s: &str) -> prost_types::Value {
+        prost_types::Value {
+            kind: Some(prost_types::value::Kind::StringValue(s.to_string())),
+        }
+    }
+
+    #[test]
+    fn normalize_prost_json_converts_integral_floats_and_preserves_fractionals() {
+        let input = serde_json::json!({
+            "cpus": 8.0,
+            "memory": 24.0,
+            "disk": 80.0,
+            "offset": -42.0,
+            "neg_zero": -0.0,
+            "ratio": 12.5,
+            "nested": {
+                "list": [1.0, 2.5, -3.0],
+                "label": "default"
+            }
+        });
+
+        let out = normalize_prost_json(input);
+        assert_eq!(out["cpus"].as_u64(), Some(8));
+        assert_eq!(out["memory"].as_u64(), Some(24));
+        assert_eq!(out["disk"].as_u64(), Some(80));
+        assert_eq!(out["offset"].as_i64(), Some(-42));
+        assert_eq!(out["neg_zero"].as_u64(), Some(0));
+        assert_eq!(out["ratio"].as_f64(), Some(12.5));
+        assert!(out["ratio"].as_u64().is_none());
+        assert_eq!(out["nested"]["list"][0].as_u64(), Some(1));
+        assert_eq!(out["nested"]["list"][1].as_f64(), Some(2.5));
+        assert_eq!(out["nested"]["list"][2].as_i64(), Some(-3));
+        assert_eq!(out["nested"]["label"].as_str(), Some("default"));
+    }
+
+    #[test]
+    fn extract_raw_map_deserializes_start_config_from_prost_struct() {
+        let mut fields = BTreeMap::new();
+        fields.insert("profile".to_string(), prost_str("default"));
+        fields.insert("cpus".to_string(), prost_num(8.0));
+        fields.insert("memory".to_string(), prost_num(24.0));
+        fields.insert("disk".to_string(), prost_num(80.0));
+        let st = prost_types::Struct { fields };
+
+        let normalized = extract_raw_map(Some(&st));
+        let cfg: crate::commands::colima::StartConfig =
+            serde_json::from_value(normalized).expect("StartConfig should deserialize cleanly");
+
+        assert_eq!(cfg.profile, "default");
+        assert_eq!(cfg.cpus, 8);
+        assert_eq!(cfg.memory, 24);
+        assert_eq!(cfg.disk, 80);
+    }
+
+    #[test]
+    fn deserialize_input_supports_float_fields_from_integral_and_fractional_numbers() {
+        #[derive(Debug, serde::Deserialize, PartialEq)]
+        struct FloatSample {
+            whole_as_float: f64,
+            fractional: f64,
+            count: u32,
+        }
+
+        let payload = serde_json::json!({
+            "input": {
+                "whole_as_float": 4.0,
+                "fractional": 12.5,
+                "count": 8.0
+            }
+        });
+
+        let parsed: FloatSample =
+            deserialize_input(&payload).expect("FloatSample should deserialize cleanly");
+        assert_eq!(
+            parsed,
+            FloatSample {
+                whole_as_float: 4.0,
+                fractional: 12.5,
+                count: 8,
+            }
+        );
+    }
 }

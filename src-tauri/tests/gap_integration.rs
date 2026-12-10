@@ -703,3 +703,52 @@ async fn dry_run_idempotency_four_eyes_receipts_and_hot_reload() {
     assert!(gen3 > gen2, "expected gen3 ({gen3}) > gen2 ({gen2})");
     assert_eq!(gw.status_summary().branch_count, 7);
 }
+
+#[tokio::test]
+async fn start_instance_deserializes_integer_start_config_through_protobuf_wire() {
+    let dir = TestDir::new("start-instance-proto-int");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    let variables = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({
+            "config": {
+                "profile": "../invalid-profile",
+                "cpus": 8,
+                "memory": 24,
+                "disk": 80
+            }
+        }),
+    )]);
+
+    let res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation ColimastartInstance($input: JSON) {
+                startInstance(input: $input) {
+                    ok
+                    data
+                }
+            }"#
+            .to_owned(),
+            variables,
+            operation_name: Some("ColimastartInstance".to_owned()),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+
+    assert!(
+        !res.errors.is_empty(),
+        "expected profile validation rejection after StartConfig deserialized cleanly, got data={:?}",
+        res.data
+    );
+    let err_msgs: Vec<&str> = res.errors.iter().map(|e| e.message.as_str()).collect();
+    let joined = err_msgs.join(" | ");
+    assert!(
+        !joined.contains("floating point") && !joined.contains("expected u32"),
+        "StartConfig integer fields failed protobuf->JSON deserialization: {joined}"
+    );
+    assert!(
+        !joined.contains("Invalid input payload"),
+        "expected profile validation error rather than input deserialization error: {joined}"
+    );
+}
