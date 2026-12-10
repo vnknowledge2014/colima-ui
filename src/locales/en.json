@@ -862,6 +862,8 @@
     "created": "Created",
     "size": "Size",
     "actions": "Actions",
+    "tag_action": "Tag image",
+    "remove": "Remove image",
     "load_failed_title": "Could not load Docker images"
   },
   "activity": {

@@ -266,7 +266,7 @@
           <div role="button" tabindex="0" class="resource-card-body" style="cursor: pointer;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => handleInspect(vol.Name)}>
             <div class="resource-card-main">
               <input type="checkbox" class="checkbox" checked={selected.has(vol.Name)} onchange={() => toggleSelect(vol.Name)} onclick={(e) => e.stopPropagation()} />
-              <div style="min-width: 0;">
+              <div style="flex: 1; min-width: 0;">
                 <div class="resource-card-title" title={vol.Name}>
                   {#if formatted.isHash}
                     <span style="font-family: var(--font-mono); font-size: var(--text-sm); color: var(--text-secondary);">{formatted.display}</span>

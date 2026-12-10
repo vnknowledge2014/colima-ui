@@ -4,8 +4,8 @@ export function columnResize(node: HTMLElement): { destroy: () => void } {
   const cells = Array.from(header.querySelectorAll<HTMLElement>(".vtable-header-cell"));
   if (cells.length < 3) return { destroy: () => {} };
 
-  const MIN_WIDTH = 60;
-  const handles: { el: HTMLElement; onDown: (e: PointerEvent) => void }[] = [];
+  const MIN_WIDTH = 64;
+  const handles: { el: HTMLElement; onDown: (e: PointerEvent) => void; onDblClick: () => void }[] = [];
 
   // Skip the checkbox column (0) and the last actions column (nothing to
   // resize against): cells 1..n-2 map to --col-1..--col-(n-2), which the pages
@@ -13,6 +13,7 @@ export function columnResize(node: HTMLElement): { destroy: () => void } {
   for (let i = 1; i < cells.length - 1; i++) {
     const handle = document.createElement("div");
     handle.className = "vtable-col-resize";
+    handle.title = "Drag to resize · Double-click to reset";
     const onDown = (e: PointerEvent) => {
       e.preventDefault();
       const startX = e.clientX;
@@ -30,15 +31,20 @@ export function columnResize(node: HTMLElement): { destroy: () => void } {
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
     };
+    const onDblClick = () => {
+      node.style.removeProperty(`--col-${i}`);
+    };
     handle.addEventListener("pointerdown", onDown);
+    handle.addEventListener("dblclick", onDblClick);
     cells[i].appendChild(handle);
-    handles.push({ el: handle, onDown });
+    handles.push({ el: handle, onDown, onDblClick });
   }
 
   return {
     destroy() {
-      for (const { el, onDown } of handles) {
+      for (const { el, onDown, onDblClick } of handles) {
         el.removeEventListener("pointerdown", onDown);
+        el.removeEventListener("dblclick", onDblClick);
         el.remove();
       }
     },

@@ -591,75 +591,83 @@
         {:else if activeResource === 'topology'}
           <ClusterTopology />
         {:else if filtered.length > 0}
-          <div class="card" style="overflow: auto;">
-            <div style="display: grid; grid-template-columns: {columns.map(col => col.key === 'name' ? 'minmax(120px, 2fr)' : col.key === 'namespace' || col.key === 'node' ? 'minmax(80px, 1fr)' : 'auto').join(' ')} auto; min-width: 100%;">
+          <div class="card k8s-table-wrap" tabindex="0" role="region" aria-label={activeInfo?.label || 'Kubernetes resources'}>
+            <div
+              class="k8s-table-grid"
+              style="grid-template-columns: {columns.map(col => col.key === 'name' ? 'minmax(160px, 2fr)' : col.key === 'namespace' || col.key === 'node' ? 'minmax(100px, 1fr)' : 'minmax(88px, auto)').join(' ')} minmax(max-content, auto);"
+            >
               <!-- Header row -->
               {#each columns as col (col.key)}
-                <div style="text-align: left; padding: 10px 16px; font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; background: var(--bg-content); border-bottom: 1px solid var(--border-primary); position: sticky; top: 0; z-index: 1;">
+                <div class="k8s-header-cell">
                   {col.label}
                 </div>
               {/each}
-              <div style="text-align: left; padding: 10px 16px; font-size: var(--text-xs); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; background: var(--bg-content); border-bottom: 1px solid var(--border-primary); position: sticky; top: 0; z-index: 1;">
+              <div class="k8s-header-cell k8s-header-actions">
                 Actions
               </div>
 
               <!-- Data rows -->
               {#each filtered as item (item.namespace + '/' + item.name)}
-              {#each columns as col (col.key)}
+                {#each columns as col (col.key)}
                   {@const val = (col.key === 'age' || (col.key === 'lastSchedule' && item[col.key] !== 'Never')) ? timeAgo(item[col.key] || '') : String(item[col.key as keyof K8sResource] || '')}
                   {@const color = (col.key === 'status' || col.key === 'type' || col.key === 'restarts' || col.key === 'replicas') ? statusColor(val) : ''}
-                  <div role="button" tabindex="0" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => openDetail(item)} oncontextmenu={(e) => { e.preventDefault(); ctxMenu = { x: e.clientX, y: e.clientY, item }; }} style="padding: 12px 16px; cursor: pointer; font-family: {col.mono ? 'var(--font-mono)' : 'inherit'}; font-size: var(--text-xs); color: {col.key === 'namespace' || col.key === 'age' ? 'var(--text-muted)' : 'var(--text-primary)'}; font-weight: {col.key === 'name' ? 500 : 'inherit'}; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                    <!-- Svelte handles the values dynamically -->
-                    
+                  <div
+                    role="button"
+                    tabindex="0"
+                    class="k8s-cell"
+                    style="font-family: {col.mono ? 'var(--font-mono)' : 'inherit'}; color: {col.key === 'namespace' || col.key === 'age' ? 'var(--text-muted)' : 'var(--text-primary)'}; font-weight: {col.key === 'name' ? 500 : 'inherit'};"
+                    onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()}
+                    onclick={() => openDetail(item)}
+                    oncontextmenu={(e) => { e.preventDefault(); ctxMenu = { x: e.clientX, y: e.clientY, item }; }}
+                  >
                     {#if (col.key === 'status' || col.key === 'type')}
                       <svg width="8" height="8" viewBox="0 0 24 24" fill={color} style="display: inline-block; vertical-align: middle; flex-shrink: 0; margin-right: 6px;"><circle cx="12" cy="12" r="10"/></svg>
-                      <span style="color: {color}">{val}</span>
+                      <span class="k8s-cell-text" style="color: {color};" title={val}>{val}</span>
                     {:else if col.key === 'svcType'}
-                      <span style="padding: 2px 6px; border-radius: 4px; font-size: var(--text-xs); font-weight: 500;
+                      <span class="k8s-svc-pill" style="
                         background: {val === 'ClusterIP' ? 'rgba(88,166,255,0.1)' : val === 'NodePort' ? 'rgba(63,185,80,0.1)' : val === 'LoadBalancer' ? 'rgba(188,140,255,0.1)' : 'rgba(255,255,255,0.05)'};
                         color: {val === 'ClusterIP' ? 'var(--accent-blue)' : val === 'NodePort' ? 'var(--accent-green)' : val === 'LoadBalancer' ? 'var(--accent-purple)' : 'var(--text-secondary)'};
-                      ">{val}</span>
+                      " title={val}>{val}</span>
                     {:else if col.key === 'restarts' || col.key === 'replicas'}
-                       <!-- We pass custom colors from getColumns logic manually here as we mapped it to statusColor for simplicity -->
-                       <span style="color: {val.startsWith('0/') || parseInt(val) > 0 ? 'var(--accent-yellow)' : 'inherit'}">{val}</span>
+                      <span class="k8s-cell-text" style="color: {val.startsWith('0/') || parseInt(val) > 0 ? 'var(--accent-yellow)' : 'inherit'};" title={val}>{val}</span>
                     {:else}
                       {#if col.key === 'name' && item.warnings?.length}
-                        <span title={item.warnings.join('\n')} style="margin-right: 6px; cursor: help;">⚠️</span>
+                        <span title={item.warnings.join('\n')} style="margin-right: 6px; cursor: help; flex-shrink: 0;">⚠️</span>
                       {/if}
-                      <span>{val}</span>
+                      <span class="k8s-cell-text" title={val}>{val}</span>
                     {/if}
                   </div>
                 {/each}
 
                 <!-- Actions cell -->
-                <div style="padding: 12px 16px; border-bottom: 1px solid var(--border-subtle); display: flex; gap: 4px; align-items: center;">
+                <div class="k8s-cell-actions">
                   {#if activeResource === "pods"}
-                    <button class="btn btn-ghost" title="Exec Shell" style="padding: 2px 6px; color: var(--accent-green);" onclick={() => handleExec(item)}>
+                    <button class="btn btn-ghost k8s-action-btn" title="Exec Shell" aria-label="Exec Shell" style="color: var(--accent-green);" onclick={() => handleExec(item)}>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
                     </button>
-                    <button class="btn btn-ghost" title="Port Forward" style="padding: 2px 6px; color: var(--accent-purple);" onclick={() => { portForwardModal = item; pfLocalPort = ""; pfRemotePort = ""; }}>
+                    <button class="btn btn-ghost k8s-action-btn" title="Port Forward" aria-label="Port Forward" style="color: var(--accent-purple);" onclick={() => { portForwardModal = item; pfLocalPort = ""; pfRemotePort = ""; }}>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                     </button>
                   {/if}
                   {#if activeResource === "services"}
-                    <button class="btn btn-ghost" title="Port Forward" style="padding: 2px 6px; color: var(--accent-purple);" onclick={() => { portForwardModal = item; const p = item._ports?.[0]?.port; pfRemotePort = p ? String(p) : ""; pfLocalPort = p ? String(p) : ""; }}>
+                    <button class="btn btn-ghost k8s-action-btn" title="Port Forward" aria-label="Port Forward" style="color: var(--accent-purple);" onclick={() => { portForwardModal = item; const p = item._ports?.[0]?.port; pfRemotePort = p ? String(p) : ""; pfLocalPort = p ? String(p) : ""; }}>
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                     </button>
                   {/if}
                   {#if activeResource === "nodes"}
-                    <button class="btn btn-ghost" title={item.schedulable === false ? 'Uncordon' : 'Cordon'} style="padding: 2px 6px; color: var(--accent-yellow); font-size: var(--text-xs);" onclick={() => handleNodeAction(item, item.schedulable === false ? 'uncordon' : 'cordon')}>
+                    <button class="btn btn-ghost k8s-action-btn" title={item.schedulable === false ? 'Uncordon' : 'Cordon'} aria-label={item.schedulable === false ? 'Uncordon' : 'Cordon'} style="color: var(--accent-yellow); font-size: var(--text-xs);" onclick={() => handleNodeAction(item, item.schedulable === false ? 'uncordon' : 'cordon')}>
                       {item.schedulable === false ? "⊕" : "⊘"}
                     </button>
-                    <button class="btn btn-ghost" title="Drain" style="padding: 2px 6px; color: var(--accent-red); font-size: var(--text-xs);" onclick={() => handleNodeAction(item, 'drain')}>
+                    <button class="btn btn-ghost k8s-action-btn" title="Drain" aria-label="Drain" style="color: var(--accent-red); font-size: var(--text-xs);" onclick={() => handleNodeAction(item, 'drain')}>
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v6m0 4v10M4.93 4.93l4.24 4.24m1.66 1.66l4.24 4.24M2 12h6m4 0h10M4.93 19.07l4.24-4.24m1.66-1.66l4.24-4.24"/></svg>
                     </button>
                   {/if}
                   {#if activeInfo?.canRestart}
-                    <button class="btn btn-ghost" style="font-size: var(--text-xs); color: var(--accent-yellow); padding: 2px 6px;" onclick={() => handleRestart(item)} aria-label="Restart Resource" title="Restart Resource">
+                    <button class="btn btn-ghost k8s-action-btn" style="font-size: var(--text-xs); color: var(--accent-yellow);" onclick={() => handleRestart(item)} aria-label="Restart Resource" title="Restart Resource">
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/></svg>
                     </button>
                   {/if}
-                  <button class="btn btn-ghost" style="font-size: var(--text-xs); color: var(--accent-red); padding: 2px 6px;" onclick={() => handleDelete(item)} aria-label="Delete Resource" title="Delete Resource">
+                  <button class="btn btn-ghost k8s-action-btn" style="font-size: var(--text-xs); color: var(--accent-red);" onclick={() => handleDelete(item)} aria-label="Delete Resource" title="Delete Resource">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                   </button>
                 </div>
@@ -951,5 +959,88 @@
   }
   .k8s-nav-item:hover {
     background: var(--bg-card-hover);
+  }
+  .k8s-table-wrap {
+    padding: 0;
+    overflow: auto;
+    max-inline-size: 100%;
+    max-block-size: calc(100dvh - 250px);
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+  }
+  .k8s-table-wrap:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
+  }
+  .k8s-table-grid {
+    display: grid;
+    inline-size: 100%;
+    min-inline-size: min-content;
+  }
+  .k8s-header-cell {
+    text-align: left;
+    padding: 10px 14px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    background: var(--bg-content);
+    border-bottom: 1px solid var(--border-primary);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    white-space: nowrap;
+  }
+  .k8s-header-actions {
+    inset-inline-end: 0;
+    z-index: 4;
+    text-align: end;
+    padding-inline: 12px 16px;
+    box-shadow: -10px 0 12px -10px rgba(0, 0, 0, 0.55);
+  }
+  .k8s-cell {
+    padding: 10px 14px;
+    cursor: pointer;
+    font-size: var(--text-xs);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+    overflow: hidden;
+  }
+  .k8s-cell-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-inline-size: 0;
+  }
+  .k8s-svc-pill {
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: var(--text-xs);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-inline-size: 100%;
+  }
+  .k8s-cell-actions {
+    padding: 8px 16px 8px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 1;
+    background: var(--bg-card);
+    box-shadow: -10px 0 12px -10px rgba(0, 0, 0, 0.55);
+  }
+  .k8s-action-btn {
+    padding: 4px 6px;
+    flex-shrink: 0;
   }
 </style>

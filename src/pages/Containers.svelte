@@ -1011,7 +1011,7 @@
   {/if}
 
   {#if selected.size > 0}
-    <div style="display: flex; align-items: center; gap: 12px; padding: 10px 16px; margin-bottom: 12px; background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.25); border-radius: var(--radius-md);">
+    <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 16px; margin-bottom: 12px; background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.25); border-radius: var(--radius-md);">
       <span style="font-size: var(--text-sm); color: var(--accent-blue); font-weight: 600;">{selected.size} {t('containers.selected', { default: 'selected' })}</span>
       <button class="btn btn-ghost" style="font-size: var(--text-xs);" onclick={() => selectByState('running')}>{t('containers.select_running', { default: 'All running' })}</button>
       <button class="btn btn-ghost" style="font-size: var(--text-xs);" onclick={() => selectByState('stopped')}>{t('containers.select_stopped', { default: 'All stopped' })}</button>
@@ -1025,9 +1025,10 @@
   {/if}
 
   {#if filtered.length > 0}
-    <div class="vtable" use:columnResize style="--cols: 40px var(--col-1, minmax(140px,1.5fr)) var(--col-2, minmax(115px,1fr)) var(--col-3, minmax(135px,175px)) var(--col-4, minmax(85px,0.8fr)) 144px;">
-      <div class="vtable-x">
-      <div class="vtable-header" style="display: grid; grid-template-columns: var(--cols);">
+    <div class="vtable" use:columnResize style="--cols: 40px var(--col-1, minmax(150px, 1.5fr)) var(--col-2, minmax(120px, 1.1fr)) var(--col-3, minmax(135px, 175px)) var(--col-4, minmax(90px, 0.8fr)) minmax(168px, max-content);">
+      <div class="vtable-x" tabindex="0" role="region" aria-label={t('containers.title', { default: 'Containers' })}>
+      <div class="vtable-table">
+      <div class="vtable-header">
         <div class="vtable-header-cell" style="text-align: center;">
           <input type="checkbox" class="checkbox" checked={filtered.length > 0 && selected.size === filtered.length} onchange={toggleAll} />
         </div>
@@ -1035,14 +1036,14 @@
         <div class="vtable-header-cell">{t('containers.image', { default: 'Image' })}</div>
         <div class="vtable-header-cell">{t('containers.status', { default: 'Status' })}</div>
         <div class="vtable-header-cell">{t('containers.ports', { default: 'Ports' })}</div>
-        <div class="vtable-header-cell" style="text-align: right;">{t('containers.actions', { default: 'Actions' })}</div>
+        <div class="vtable-header-cell vtable-header-actions">{t('containers.actions', { default: 'Actions' })}</div>
       </div>
       
       <div class="vtable-scroll">
         {#each renderGroups as group (group.id)}
           {#if grouped && group.id !== FLAT_GROUP}
             {@const collapsed = collapsedGroups.has(group.id)}
-            <div class="vtable-row compose-group-header">
+            <div class="vtable-row vtable-expanded compose-group-header">
               <button
                 class="compose-group-toggle"
                 aria-expanded={!collapsed}
@@ -1078,7 +1079,7 @@
           {@const isRunning = c.State === "running"}
           {@const isPaused = c.Status.toLowerCase().includes("paused")}
           {@const isLoading = actionLoading?.startsWith(c.Id)}
-          <div role="button" tabindex="0" class="vtable-row {selected.has(c.Id) ? 'selected' : ''}" style="display: grid; grid-template-columns: var(--cols); opacity: {isLoading ? 0.6 : 1};" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => selectedContainerId = c.Id}>
+          <div role="button" tabindex="0" class="vtable-row {selected.has(c.Id) ? 'selected' : ''}" style="opacity: {isLoading ? 0.6 : 1};" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => selectedContainerId = c.Id}>
             <div role="button" tabindex="0" class="vtable-cell" style="text-align: center;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <input type="checkbox" class="checkbox" checked={selected.has(c.Id)} onchange={() => toggleSelect(c.Id)} />
             </div>
@@ -1100,8 +1101,8 @@
               </span>
             </div>
             <div class="vtable-cell" style="font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={c.Ports || ""}>{c.Ports || "—"}</div>
-            <div role="button" tabindex="0" class="vtable-cell" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
-              <div class="table-actions" style="justify-content: flex-end;">
+            <div role="button" tabindex="0" class="vtable-cell vtable-cell-actions" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
+              <div class="table-actions" style="justify-content: flex-end; flex-wrap: nowrap;">
                 <!-- One lifecycle button reflecting the state the row is actually
                      in, so the primary move is never ambiguous. -->
                 {#if isPaused}
@@ -1128,6 +1129,7 @@
         {/each}
           {/if}
         {/each}
+      </div>
       </div>
       </div>
     </div>
@@ -1430,6 +1432,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    min-inline-size: 0;
+    overflow: hidden;
     background: none;
     border: none;
     color: inherit;
@@ -1442,6 +1446,7 @@
     display: inline-block;
     transition: transform 120ms ease;
     color: var(--text-muted);
+    flex-shrink: 0;
   }
 
   .compose-group-caret.collapsed {
@@ -1451,16 +1456,21 @@
   .compose-group-name {
     font-weight: 600;
     font-size: var(--text-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .compose-group-count {
     font-size: var(--text-xs);
     color: var(--text-muted);
+    flex-shrink: 0;
   }
 
   .compose-group-actions {
     display: flex;
     gap: 4px;
+    flex-shrink: 0;
   }
 
   @media (prefers-reduced-motion: reduce) {

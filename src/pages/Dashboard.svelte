@@ -494,31 +494,33 @@
           <h3 style="font-size: var(--text-lg); font-weight: 600;">Instances</h3>
           <button class="btn btn-ghost" onclick={() => onNavigate("instances")} style="font-size: var(--text-xs);">View All →</button>
         </div>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Profile</th><th>Status</th><th>Runtime</th><th>Arch</th><th>Resources</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each dashboardState.colimaInstances as inst (inst.name)}
+        <div class="data-table-wrap" tabindex="0" role="region" aria-label="Instances">
+          <table class="data-table">
+            <thead>
               <tr>
-                <td style="font-weight: 500;">{inst.name}</td>
-                <td>
-                  <span class="badge {inst.status === 'Running' ? 'badge-running' : inst.status === 'Starting' ? 'badge-starting' : inst.status === 'Unhealthy' ? 'badge-unhealthy' : 'badge-stopped'}">
-                    <span class="badge-dot" style="animation: none;"></span>
-                    <span>{inst.status}</span>
-                  </span>
-                </td>
-                <td style="color: var(--text-secondary);">{inst.runtime}</td>
-                <td style="color: var(--text-secondary);">{inst.arch}</td>
-                <td style="color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs);">
-                  {inst.cpus || '—'} CPU · {formatBytes(inst.memory)} · {formatBytes(inst.disk)}
-                </td>
+                <th>Profile</th><th>Status</th><th>Runtime</th><th>Arch</th><th>Resources</th>
               </tr>
-            {/each}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {#each dashboardState.colimaInstances as inst (inst.name)}
+                <tr>
+                  <td style="font-weight: 500; white-space: nowrap;">{inst.name}</td>
+                  <td style="white-space: nowrap;">
+                    <span class="badge {inst.status === 'Running' ? 'badge-running' : inst.status === 'Starting' ? 'badge-starting' : inst.status === 'Unhealthy' ? 'badge-unhealthy' : 'badge-stopped'}">
+                      <span class="badge-dot" style="animation: none;"></span>
+                      <span>{inst.status}</span>
+                    </span>
+                  </td>
+                  <td style="color: var(--text-secondary); white-space: nowrap;">{inst.runtime}</td>
+                  <td style="color: var(--text-secondary); white-space: nowrap;">{inst.arch}</td>
+                  <td style="color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap;">
+                    {inst.cpus || '—'} CPU · {formatBytes(inst.memory)} · {formatBytes(inst.disk)}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
       </div>
     {:else}
       <div class="empty-state">

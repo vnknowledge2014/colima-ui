@@ -191,20 +191,20 @@
   {#if loading}
     <div class="loading-screen"><div class="spinner"></div><span>{t('models.loading', { default: 'Loading models...' })}</span></div>
   {:else if models.length > 0}
-    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px;">
+    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px;">
       {#each models as model (model.name)}
         {@const isLoading = actionLoading?.startsWith(model.name)}
-        <div class="card" style="opacity: {isLoading ? 0.6 : 1};">
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
-            <div>
-              <div style="font-weight: 600; font-size: var(--text-base);">{model.name}</div>
+        <div class="card" style="opacity: {isLoading ? 0.6 : 1}; min-width: 0;">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px;">
+            <div style="flex: 1; min-width: 0;">
+              <div style="font-weight: 600; font-size: var(--text-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={model.name}>{model.name}</div>
               <div style="font-size: var(--text-xs); color: var(--text-muted); margin-top: 2px;">
                 {#if model.family}<span>{model.family} · </span>{/if}
                 {#if model.parameters}<span>{model.parameters} · </span>{/if}
                 {model.size}
               </div>
             </div>
-            <div style="display: flex; gap: 4px;">
+            <div style="display: flex; gap: 4px; flex-shrink: 0;">
               <button class="btn btn-ghost btn-icon" title={t('models.serve', { default: 'Serve' })} disabled={!!isLoading} onclick={() => handleServe(model.name)}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
               </button>

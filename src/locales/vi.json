@@ -862,6 +862,8 @@
     "created": "Created",
     "size": "Size",
     "actions": "Actions",
+    "tag_action": "Gắn thẻ image",
+    "remove": "Xóa image",
     "load_failed_title": "Không thể tải danh sách Docker images"
   },
   "activity": {

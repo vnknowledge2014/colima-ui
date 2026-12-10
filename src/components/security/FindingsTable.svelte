@@ -93,7 +93,7 @@
   {:else if shown.length === 0}
     <p class="none">{t("security.none_at_severity", { default: "Nothing at this severity." })}</p>
   {:else}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label={t("security.findings_heading", { default: "Known vulnerabilities" })}>
       <table>
         <thead>
           <tr>
@@ -177,7 +177,15 @@
     width: auto;
   }
   .table-wrap {
-    overflow-x: auto;
+    overflow: auto;
+    max-inline-size: 100%;
+    max-block-size: 480px;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+  }
+  .table-wrap:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
   }
   table {
     width: 100%;
@@ -191,6 +199,10 @@
     font-size: var(--text-xs);
     padding: 6px 10px;
     border-bottom: 1px solid var(--border-primary);
+    background: var(--bg-card);
+    position: sticky;
+    top: 0;
+    z-index: 1;
     white-space: nowrap;
   }
   td {
@@ -200,7 +212,8 @@
   }
   .mono {
     font-family: var(--font-mono, ui-monospace, monospace);
-    word-break: break-all;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .cvss {
     margin-left: 8px;

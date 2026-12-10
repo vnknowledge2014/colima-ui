@@ -10,6 +10,10 @@
   overflow: hidden;
 }
 
+.btn[data-tooltip] {
+  overflow: visible;
+}
+
 .card:hover {
   border-color: var(--border-accent);
   box-shadow: var(--shadow-md);
@@ -34,6 +38,10 @@
   line-height: 1.4;
   position: relative;
   overflow: hidden;
+}
+
+.btn[data-tooltip] {
+  overflow: visible;
 }
 
 .btn:active {
@@ -276,6 +284,18 @@
   background: var(--bg-card-hover);
 }
 
+.data-table-wrap {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  scrollbar-gutter: stable;
+  overscroll-behavior-x: contain;
+}
+
+.data-table-wrap:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
+}
+
 .table-actions {
   display: flex;
   gap: 4px;
@@ -283,17 +303,33 @@
 
 /* ===== Virtual Table ===== */
 .vtable {
-  width: 100%;
+  inline-size: 100%;
   border-radius: var(--radius-lg);
-  overflow: hidden;
+  overflow: clip;
+  container: vtable / inline-size;
 }
 
-/* Horizontal scroll wrapper: header + rows scroll together so columns stay
-   aligned. Vertical scroll (and its height cap) lives here too — the header
-   stays pinned via sticky. */
+/* Single scroll wrapper for both X and Y axes so sticky headers and sticky
+   actions remain locked to the same scrollport without double scrollbars. */
 .vtable-x {
   overflow: auto;
-  max-height: calc(100vh - 260px);
+  max-inline-size: 100%;
+  max-block-size: calc(100dvh - 230px);
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.vtable-x:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
+}
+
+/* Inner full-width grid track wrapper so header + rows share intrinsic width
+   and expand to max-content before triggering horizontal scroll on .vtable-x. */
+.vtable-table {
+  display: block;
+  min-inline-size: min-content;
+  inline-size: 100%;
 }
 
 /* Slim subtle scrollbars so horizontal table overflow remains discoverable. */
@@ -303,35 +339,47 @@
 }
 
 .vtable-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: var(--cols);
   align-items: center;
   position: sticky;
-  top: 0;
-  z-index: 2;
+  inset-block-start: 0;
+  z-index: 5;
   background: var(--bg-content);
   border-bottom: 1px solid var(--border-primary);
 }
 
 .vtable-header-cell {
-  padding: 10px 16px;
+  padding: 10px 14px;
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  flex-shrink: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   position: relative;
   user-select: none;
   -webkit-user-select: none;
 }
 
+.vtable-header-cell:first-child {
+  padding-inline: 8px;
+  text-align: center;
+  overflow: visible;
+  text-overflow: clip;
+}
+
 .vtable-col-resize {
   position: absolute;
   top: 0;
-  right: -2px;
-  width: 5px;
+  right: 0;
+  width: 6px;
   height: 100%;
   cursor: col-resize;
+  touch-action: none;
   z-index: 3;
 }
 
@@ -346,8 +394,10 @@
 }
 
 .vtable-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: var(--cols);
   align-items: center;
+  background: var(--bg-content);
   border-bottom: 1px solid var(--border-subtle);
   transition: background var(--transition-fast);
   cursor: pointer;
@@ -358,8 +408,8 @@
 }
 
 .vtable-row.selected {
-  background: var(--surface-selected);
-  border-left: 2px solid var(--accent-blue);
+  background: linear-gradient(var(--surface-selected), var(--surface-selected)), var(--bg-content);
+  box-shadow: inset 2px 0 0 var(--accent-blue);
 }
 
 /* Card list used by the resource pages that are not tabular (volumes, networks,
@@ -481,11 +531,10 @@
 }
 
 .vtable-cell {
-  padding: 12px 16px;
+  padding: 10px 14px;
   font-size: var(--text-sm);
   color: var(--text-primary);
-  flex-shrink: 0;
-  min-width: 0;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -496,15 +545,64 @@
 .vtable-cell:first-child {
   overflow: visible;
   text-overflow: clip;
-  padding: 12px 8px;
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.vtable-header-actions {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 6;
+  background: var(--bg-content);
+  text-align: end;
+  padding-inline: 12px 16px;
+  overflow: visible;
+  text-overflow: clip;
+  box-shadow: -10px 0 12px -10px rgba(0, 0, 0, 0.55);
+}
+
+.vtable-cell-actions {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 2;
+  background: var(--bg-content);
+  overflow: visible;
+  text-overflow: clip;
+  padding-inline: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  box-shadow: -10px 0 12px -10px rgba(0, 0, 0, 0.55);
+}
+
+.vtable-row:hover .vtable-cell-actions,
+.vtable-row:focus-within .vtable-cell-actions {
+  z-index: 4;
+}
+
+.vtable-row:hover .vtable-cell-actions {
+  background: var(--bg-card-hover);
+}
+
+.vtable-row.selected .vtable-cell-actions {
+  background: linear-gradient(var(--surface-selected), var(--surface-selected)), var(--bg-content);
+}
+
+.vtable-expanded {
+  position: sticky;
+  inset-inline-start: 0;
+  max-inline-size: 100cqi;
 }
 
 /* Action buttons in a row keep their intrinsic width: flex items shrink below
    their content by default, which clips the labels inside a fixed-width cell. */
 .vtable-actions {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .vtable-actions > * {
@@ -640,6 +738,8 @@
   border-radius: var(--radius-sm);
   background: var(--bg-card);
   border: 1px solid var(--border-primary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
   font-size: var(--text-xs);
   white-space: nowrap;
   max-width: 340px;
@@ -650,8 +750,27 @@
   z-index: 50;
 }
 
-[data-tooltip]:hover::after {
+[data-tooltip]:is(:hover, :focus-visible)::after {
   opacity: 1;
+}
+
+[data-tooltip]:not(:hover):not(:focus-visible)::after {
+  display: none;
+}
+
+/* Prevent right-edge action tooltips from clipping or expanding scrollWidth past the table. */
+.vtable-actions > [data-tooltip]::after,
+.table-actions > [data-tooltip]::after,
+.row-actions > [data-tooltip]::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+/* Keep the first row's tooltip clear of the sticky header row above it. */
+.vtable-scroll > .vtable-row:first-child [data-tooltip]::after {
+  bottom: auto;
+  top: calc(100% + 6px);
 }
 
 /* ===== Beautiful Metric Cards ===== */
@@ -850,8 +969,7 @@
 /* ---- moved out of index.css during the stylesheet consolidation ---- */
 
 .vtable-scroll {
-  overflow-y: auto;
-  max-height: calc(100vh - 260px);
+  display: block;
 }
 
 @keyframes ai-badge-pop {

@@ -305,7 +305,7 @@
   <HealSuggestionBanner onOpenSettings={() => openSettingsSection("self-healing")} />
 
   {#if tab === "live"}
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label={t("activity.tab_live", { default: "Live" })}>
     <ResourceTable
       rows={visibleRows}
       {history}
@@ -517,7 +517,14 @@
   .table-wrap {
     flex: 1;
     min-height: 0;
+    min-width: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
+  }
+
+  .table-wrap:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
   }
 
   .processes {

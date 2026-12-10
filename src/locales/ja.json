@@ -862,6 +862,8 @@
     "created": "Created",
     "size": "Size",
     "actions": "Actions",
+    "tag_action": "イメージにタグ付け",
+    "remove": "イメージを削除",
     "load_failed_title": "Docker イメージを読み込めませんでした"
   },
   "activity": {

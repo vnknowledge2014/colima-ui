@@ -862,6 +862,8 @@
     "created": "Created",
     "size": "Size",
     "actions": "Actions",
+    "tag_action": "标记镜像",
+    "remove": "删除镜像",
     "load_failed_title": "无法加载 Docker 镜像"
   },
   "activity": {

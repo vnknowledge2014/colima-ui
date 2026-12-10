@@ -289,7 +289,7 @@
   {#if showPull}
     <div class="card" style="margin-bottom: 16px; padding: 16px;">
       <h3 style="margin: 0 0 12px; font-size: var(--text-base);">{t('images.pull_title', { default: 'Pull Docker Image' })}</h3>
-      <div style="display: flex; gap: 12px; align-items: flex-end;">
+      <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
         <div style="flex: 1;">
           <label for="pullImageName" style="display: block; font-size: var(--text-sm); color: var(--text-secondary); margin-bottom: 4px;">{t('images.name', { default: 'Image name' })}</label>
           <input id="pullImageName" class="input" bind:value={pullName} placeholder="nginx:latest, ubuntu:22.04, docker.io/library/redis..." style="width: 100%;" onkeydown={(e) => e.key === 'Enter' && handlePull()} autofocus />
@@ -301,7 +301,7 @@
   {/if}
 
   {#if selected.size > 0}
-    <div style="display: flex; align-items: center; gap: 12px; padding: 10px 16px; margin-bottom: 12px; background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.25); border-radius: var(--radius-md);">
+    <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 16px; margin-bottom: 12px; background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.25); border-radius: var(--radius-md);">
       <span style="font-size: var(--text-sm); color: var(--accent-blue); font-weight: 600;">{selected.size} {t('images.selected', { default: 'selected' })}</span>
       <div style="flex: 1;"></div>
       <button class="btn btn-ghost" style="font-size: var(--text-xs); color: var(--accent-red);" onclick={handleBatchRemove} disabled={batchLoading}>{batchLoading ? t('images.removing', { default: 'Removing...' }) : t('images.remove_selected', { default: 'Remove Selected' })}</button>
@@ -310,9 +310,10 @@
   {/if}
 
   {#if filteredImages.length > 0}
-    <div class="vtable" use:columnResize style="--cols: 40px var(--col-1, minmax(140px,1.5fr)) var(--col-2, 88px) var(--col-3, 108px) var(--col-4, minmax(96px,0.8fr)) var(--col-5, 92px) 220px;">
-      <div class="vtable-x">
-      <div class="vtable-header" style="display: grid; grid-template-columns: var(--cols);">
+    <div class="vtable" use:columnResize style="--cols: 40px var(--col-1, minmax(180px, 1.85fr)) var(--col-2, minmax(162px, 1.15fr)) var(--col-3, 124px) var(--col-4, minmax(98px, 114px)) var(--col-5, 92px) minmax(168px, max-content);">
+      <div class="vtable-x" tabindex="0" role="region" aria-label={t('images.title', { default: 'Images' })}>
+      <div class="vtable-table">
+      <div class="vtable-header">
         <div class="vtable-header-cell" style="text-align: center;">
           <input type="checkbox" class="checkbox" checked={filteredImages.length > 0 && selected.size === filteredImages.length} onchange={toggleAll} />
         </div>
@@ -320,42 +321,65 @@
         <div class="vtable-header-cell">{t('images.tag', { default: 'Tag' })}</div>
         <div class="vtable-header-cell">{t('images.id', { default: 'Image ID' })}</div>
         <div class="vtable-header-cell">{t('images.created', { default: 'Created' })}</div>
-        <div class="vtable-header-cell">{t('images.size', { default: 'Size' })}</div>
-        <div class="vtable-header-cell">{t('images.actions', { default: 'Actions' })}</div>
+        <div class="vtable-header-cell" style="text-align: right;">{t('images.size', { default: 'Size' })}</div>
+        <div class="vtable-header-cell vtable-header-actions">{t('images.actions', { default: 'Actions' })}</div>
       </div>
       
       <div class="vtable-scroll">
         {#each filteredImages as img (img.Id)}
           <!-- Clicking the row is the quick path to the same inspect output the
                menu opens, so reading an image costs one click. -->
-          <div role="button" tabindex="0" class="vtable-row {selected.has(img.Id) ? 'selected' : ''}" style="display: grid; grid-template-columns: var(--cols); cursor: pointer;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => handleInspect(img.Id)}>
+          <div role="button" tabindex="0" class="vtable-row {selected.has(img.Id) ? 'selected' : ''}" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => handleInspect(img.Id)}>
             <div role="button" tabindex="0" class="vtable-cell" style="text-align: center;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <input type="checkbox" class="checkbox" checked={selected.has(img.Id)} onchange={() => toggleSelect(img.Id)} />
             </div>
-            <div class="vtable-cell" style="font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={img.Repository}>{img.Repository}</div>
+            <div class="vtable-cell" style="font-weight: 500;" title={img.Repository}>{img.Repository}</div>
             <div class="vtable-cell">
-              <span style="padding: 2px 8px; border-radius: var(--radius-sm); background: {img.Tag === 'latest' ? 'rgba(63,185,80,0.1)' : 'rgba(88,166,255,0.1)'}; color: {img.Tag === 'latest' ? 'var(--accent-green)' : 'var(--accent-blue)'}; font-size: var(--text-xs); font-weight: 500;">{img.Tag}</span>
+              <span class="image-tag-pill" class:image-tag-latest={img.Tag === 'latest'} title={img.Tag}>{img.Tag}</span>
             </div>
             <div class="vtable-cell" style="font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted);" title={img.Id}>{truncateId(img.Id)}</div>
             <div class="vtable-cell" style="color: var(--text-secondary); font-size: var(--text-sm);" title={img.CreatedAt}>{formatTimestamp(img.CreatedAt)}</div>
-            <div class="vtable-cell" style="font-family: var(--font-mono); font-size: var(--text-sm); font-variant-numeric: tabular-nums;" title={img.Size}>{formatSize(img.Size)}</div>
-            <div role="button" tabindex="0" class="vtable-cell" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
+            <div class="vtable-cell" style="font-family: var(--font-mono); font-size: var(--text-sm); text-align: right;" title={img.Size}>{formatSize(img.Size)}</div>
+            <div role="button" tabindex="0" class="vtable-cell vtable-cell-actions" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <div class="vtable-actions">
                 <!-- The graph keys image nodes by the reference a container
                      reports, which is repository:tag rather than the image id. -->
-                <button class="btn btn-ghost" style="font-size: var(--text-xs); padding: 2px 8px;" onclick={() => viewInTopology("image", `${img.Repository}:${img.Tag}`)} title={t('common.view_in_topology', { default: 'View in topology' })}>{t('common.topology', { default: 'Topology' })}</button>
-                <button class="btn btn-ghost" style="font-size: var(--text-xs); padding: 2px 8px;" onclick={() => handleInspect(img.Id)}>{inspecting === img.Id ? 'Hide' : 'Inspect'}</button>
-                <button class="btn btn-ghost" style="font-size: var(--text-xs); padding: 2px 8px;" onclick={() => { showTag = showTag === img.Id ? null : img.Id; tagTarget = ''; }}>Tag</button>
-                <button class="btn btn-ghost" style="font-size: var(--text-xs); padding: 2px 8px; color: var(--accent-red);" onclick={() => handleRemove(img.Id, `${img.Repository}:${img.Tag}`)} disabled={actionLoading === img.Id}>{actionLoading === img.Id ? '...' : 'Remove'}</button>
+                <button
+                  class="btn btn-ghost btn-icon"
+                  data-tooltip={t("common.view_in_topology", { default: "View in topology" })}
+                  aria-label="{t("common.view_in_topology", { default: "View in topology" })} {img.Repository}:{img.Tag}"
+                  onclick={() => viewInTopology("image", `${img.Repository}:${img.Tag}`)}
+                >{@html Icons.Topology}</button>
+                <button
+                  class="btn btn-ghost btn-icon"
+                  class:active-action={inspecting === img.Id}
+                  data-tooltip={inspecting === img.Id ? t("common.hide_details", { default: "Hide details" }) : t("common.inspect", { default: "Inspect" })}
+                  aria-label="{inspecting === img.Id ? t("common.hide_details", { default: "Hide details" }) : t("common.inspect", { default: "Inspect" })} {img.Repository}:{img.Tag}"
+                  onclick={() => handleInspect(img.Id)}
+                >{@html Icons.Search}</button>
+                <button
+                  class="btn btn-ghost btn-icon"
+                  class:active-action={showTag === img.Id}
+                  data-tooltip={t("images.tag_action", { default: "Tag image" })}
+                  aria-label="{t("images.tag_action", { default: "Tag image" })} {img.Repository}:{img.Tag}"
+                  onclick={() => { showTag = showTag === img.Id ? null : img.Id; tagTarget = ''; }}
+                >{@html Icons.Tag}</button>
+                <button
+                  class="btn btn-ghost btn-icon danger-action"
+                  data-tooltip={t("images.remove", { default: "Remove image" })}
+                  aria-label="{t("images.remove", { default: "Remove image" })} {img.Repository}:{img.Tag}"
+                  onclick={() => handleRemove(img.Id, `${img.Repository}:${img.Tag}`)}
+                  disabled={actionLoading === img.Id}
+                >{@html Icons.Trash}</button>
               </div>
             </div>
           </div>
           
           {#if showTag === img.Id}
-            <div style="padding: 8px 16px; background: var(--bg-secondary); border-bottom: 1px solid var(--border-subtle);">
-              <div style="display: flex; gap: 8px; align-items: center;">
+            <div class="vtable-expanded" style="padding: 8px 16px; background: var(--bg-secondary); border-bottom: 1px solid var(--border-subtle);">
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                 <span style="font-size: var(--text-sm); color: var(--text-secondary);">Tag {img.Repository}:{img.Tag} as:</span>
-                <input class="input" bind:value={tagTarget} placeholder="myrepo/myimage:v1.0" style="flex: 1;" onkeydown={(e) => e.key === 'Enter' && handleTag(`${img.Repository}:${img.Tag}`)} autofocus />
+                <input class="input" bind:value={tagTarget} placeholder="myrepo/myimage:v1.0" style="flex: 1; min-width: 180px;" onkeydown={(e) => e.key === 'Enter' && handleTag(`${img.Repository}:${img.Tag}`)} autofocus />
                 <button class="btn btn-primary" onclick={() => handleTag(`${img.Repository}:${img.Tag}`)} disabled={actionLoading === 'tag' || !tagTarget.trim()} style="font-size: var(--text-sm);">{actionLoading === 'tag' ? '...' : 'Tag'}</button>
                 <button class="btn btn-ghost" onclick={() => showTag = null} style="font-size: var(--text-sm);">Cancel</button>
               </div>
@@ -363,9 +387,10 @@
           {/if}
           
           {#if inspecting === img.Id}
-            <pre style="margin: 0; padding: 12px 16px; background: var(--bg-app); font-size: var(--text-xs); overflow: auto; max-height: 300px; color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle);">{inspectData}</pre>
+            <pre class="vtable-expanded" style="margin: 0; padding: 12px 16px; background: var(--bg-app); font-size: var(--text-xs); overflow: auto; max-height: 300px; color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle);">{inspectData}</pre>
           {/if}
         {/each}
+      </div>
       </div>
       </div>
     </div>
@@ -412,3 +437,35 @@
     }}
   />
 {/if}
+
+<style>
+  .image-tag-pill {
+    display: inline-block;
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    background: rgba(88, 166, 255, 0.1);
+    color: var(--accent-blue);
+    font-size: var(--text-xs);
+    font-weight: 500;
+  }
+
+  .image-tag-latest {
+    background: rgba(63, 185, 80, 0.1);
+    color: var(--accent-green);
+  }
+
+  .active-action {
+    color: var(--accent-blue);
+    border-color: var(--border-accent);
+    background: var(--surface-selected);
+  }
+
+  .danger-action {
+    color: var(--accent-red);
+  }
+</style>

@@ -150,7 +150,7 @@
           <span class="ts">{when(item.ts)}</span>
           <span class="what">
             <strong>{item.verb}</strong>
-            <span class="target">{item.targetName || item.target || item.targetKind}</span>
+            <span class="target" title={item.targetName || item.target || item.targetKind}>{item.targetName || item.target || item.targetKind}</span>
             {#if item.actor === "app"}
               <!-- The distinction the whole `actor` column exists for: knowing
                    whether you did this or the app did. -->
@@ -162,7 +162,11 @@
               </span>
             {/if}
           </span>
-          <span class="detail" style="color: {outcomeColor(item)};">
+          <span
+            class="detail"
+            style="color: {outcomeColor(item)};"
+            title={(item.outcome !== "ok" ? `${item.outcome} — ` : "") + item.detail}
+          >
             {item.outcome !== "ok" ? `${item.outcome} — ` : ""}{item.detail}
           </span>
           <span class="dur">{duration(item.durationMs)}</span>
@@ -204,9 +208,9 @@
   }
   .rows li {
     display: grid;
-    /* The time column is fixed so rows line up; the detail takes what is left
-       and truncates rather than pushing the page sideways. */
-    grid-template-columns: 160px minmax(180px, auto) 1fr 50px;
+    /* The time column is fixed so rows line up; target and detail share
+       bounded tracks with min-width: 0 so duration never gets pushed off. */
+    grid-template-columns: 152px minmax(160px, 1.2fr) minmax(0, 1.5fr) minmax(52px, auto);
     gap: 10px;
     align-items: baseline;
     padding: 6px 0;
@@ -222,12 +226,28 @@
     font-family: var(--font-mono);
     white-space: nowrap;
   }
+  .what {
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow: hidden;
+  }
+  .what strong {
+    flex-shrink: 0;
+  }
   .target {
     color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: var(--text-xs);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .detail {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -237,9 +257,11 @@
     color: var(--text-muted);
     font-size: var(--text-xs);
     text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .badge {
-    margin-left: 6px;
+    flex-shrink: 0;
     padding: 1px 6px;
     border-radius: 999px;
     font-size: var(--text-xs);
@@ -251,6 +273,21 @@
     .rows li {
       grid-template-columns: 1fr;
       gap: 2px;
+    }
+    .dur {
+      text-align: left;
+    }
+    .detail {
+      white-space: normal;
+    }
+  }
+  @container main-pane (inline-size < 720px) {
+    .rows li {
+      grid-template-columns: 1fr;
+      gap: 2px;
+    }
+    .dur {
+      text-align: left;
     }
     .detail {
       white-space: normal;

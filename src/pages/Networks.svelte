@@ -296,9 +296,9 @@
               {:else}
                 <input type="checkbox" class="checkbox" checked={selected.has(net.Id)} onchange={() => toggleSelect(net.Id)} onclick={(e) => e.stopPropagation()} />
               {/if}
-              <div style="min-width: 0;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                  <span style="font-weight: 600; font-size: var(--text-base);">{net.Name}</span>
+              <div style="flex: 1; min-width: 0;">
+                <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                  <span style="font-weight: 600; font-size: var(--text-base); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={net.Name}>{net.Name}</span>
                   {#if isSystemNetwork(net.Name)}
                     <span style="font-size: var(--text-xs); padding: 2px 6px; border-radius: 4px; background: rgba(139,148,158,0.2); color: var(--text-muted); flex-shrink: 0;">system</span>
                   {/if}

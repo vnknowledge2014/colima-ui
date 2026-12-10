@@ -335,8 +335,8 @@
             >
               <span class="at">{when(event.tsMs)}</span>
               <span class="pri">{event.priority}</span>
-              <span class="who">{event.containerLabel ?? t("falco.host", { default: "host" })}</span>
-              <span class="rule">{event.rule}</span>
+              <span class="who" title={event.containerLabel ?? t("falco.host", { default: "host" })}>{event.containerLabel ?? t("falco.host", { default: "host" })}</span>
+              <span class="rule" title={event.rule}>{event.rule}</span>
             </button>
             {#if selected?.id === event.id}
               <!-- Falco's own composed output line, which is what the rule
@@ -489,7 +489,7 @@
 
   .event {
     display: grid;
-    grid-template-columns: 76px 78px 150px 1fr;
+    grid-template-columns: 76px 78px minmax(100px, 160px) minmax(0, 1fr);
     gap: 10px;
     width: 100%;
     text-align: left;
@@ -528,10 +528,16 @@
     color: var(--warning, #d08770);
   }
 
-  .who {
-    font-family: var(--font-mono, monospace);
+  .who,
+  .rule {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .who {
+    font-family: var(--font-mono, monospace);
   }
 
   .detail {

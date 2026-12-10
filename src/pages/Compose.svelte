@@ -188,8 +188,8 @@
           {@const hasRunning = running > 0}
           <div role="button" tabindex="0" class="resource-card" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => openProject(p)} style="cursor: pointer; opacity: {isLoading ? 0.6 : 1};">
             <div class="resource-card-body">
-              <div style="min-width: 0;">
-                <div style="display: flex; align-items: center; gap: 8px;">
+              <div style="flex: 1; min-width: 0;">
+                <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
                   <span class="compose-project-icon" style="color: {hasRunning ? 'var(--accent-blue)' : 'var(--text-muted)'};">{@html Icons.Container}</span>
                   <span class="resource-card-title">{p.Name}</span>
                   <span class="badge badge-{hasRunning ? 'running' : 'stopped'}">

@@ -282,10 +282,10 @@
               : 1}; transition: all 200ms;"
           >
             <div
-              style="display: flex; justify-content: space-between; align-items: center;"
+              style="display: flex; justify-content: space-between; align-items: center; gap: 12px;"
             >
-              <div>
-                <div style="display: flex; align-items: center; gap: 8px;">
+              <div style="flex: 1; min-width: 0;">
+                <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
                   <svg
                     width="18"
                     height="18"
@@ -295,6 +295,7 @@
                       ? "var(--accent-green)"
                       : "var(--text-muted)"}
                     stroke-width="2"
+                    style="flex-shrink: 0;"
                   >
                     <rect x="2" y="3" width="20" height="14" rx="2" /><line
                       x1="8"
@@ -303,13 +304,13 @@
                       y2="21"
                     /><line x1="12" y1="17" x2="12" y2="21" />
                   </svg>
-                  <span style="font-weight: 600; font-size: var(--text-md);"
+                  <span style="font-weight: 600; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={vm.name}
                     >{vm.name}</span
                   >
                   <span
                     style="color: {statusColor(
                       vm.status,
-                    )}; font-weight: 500; font-size: var(--text-xs);"
+                    )}; font-weight: 500; font-size: var(--text-xs); flex-shrink: 0;"
                   >
                     <svg
                       width="8"
@@ -323,7 +324,7 @@
                   </span>
                 </div>
                 <div
-                  style="display: flex; gap: 16px; margin-top: 4px; font-size: var(--text-xs); color: var(--text-muted); font-family: var(--font-mono);"
+                  style="display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 4px; font-size: var(--text-xs); color: var(--text-muted); font-family: var(--font-mono);"
                 >
                   <span>{vm.arch}</span>
                   <span>{vm.cpus} CPU</span>
@@ -332,7 +333,7 @@
                 </div>
               </div>
               <div
-                style="display: flex; gap: 6px;"
+                style="display: flex; gap: 6px; flex-shrink: 0;"
                 onclick={(e) => e.stopPropagation()}
               >
                 {#if isRunning}
