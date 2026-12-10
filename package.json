@@ -2,7 +2,7 @@
   "name": "colima-ui",
   "private": true,
   "license": "MIT",
-  "version": "0.3.3",
+  "version": "0.3.13",
   "type": "module",
   "engines": {
     "node": ">=22.22.2"
@@ -14,6 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e:web": "playwright test",
+    "test:e2e:app": "node scripts/ci/smoke-desktop-app.mjs",
     "lint": "eslint . --max-warnings=0",
     "lint:fix": "eslint . --fix --max-warnings=0",
     "lint:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings",
@@ -39,6 +41,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tauri-apps/cli": "^2",
     "@testing-library/dom": "^10.4.2",

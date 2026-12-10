@@ -16,7 +16,7 @@
   import { confirm } from "../../store/confirm.svelte";
   import Icon from "../Icon.svelte";
   import { t } from "../../lib/i18n.svelte";
-  import { setAppSetting, getAppSetting, settingsState } from "../../lib/settingsStore.svelte";
+  import { appState, setAppSetting, getAppSetting, settingsState } from "../../lib/settingsStore.svelte";
   import { normalizeError } from "../../lib/errors";
   import SettingsSection from "./SettingsSection.svelte";
   import ModelPicker from "./ModelPicker.svelte";
@@ -143,6 +143,22 @@
       target?.scrollIntoView({ behavior: "smooth", block: "center" });
       apiKeyInput?.focus();
     });
+  });
+
+  // Re-hydrate once initial DB settings finish loading if the panel mounted first.
+  let prevSettingsLoaded = appState.isSettingsLoaded;
+  $effect(() => {
+    const loaded = appState.isSettingsLoaded;
+    if (loaded && !prevSettingsLoaded) {
+      prevSettingsLoaded = true;
+      const prov = getAppSetting("ai_provider", DEFAULT_PROVIDER);
+      aiProvider = prov;
+      aiModel = getProviderField(prov, "model");
+      const storedKey = getProviderField(prov, "api_key");
+      keyStoredViaSentinel = isSecretSentinel(storedKey);
+      aiApiKey = keyStoredViaSentinel ? "" : storedKey;
+      aiEndpoint = getProviderField(prov, "endpoint");
+    }
   });
 
   // Persist non-secret AI settings automatically; API keys persist on blur or

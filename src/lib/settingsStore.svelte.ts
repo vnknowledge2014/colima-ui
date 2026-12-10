@@ -34,7 +34,19 @@ export async function loadAllSettings() {
     }
 
     Object.assign(settingsState, backendSettings);
-    
+
+    // Mirror active provider's scoped fields into the flat keys if an older DB left flat keys blank.
+    const activeProv = settingsState["ai_provider"];
+    if (activeProv) {
+      for (const field of ["model", "api_key", "endpoint"] as const) {
+        const flatKey = `ai_${field}`;
+        const scopedVal = settingsState[`${flatKey}.${activeProv}`];
+        if (!settingsState[flatKey] && scopedVal) {
+          settingsState[flatKey] = scopedVal;
+        }
+      }
+    }
+
     // Set language from settings, fallback to en
     const lang = backendSettings["app.language"] || "en";
     setLanguage(lang);

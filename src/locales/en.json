@@ -1567,7 +1567,7 @@
       "search_results": "{count} hit(s) (~{tokens} tokens)",
       "use_skeleton": "Load Query",
       "metagraph_label": "MetaGraph Branches",
-      "metagraph_summary": "Gen #{gen} · {groups} branches · ~{tokens} tokens",
+      "metagraph_summary": "Gen #{gen} · {branches} branches · {ops} ops · ~{tokens} tokens",
       "presets_label": "Presets",
       "preset_metagraph": "MetaGraph",
       "preset_traverse": "Live Containers",

@@ -752,3 +752,193 @@ async fn start_instance_deserializes_integer_start_config_through_protobuf_wire(
         "expected profile validation error rather than input deserialization error: {joined}"
     );
 }
+
+#[tokio::test]
+async fn metagraph_reports_all_7_branches_and_255_operations() {
+    let dir = TestDir::new("metagraph-255");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    let res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"{
+                __metaGraph {
+                    generation
+                    groupCount
+                    tokensEstimate
+                    branches { id operationCount readOnlyCount mutatingCount }
+                }
+            }"#
+            .to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+
+    assert!(res.errors.is_empty(), "__metaGraph errors: {:?}", res.errors);
+    let mg = &res.data.expect("__metaGraph data")["__metaGraph"];
+    let branches = mg["branches"].as_array().expect("branches array");
+    assert_eq!(branches.len(), 7, "expected 7 branches in __metaGraph");
+
+    let total_ops: u64 = branches
+        .iter()
+        .map(|b| b["operationCount"].as_u64().expect("operationCount"))
+        .sum();
+    assert_eq!(
+        total_ops, 255,
+        "sum of branch operationCounts must equal 255 (status={:?})",
+        gw.status_summary()
+    );
+    assert_eq!(gw.status_summary().operation_count as u64, total_ops);
+}
+
+#[tokio::test]
+async fn explain_plans_domain_query_and_identifies_builtin_metagraph() {
+    let dir = TestDir::new("explain-contract");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    // 1. Domain query produces an execution plan touching `docker` with zero warnings.
+    let domain_vars = serde_json::Map::from_iter([
+        (
+            "doc".to_owned(),
+            json!("query LiveContainersSnapshot { containers(input: { all: true }) { ok data } }"),
+        ),
+        ("vars".to_owned(), json!({})),
+    ]);
+    let domain_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query GapExplain($doc: String!, $vars: JSON) {
+                gap {
+                    explain(document: $doc, variables: $vars) {
+                        plan
+                        branchesTouched
+                        estimatedCost
+                        pushdowns
+                        warnings
+                    }
+                }
+            }"#
+            .to_owned(),
+            variables: domain_vars,
+            operation_name: Some("GapExplain".to_owned()),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        domain_res.errors.is_empty(),
+        "domain gap.explain errors: {:?}",
+        domain_res.errors
+    );
+    let explain = &domain_res.data.expect("explain data")["gap"]["explain"];
+    let touched = explain["branchesTouched"]
+        .as_array()
+        .expect("branchesTouched array");
+    assert!(
+        touched.iter().any(|b| b.as_str() == Some("docker")),
+        "expected docker in branchesTouched: {explain}"
+    );
+    assert!(
+        explain["estimatedCost"].as_u64().unwrap_or(0) >= 1,
+        "expected estimatedCost >= 1: {explain}"
+    );
+
+    // 2. Built-in `__metaGraph` returns explicit GAP_UNSUPPORTED_FEATURE message matched by gapApi.explain.
+    let builtin_vars = serde_json::Map::from_iter([
+        (
+            "doc".to_owned(),
+            json!("query MetaGraphSummary { __metaGraph { generation groupCount } }"),
+        ),
+        ("vars".to_owned(), json!({})),
+    ]);
+    let builtin_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query GapExplain($doc: String!, $vars: JSON) {
+                gap {
+                    explain(document: $doc, variables: $vars) {
+                        branchesTouched
+                    }
+                }
+            }"#
+            .to_owned(),
+            variables: builtin_vars,
+            operation_name: Some("GapExplain".to_owned()),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        !builtin_res.errors.is_empty(),
+        "expected built-in discovery notice error on __metaGraph explain"
+    );
+    assert!(
+        builtin_res.errors[0]
+            .message
+            .contains("is not planned as a branch Fetch"),
+        "unexpected explain error message: {}",
+        builtin_res.errors[0].message
+    );
+}
+
+#[tokio::test]
+async fn execute_with_receipt_emits_v126_cost_generation_and_verified_vc() {
+    let dir = TestDir::new("v126-receipt");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    let res = gw
+        .execute_local(GapExecuteRequest {
+            query: "query { gapStatus { ok data } }".to_owned(),
+            include_receipt: true,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+
+    assert!(res.errors.is_empty(), "execute errors: {:?}", res.errors);
+    let ext = res.extensions.expect("extensions must be populated");
+    assert!(
+        ext["gap"]["cost"]["actual"].as_u64().is_some(),
+        "expected extensions.gap.cost.actual: {ext}"
+    );
+    assert!(
+        ext["gap"]["cost"]["planned"].as_u64().is_some(),
+        "expected extensions.gap.cost.planned: {ext}"
+    );
+    assert!(
+        ext["gap"]["generation"].as_u64().unwrap_or(0) >= 1,
+        "expected extensions.gap.generation >= 1: {ext}"
+    );
+
+    let receipt = ext["executionReceipt"].clone();
+    assert!(receipt.is_object(), "expected executionReceipt object: {ext}");
+    let raw_receipt = serde_json::to_string(&receipt).expect("serialize executionReceipt");
+    let report = gw.receipts.verify_receipt_json(&raw_receipt, true, None);
+    assert!(report.valid, "executionReceipt must verify offline: {report:?}");
+    assert_eq!(report.pqc_valid, Some(true));
+}
+
+#[tokio::test]
+async fn http_web_graphql_contract_routes_queries_across_branches() {
+    let dir = TestDir::new("http-branches");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let app = build_router_with_gateway(gw).await;
+
+    for (op_name, query) in [
+        ("gapStatus", "query { gapStatus { ok data } }"),
+        ("tlsTrustStatus", "query { tlsTrustStatus { ok data } }"),
+        ("instances", "query { instances { ok data } }"),
+        ("aiConversations", "query { aiConversations { ok data } }"),
+        ("securityRulePack", "query { securityRulePack { ok data } }"),
+        ("localDomainsStatus", "query { localDomainsStatus { ok data } }"),
+    ] {
+        let (st, resp) = post_graphql_http(&app, "agent-tok", &json!({ "query": query })).await;
+        assert_eq!(st, StatusCode::OK, "HTTP status for {op_name}");
+        assert!(
+            resp["errors"].as_array().is_none_or(Vec::is_empty),
+            "GraphQL errors for {op_name}: {resp}"
+        );
+        assert_eq!(
+            resp["data"][op_name]["ok"], true,
+            "expected ok=true for {op_name}: {resp}"
+        );
+        assert!(
+            resp["extensions"]["gap"]["cost"]["actual"].is_number(),
+            "expected extensions.gap.cost.actual for {op_name}: {resp}"
+        );
+    }
+}

@@ -36,6 +36,17 @@ async fn read_response_text_bounded(
 const SEARXNG_USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36";
 
+fn is_loopback_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let clean = host.trim_matches(|c| c == '[' || c == ']');
+    clean.eq_ignore_ascii_case("localhost") || clean == "127.0.0.1" || clean == "::1"
+}
+
 fn build_searxng_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
     crate::tls_roots::client_builder()
         .timeout(std::time::Duration::from_secs(timeout_secs))
@@ -46,6 +57,17 @@ fn build_searxng_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("Cannot build HTTP client: {e}"))
 }
 
+fn build_searxng_client_no_proxy(timeout_secs: u64) -> Result<reqwest::Client, String> {
+    crate::tls_roots::client_builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .redirect(safe_redirect_policy())
+        .cookie_store(true)
+        .user_agent(SEARXNG_USER_AGENT)
+        .build()
+        .map_err(|e| format!("Cannot build loopback HTTP client: {e}"))
+}
+
 // Shared HTTP client — maintains connection pooling, cookies, and SSRF-safe redirect checks.
 fn http_client() -> reqwest::Client {
     use std::sync::OnceLock;
@@ -53,6 +75,17 @@ fn http_client() -> reqwest::Client {
     CLIENT
         .get_or_init(|| {
             build_searxng_client(30).expect("SearXNG HTTP client configuration must be valid")
+        })
+        .clone()
+}
+
+fn loopback_http_client() -> reqwest::Client {
+    use std::sync::OnceLock;
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            build_searxng_client_no_proxy(30)
+                .expect("SearXNG loopback HTTP client configuration must be valid")
         })
         .clone()
 }
@@ -89,13 +122,8 @@ pub async fn searxng_search(     query: String,     instances: Option<Vec<String
         });
     let max_results = max_results.unwrap_or(8).clamp(1, 50);
 
-    // Use shared client (session) with SSRF-safe redirect policy
-    let client = if let Some(secs) = timeout_secs {
-        let clamped_secs = secs.clamp(1, 30);
-        build_searxng_client(clamped_secs)?
-    } else {
-        http_client() // shared session with cookies
-    };
+    // Use shared client (session) with SSRF-safe redirect policy and proxy bypass on loopback.
+    let timeout_clamped = timeout_secs.map(|s| s.clamp(1, 30));
 
     let mut last_error = String::from("No SearXNG instances configured");
 
@@ -113,7 +141,14 @@ pub async fn searxng_search(     query: String,     instances: Option<Vec<String
             format!("{}?q={}&format=json&categories=general", base, urlencoding(&query))
         };
 
-        match client.get(&url).send().await {
+        let instance_client = match (timeout_clamped, is_loopback_url(&url)) {
+            (Some(secs), true) => build_searxng_client_no_proxy(secs)?,
+            (Some(secs), false) => build_searxng_client(secs)?,
+            (None, true) => loopback_http_client(),
+            (None, false) => http_client(),
+        };
+
+        match instance_client.get(&url).send().await {
             Ok(resp) => {
                 if !resp.status().is_success() {
                     last_error = format!("SearXNG {} returned status {}", base, resp.status());

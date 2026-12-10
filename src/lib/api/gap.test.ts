@@ -233,6 +233,21 @@ describe("gapApi", () => {
     expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapReloadBranch", {
       branch: "k8s",
     });
+
+    vi.mocked(gapClient.gapExecute).mockResolvedValueOnce({
+      errors: [
+        {
+          message:
+            "built-in discovery/introspection root field `__metaGraph` is not planned as a branch Fetch",
+          code: "GAP_UNSUPPORTED_FEATURE",
+        },
+      ],
+    });
+    const builtinExplain = await gapApi.explain("query { __metaGraph { generation } }");
+    expect(builtinExplain.valid).toBe(true);
+    expect(builtinExplain.decision).toBe("ALLOW");
+    expect(builtinExplain.branchesTouched).toEqual(["__gateway (built-in)"]);
+    expect(builtinExplain.operations).toEqual(["__metaGraph"]);
   });
 });
 

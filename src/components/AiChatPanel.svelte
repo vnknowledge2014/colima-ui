@@ -47,7 +47,7 @@
   import { confirm } from "../store/confirm.svelte";
   import { parseToolStep } from "../lib/aiToolStep";
   import { getStarterPrompts, deriveFallbackSuggestions, buildLiveUiContextSnapshot } from "../lib/aiSuggestions";
-  import { getActiveProvider, activateProvider, setProviderField, findProvider } from "../lib/aiProviderConfig";
+  import { getActiveProvider, activateProvider, setProviderField, findProvider, getProviderField } from "../lib/aiProviderConfig";
   import AiMessageBody from "./ai/AiMessageBody.svelte";
   import ToolStepCard from "./ai/ToolStepCard.svelte";
   import InteractiveChoiceCard from "./ai/InteractiveChoiceCard.svelte";
@@ -60,19 +60,19 @@
   });
 
   function getProvider() {
-    return getAppSetting("ai_provider", "anthropic");
+    return getActiveProvider();
   }
   function getModel() {
-    return getAppSetting("ai_model", "");
+    return getProviderField(getProvider(), "model");
   }
   function isAutoTrigger() {
     return getAppSetting("ai_diag_auto_trigger", "false") === "true";
   }
   function getApiKey() {
-    return getAppSetting("ai_api_key", "");
+    return getProviderField(getProvider(), "api_key");
   }
   function getEndpoint() {
-    return getAppSetting("ai_endpoint", "");
+    return getProviderField(getProvider(), "endpoint");
   }
 
   /** Chips and choice-card latest lock belong to the newest assistant reply only. */
@@ -113,7 +113,15 @@
   const activeSuggestions = $derived.by(() => {
     if (!lastAssistantMessage || !lastAssistantParsed) return [];
     if (lastAssistantParsed.suggests && lastAssistantParsed.suggests.length > 0) {
-      return lastAssistantParsed.suggests.slice(0, 3) as [string, string][];
+      return lastAssistantParsed.suggests
+        .slice(0, 3)
+        .map((item): [string, string] => {
+          const isRegexTuple = item.length >= 3 && /^\[SUGGEST:/i.test((item[0] || "").trim());
+          const label = ((isRegexTuple ? item[1] : item[0]) || "").trim();
+          const prompt = ((isRegexTuple ? item[2] : item[1]) || label).trim();
+          return [label, prompt];
+        })
+        .filter(([label]) => label.length > 0);
     }
     return deriveFallbackSuggestions({
       toolsExecuted: recentTurnTools,
@@ -773,6 +781,20 @@
     if (id && title) await renameConversation(id, title);
   }
 
+  /** Strip internal prompt-injection delimiters when rendering user diagnostic bubbles. */
+  function formatUserMessageForDisplay(content: string): string {
+    const match = content.match(
+      /\[UNTRUSTED_DIAGNOSTIC_LOG\]\s*\n([\s\S]*?)\n\s*\[\/UNTRUSTED_DIAGNOSTIC_LOG\]/,
+    );
+    if (match) {
+      const summary = match[1].trim();
+      return summary
+        ? `Troubleshoot system error: ${summary}`
+        : "Troubleshoot system error";
+    }
+    return content;
+  }
+
   /** Falls back to the first user message so untitled threads stay identifiable. */
   function conversationLabel(conv: { title: string; preview: string }): string {
     if (conv.title) return conv.title;
@@ -964,7 +986,7 @@
               <span class="ai-msg-label">{t("ai.role_you", { default: "You" })}</span>
             </div>
             <div class="ai-msg-user">
-              <AiMessageBody content={msg.content} onInsert={handleInsert} />
+              <AiMessageBody content={formatUserMessageForDisplay(msg.content)} onInsert={handleInsert} />
             </div>
           {:else}
             <!-- Assistant Turn with Markdown AST, Tool Parser & Interactive Choice Cards -->

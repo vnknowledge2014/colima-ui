@@ -14,10 +14,12 @@
   }: Props = $props();
 
   // Normalize suggestions: limit to MAX_SUGGESTIONS (3), ensure [label, prompt] format
+  // while defensively unwrapping 3-element [fullMatch, label, prompt] regex arrays.
   const normalizedSuggestions = $derived(
     (suggestions || []).slice(0, 3).map((item) => {
-      const label = (item[0] || "").trim();
-      const prompt = (item[1] || label).trim();
+      const isRegexTuple = item.length >= 3 && /^\[SUGGEST:/i.test((item[0] || "").trim());
+      const label = ((isRegexTuple ? item[1] : item[0]) || "").trim();
+      const prompt = ((isRegexTuple ? item[2] : item[1]) || label).trim();
       return { label, prompt };
     }).filter((s) => s.label.length > 0)
   );

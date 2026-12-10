@@ -434,7 +434,29 @@ export const gapApi = {
       variables: { doc: query, vars: variables ?? {} },
     });
     if (resp.errors && resp.errors.length > 0) {
-      throw new Error(resp.errors[0]?.message ?? "Failed to explain GraphQL document");
+      const firstMsg = resp.errors[0]?.message ?? "Failed to explain GraphQL document";
+      const builtinMatch = firstMsg.match(
+        /built-in discovery\/introspection root field `([^`]+)` is not planned as a branch Fetch/i,
+      );
+      if (builtinMatch) {
+        const rootField = builtinMatch[1] || "__metaGraph";
+        return {
+          valid: true,
+          operationKind: inferOperationKind(query),
+          branchesTouched: ["__gateway (built-in)"],
+          operations: [rootField],
+          estimatedCost: 1,
+          maxDepth: 2,
+          aliasCount: 0,
+          decision: "ALLOW",
+          requiresApproval: false,
+          warnings: [
+            `Built-in gateway discovery/control field \`${rootField}\` executes directly in-process without a branch Fetch plan.`,
+          ],
+          pushdowns: [rootField],
+        };
+      }
+      throw new Error(firstMsg);
     }
     const raw = (
       resp.data as

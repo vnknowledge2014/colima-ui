@@ -111,15 +111,15 @@ function applyInlineFormatting(text: string): string {
     res = res.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   }
   if (res.includes("__")) {
-    res = res.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+    res = res.replace(/(^|[^\w])__([^_]+)__(?!\w)/g, "$1<strong>$2</strong>");
   }
 
-  // Italic: *text* or _text_
+  // Italic: *text* or _text_ (respect CommonMark intraword underscore boundaries)
   if (res.includes("*")) {
     res = res.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
   }
   if (res.includes("_")) {
-    res = res.replace(/(^|[^_])_([^_]+)_(?!_)/g, "$1<em>$2</em>");
+    res = res.replace(/(^|[^\w])_([^_]+)_(?!\w)/g, "$1<em>$2</em>");
   }
 
   // Strikethrough: ~~text~~

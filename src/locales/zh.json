@@ -1567,7 +1567,7 @@
       "search_results": "{count} 个匹配（约 {tokens} tokens）",
       "use_skeleton": "载入查询",
       "metagraph_label": "MetaGraph 分支",
-      "metagraph_summary": "第 #{gen} 代 · {groups} 个分支 · 约 {tokens} tokens",
+      "metagraph_summary": "第 #{gen} 代 · {branches} 个分支 · {ops} 个操作 · 约 {tokens} tokens",
       "presets_label": "预设查询",
       "preset_metagraph": "MetaGraph",
       "preset_traverse": "实时容器快照",

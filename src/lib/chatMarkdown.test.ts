@@ -511,5 +511,18 @@ describe("parseChatMarkdown AST parsing", () => {
         },
       ]);
     });
+
+    it("preserves intraword underscores without creating bogus emphasis tags", () => {
+      expect(formatInline("[UNTRUSTED_DIAGNOSTIC_LOG]")).toBe(
+        "[UNTRUSTED_DIAGNOSTIC_LOG]",
+      );
+      expect(formatInline("snake_case_identifier")).toBe(
+        "snake_case_identifier",
+      );
+      expect(formatInline("foo__bar__baz")).toBe("foo__bar__baz");
+      expect(formatInline("Check _this_ word and __bold__ word")).toBe(
+        "Check <em>this</em> word and <strong>bold</strong> word",
+      );
+    });
   });
 });

@@ -504,4 +504,51 @@ describe("GapExplorerModal", () => {
       ),
     );
   });
+
+  it("displays real branch count (not groupCount) and supports GAP v1.2.6 cost & executionReceipt", async () => {
+    mockGetMetaGraph.mockResolvedValue({
+      ...SAMPLE_METAGRAPH,
+      groupCount: 255, // Legacy server field; must not be shown as branch count
+    });
+    mockExecute.mockResolvedValue({
+      data: {
+        __metaGraph: { generation: 3, groupCount: 255 },
+      },
+      extensions: {
+        gap: {
+          cost: { actual: 2, planned: 5 },
+          generation: 3,
+          partial: false,
+        },
+        executionReceipt: {
+          id: "urn:uuid:rcpt-v126-1",
+          proof: [{ cryptosuite: "mldsa65-jcs-2026" }],
+        },
+      },
+    });
+
+    render(GapExplorerModal, { props: { open: true, onClose: () => {} } });
+
+    expect(
+      await screen.findByText(/Gen #3 · 2 branches · 12 ops · ~420 tokens/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/255 branches/i)).not.toBeInTheDocument();
+
+    const receiptCheckbox = screen.getByLabelText(/attach w3c vc/i);
+    await fireEvent.click(receiptCheckbox);
+    await fireEvent.click(screen.getByRole("button", { name: /^execute$/i }));
+
+    const costBar = await screen.findByTestId("gap-policy-cost-bar");
+    expect(costBar).toHaveTextContent("ALLOW");
+    expect(costBar).toHaveTextContent("2 / 5");
+    expect(costBar).toHaveTextContent("0xabcdef1234...");
+
+    const inspectBtn = screen.getByRole("button", { name: /inspect receipt/i });
+    await fireEvent.click(inspectBtn);
+
+    const verifierBox = screen.getByRole("textbox", {
+      name: /offline pqc receipt verifier/i,
+    }) as HTMLTextAreaElement;
+    expect(verifierBox.value).toContain("urn:uuid:rcpt-v126-1");
+  });
 });

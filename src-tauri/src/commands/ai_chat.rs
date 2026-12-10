@@ -339,6 +339,21 @@ pub async fn ai_chat_clear_history(
 
 /// Shared HTTP client — connection pooling across requests with merged OS + Mozilla TLS roots.
 /// Redirects are disabled so provider API keys are never forwarded across redirects.
+/// Return `true` when `url` targets a loopback address (`localhost`, `127.0.0.1`, `::1`).
+///
+/// Loopback HTTP traffic (local Ollama daemon, local LiteLLM/vLLM proxies) must never be
+/// routed through `HTTP_PROXY` / `HTTPS_PROXY` environment proxies.
+pub(crate) fn is_loopback_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let clean = host.trim_matches(|c| c == '[' || c == ']');
+    clean.eq_ignore_ascii_case("localhost") || clean == "127.0.0.1" || clean == "::1"
+}
+
 fn http_client() -> reqwest::Client {
     use std::sync::OnceLock;
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -351,6 +366,29 @@ fn http_client() -> reqwest::Client {
                 .unwrap_or_default()
         })
         .clone()
+}
+
+fn loopback_http_client() -> reqwest::Client {
+    use std::sync::OnceLock;
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            crate::tls_roots::client_builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(120))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
+}
+
+fn http_client_for_url(url: &str) -> reqwest::Client {
+    if is_loopback_url(url) {
+        loopback_http_client()
+    } else {
+        http_client()
+    }
 }
 
 /// Streaming HTTP client with merged OS + Mozilla TLS roots and longer overall timeout.
@@ -367,6 +405,30 @@ fn stream_http_client() -> reqwest::Client {
                 .unwrap_or_default()
         })
         .clone()
+}
+
+fn loopback_stream_http_client() -> reqwest::Client {
+    use std::sync::OnceLock;
+    static STREAM_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    STREAM_CLIENT
+        .get_or_init(|| {
+            crate::tls_roots::client_builder()
+                .no_proxy()
+                .connect_timeout(std::time::Duration::from_secs(30))
+                .timeout(std::time::Duration::from_secs(300))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
+}
+
+fn stream_http_client_for_url(url: &str) -> reqwest::Client {
+    if is_loopback_url(url) {
+        loopback_stream_http_client()
+    } else {
+        stream_http_client()
+    }
 }
 
 /// Validate a custom AI provider endpoint URL:
@@ -451,7 +513,7 @@ pub async fn ai_chat(mut request: AiChatRequest) -> Result<String, crate::error:
         // `call_openai` already reads from the request.
         "openai" | "openai-compatible" => call_openai(&request).await,
         "gemini" => call_gemini(&request).await,
-        "ollama-local" => call_ollama(&request, "http://localhost:11434").await,
+        "ollama-local" => call_ollama(&request, "http://127.0.0.1:11434").await,
         "ollama-cloud" => {
             let endpoint = ollama_cloud_base(&request.endpoint)?;
             validate_ai_endpoint(&endpoint)?;
@@ -474,7 +536,7 @@ pub async fn ai_list_models(
     validate_ai_endpoint(&endpoint)?;
     let resolved_key = crate::commands::secret_store::resolve_api_key(&provider, &api_key);
     match provider.as_str() {
-        "ollama-local" => list_ollama_models("http://localhost:11434", "").await,
+        "ollama-local" => list_ollama_models("http://127.0.0.1:11434", "").await,
         "ollama-cloud" => {
             let ep = ollama_cloud_base(&endpoint)?;
             validate_ai_endpoint(&ep)?;
@@ -561,7 +623,7 @@ fn normalize_openai_base(raw: &str) -> String {
 
 async fn list_ollama_models(base_url: &str, api_key: &str) -> Result<String, String> {
     let url = format!("{}/api/tags", base_url);
-    let mut req = http_client().get(&url);
+    let mut req = http_client_for_url(&url).get(&url);
     if !api_key.is_empty() {
         req = req.header("Authorization", format!("Bearer {}", api_key));
     }
@@ -604,7 +666,7 @@ async fn list_gemini_models(api_key: &str, endpoint: &str) -> Result<String, Str
     // the user copies into a bug report.
     let url = format!("{}/models", base);
 
-    let resp = http_client()
+    let resp = http_client_for_url(&url)
         .get(&url)
         .header("x-goog-api-key", api_key)
         .send()
@@ -660,7 +722,7 @@ async fn list_anthropic_models(api_key: &str, endpoint: &str) -> Result<String, 
     };
     let url = format!("{}/models", base);
 
-    let resp = http_client()
+    let resp = http_client_for_url(&url)
         .get(&url)
         .header("x-api-key", api_key)
         .header("anthropic-version", "2023-06-01")
@@ -712,7 +774,7 @@ async fn list_openai_models(
     };
     let url = format!("{}/models", base);
 
-    let mut req = http_client().get(&url);
+    let mut req = http_client_for_url(&url).get(&url);
     if !api_key.is_empty() {
         req = req.header("Authorization", format!("Bearer {}", api_key));
     }
@@ -815,7 +877,7 @@ async fn call_anthropic(req: &AiChatRequest) -> Result<String, String> {
     };
     let url = format!("{}/messages", base);
 
-    let resp = http_client()
+    let resp = http_client_for_url(&url)
         .post(&url)
         .header("Content-Type", "application/json")
         .header("x-api-key", &req.api_key)
@@ -866,7 +928,7 @@ async fn call_openai(req: &AiChatRequest) -> Result<String, String> {
     };
     let url = format!("{}/chat/completions", base);
 
-    let resp = http_client()
+    let resp = http_client_for_url(&url)
         .post(&url)
         .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {}", req.api_key))
@@ -937,7 +999,7 @@ async fn call_gemini(req: &AiChatRequest) -> Result<String, String> {
     // Key in a header, not the query string — see list_gemini_models.
     let url = format!("{}/models/{}:generateContent", base, req.model);
 
-    let resp = http_client()
+    let resp = http_client_for_url(&url)
         .post(&url)
         .header("Content-Type", "application/json")
         .header("x-goog-api-key", &req.api_key)
@@ -984,7 +1046,7 @@ async fn call_ollama(req: &AiChatRequest, base_url: &str) -> Result<String, Stri
 
     let url = format!("{}/api/chat", base_url);
 
-    let mut request = http_client()
+    let mut request = http_client_for_url(&url)
         .post(&url)
         .header("Content-Type", "application/json");
 
@@ -1368,8 +1430,6 @@ fn build_streaming_request(
     validate_ai_endpoint(&req.endpoint)?;
     validate_model_identifier(provider, &model)?;
 
-    let client = stream_http_client();
-
     match provider {
         "anthropic" => {
             let base = if req.endpoint.trim().is_empty() {
@@ -1392,7 +1452,7 @@ fn build_streaming_request(
                 "messages": messages,
                 "stream": true
             });
-            let builder = client
+            let builder = stream_http_client_for_url(&url)
                 .post(&url)
                 .header("Content-Type", "application/json")
                 .header("x-api-key", &req.api_key)
@@ -1417,7 +1477,7 @@ fn build_streaming_request(
                 "messages": messages,
                 "stream": true
             });
-            let mut builder = client
+            let mut builder = stream_http_client_for_url(&url)
                 .post(&url)
                 .header("Content-Type", "application/json");
             if !req.api_key.is_empty() {
@@ -1454,7 +1514,7 @@ fn build_streaming_request(
                     "parts": [{"text": system_instruction}]
                 });
             }
-            let builder = client
+            let builder = stream_http_client_for_url(&url)
                 .post(&url)
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", &req.api_key)
@@ -1463,7 +1523,7 @@ fn build_streaming_request(
         }
         "ollama-local" => {
             let base = if req.endpoint.trim().is_empty() {
-                "http://localhost:11434".to_string()
+                "http://127.0.0.1:11434".to_string()
             } else {
                 normalize_ollama_base(&req.endpoint)
             };
@@ -1479,7 +1539,7 @@ fn build_streaming_request(
                 "messages": messages,
                 "stream": true
             });
-            let mut builder = client
+            let mut builder = stream_http_client_for_url(&url)
                 .post(&url)
                 .header("Content-Type", "application/json");
             if !req.api_key.is_empty() {
@@ -1501,7 +1561,7 @@ fn build_streaming_request(
                 "messages": messages,
                 "stream": true
             });
-            let mut builder = client
+            let mut builder = stream_http_client_for_url(&url)
                 .post(&url)
                 .header("Content-Type", "application/json");
             if !req.api_key.is_empty() {
@@ -2080,5 +2140,30 @@ mod tests {
         let msg = got_error.expect("expected redacted error event");
         assert!(msg.contains("HTTP Error 401"));
         assert!(!msg.contains(secret), "raw API key leaked: {msg}");
+    }
+
+    #[test]
+    fn is_loopback_url_identifies_local_daemons_and_rejects_remote_hosts() {
+        assert!(super::is_loopback_url("http://127.0.0.1:11434/api/tags"));
+        assert!(super::is_loopback_url("http://localhost:11434/api/tags"));
+        assert!(super::is_loopback_url("http://[::1]:11434/api/tags"));
+        assert!(!super::is_loopback_url("https://ollama.com/api/tags"));
+        assert!(!super::is_loopback_url("https://api.openai.com/v1/models"));
+        assert!(!super::is_loopback_url("not a url"));
+    }
+
+    #[tokio::test]
+    async fn list_ollama_models_bypasses_proxy_for_loopback_endpoints() {
+        let payload = br#"{"models":[{"name":"gemma4:e4b"},{"name":"qwen2.5-coder:7b"}]}"#.to_vec();
+        let (base, req_rx) = spawn_mock_sse_server("200 OK", vec![payload]).await;
+
+        let raw = super::list_ollama_models(&base, "")
+            .await
+            .expect("loopback Ollama /api/tags must succeed via .no_proxy() client");
+        let models: Vec<String> = serde_json::from_str(&raw).expect("JSON array");
+        assert_eq!(models, vec!["gemma4:e4b", "qwen2.5-coder:7b"]);
+
+        let req = req_rx.await.unwrap();
+        assert!(req.contains("GET /api/tags "));
     }
 }

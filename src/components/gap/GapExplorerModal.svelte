@@ -150,7 +150,64 @@
   );
 
   const policyCostGapExt = $derived(executeResult?.extensions?.gap ?? null);
-  const executedReceipt = $derived(policyCostGapExt?.receipt ?? null);
+  const gapCostSummary = $derived.by(() => {
+    const ext = policyCostGapExt as
+      | {
+          cost?: { actual?: number; planned?: number };
+          estimatedCost?: number;
+          decision?: string;
+          policyVersionHex?: string;
+          generation?: number;
+        }
+      | null;
+    if (!ext) return null;
+    const actualCost =
+      typeof ext.cost?.actual === "number"
+        ? ext.cost.actual
+        : typeof ext.estimatedCost === "number"
+          ? ext.estimatedCost
+          : null;
+    const plannedCost =
+      typeof ext.cost?.planned === "number" ? ext.cost.planned : null;
+    const decision =
+      ext.decision ??
+      (executeResult?.errors && executeResult.errors.length > 0
+        ? "DENY"
+        : "ALLOW");
+    const policyVersionHex =
+      ext.policyVersionHex ?? status?.policyVersionHex ?? null;
+    const generation =
+      typeof ext.generation === "number"
+        ? ext.generation
+        : metaGraph?.generation ?? status?.snapshotGeneration ?? null;
+    return {
+      actualCost,
+      plannedCost,
+      decision,
+      policyVersionHex,
+      generation,
+    };
+  });
+  const totalMetaOps = $derived(
+    metaGraph?.branches?.reduce(
+      (sum, b) =>
+        sum + (typeof b.operationCount === "number" ? b.operationCount : 0),
+      0,
+    ) ||
+      status?.operationCount ||
+      metaGraph?.groupCount ||
+      0,
+  );
+  const executedReceipt = $derived(
+    (executeResult?.extensions?.executionReceipt as
+      | Record<string, unknown>
+      | undefined) ??
+      (executeResult?.extensions?.receipt as
+        | Record<string, unknown>
+        | undefined) ??
+      policyCostGapExt?.receipt ??
+      null,
+  );
   const pendingApprovalExt = $derived(policyCostGapExt?.pendingApproval ?? null);
 
   const resolvedEndpoints = $derived({
@@ -400,7 +457,12 @@
         includeReceipt,
       });
       executeResult = res;
-      if (includeReceipt || res?.extensions?.gap?.receipt) {
+      if (
+        includeReceipt ||
+        res?.extensions?.executionReceipt ||
+        res?.extensions?.receipt ||
+        res?.extensions?.gap?.receipt
+      ) {
         await refreshReceipts();
       }
       if (res?.extensions?.gap?.pendingApproval) {
@@ -683,7 +745,7 @@
           <p class="gap-modal-subtitle">
             {t("gap.modal.subtitle", {
               default:
-                "GAP v1.2.4 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
+                "GAP v1.2.6 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
             })}
           </p>
         </div>
@@ -870,9 +932,10 @@
                   </span>
                   <span class="gap-muted-text">
                     {t("gap.playground.metagraph_summary", {
-                      default: "Gen #{gen} · {groups} branches · ~{tokens} tokens",
+                      default: "Gen #{gen} · {branches} branches · {ops} ops · ~{tokens} tokens",
                       gen: metaGraph.generation,
-                      groups: metaGraph.groupCount,
+                      branches: metaGraph.branches.length,
+                      ops: totalMetaOps,
                       tokens: metaGraph.tokensEstimate,
                     })}
                   </span>
@@ -946,7 +1009,7 @@
               <textarea
                 id="gap-ql-editor"
                 class="input gap-textarea"
-                rows={8}
+                rows={6}
                 bind:value={queryText}
               ></textarea>
             </div>
@@ -1076,33 +1139,43 @@
                   </div>
                 </div>
 
-                {#if policyCostGapExt}
+                {#if gapCostSummary}
                   <div class="gap-policy-bar" data-testid="gap-policy-cost-bar">
                     <span>
                       {t("gap.playground.policy_cost_bar", {
                         default: "Policy & Cost",
                       })}
                     </span>
-                    {#if policyCostGapExt.decision}
+                    {#if gapCostSummary.decision}
                       <span>
                         {t("gap.playground.decision_label", {
                           default: "Decision",
-                        })}: <strong>{policyCostGapExt.decision}</strong>
+                        })}: <strong>{gapCostSummary.decision}</strong>
                       </span>
                     {/if}
-                    {#if policyCostGapExt.estimatedCost !== undefined}
+                    {#if gapCostSummary.actualCost !== null}
                       <span>
                         {t("gap.playground.cost_label", { default: "Cost" })}:
-                        <strong>{policyCostGapExt.estimatedCost}</strong>
+                        <strong>
+                          {gapCostSummary.actualCost}{gapCostSummary.plannedCost !== null &&
+                          gapCostSummary.plannedCost !== gapCostSummary.actualCost
+                            ? ` / ${gapCostSummary.plannedCost}`
+                            : ""}
+                        </strong>
                       </span>
                     {/if}
-                    {#if policyCostGapExt.policyVersionHex}
-                      <span title={policyCostGapExt.policyVersionHex}>
+                    {#if gapCostSummary.generation !== null}
+                      <span>
+                        Gen: <strong>#{gapCostSummary.generation}</strong>
+                      </span>
+                    {/if}
+                    {#if gapCostSummary.policyVersionHex}
+                      <span title={gapCostSummary.policyVersionHex}>
                         {t("gap.playground.policy_label", {
                           default: "Policy",
                         })}:
                         <code class="gap-mono">
-                          {shortHash(policyCostGapExt.policyVersionHex)}
+                          {shortHash(gapCostSummary.policyVersionHex)}
                         </code>
                       </span>
                     {/if}
@@ -1895,7 +1968,8 @@
     font-family: var(--font-mono);
     font-size: var(--text-xs);
     color: var(--text-primary);
-    max-height: 240px;
+    min-height: 120px;
+    max-height: 300px;
     overflow: auto;
     white-space: pre-wrap;
     word-break: break-word;

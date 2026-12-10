@@ -64,6 +64,23 @@ jobs:
       - name: Unit tests (vitest)
         run: npm test
 
+  # ===== Web Mode Real Browser E2E (Playwright) =====
+  web-e2e:
+    name: Web E2E (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run test:e2e:web
+
   # ===== Rust Check (all platforms) =====
   rust-check:
     name: Rust Check (${{ matrix.name }})
@@ -160,7 +177,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [lint, rust-check, frontend-build]
+    needs: [lint, rust-check, frontend-build, web-e2e]
     runs-on: ubuntu-latest
     steps:
       - name: All required jobs succeeded

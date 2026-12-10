@@ -1567,7 +1567,7 @@
       "search_results": "{count} kết quả (~{tokens} token)",
       "use_skeleton": "Nạp truy vấn",
       "metagraph_label": "Các nhánh MetaGraph",
-      "metagraph_summary": "Gen #{gen} · {groups} nhánh · ~{tokens} token",
+      "metagraph_summary": "Gen #{gen} · {branches} nhánh · {ops} thao tác · ~{tokens} token",
       "presets_label": "Mẫu truy vấn",
       "preset_metagraph": "MetaGraph",
       "preset_traverse": "Container trực tiếp",

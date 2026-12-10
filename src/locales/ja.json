@@ -1567,7 +1567,7 @@
       "search_results": "{count} 件一致 (~{tokens} トークン)",
       "use_skeleton": "クエリ読込",
       "metagraph_label": "MetaGraph ブランチ",
-      "metagraph_summary": "世代 #{gen} · {groups} ブランチ · ~{tokens} トークン",
+      "metagraph_summary": "世代 #{gen} · {branches} ブランチ · {ops} 操作 · ~{tokens} トークン",
       "presets_label": "プリセット",
       "preset_metagraph": "MetaGraph",
       "preset_traverse": "ライブコンテナ取得",
