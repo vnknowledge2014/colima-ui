@@ -240,10 +240,17 @@ where
     let mut root_store = rustls::RootCertStore::empty();
     let mut os_errors = Vec::new();
 
+    let custom_path_str = custom_ca_path.map(|p| p.to_string_lossy().into_owned());
     // 1. OS native certificate store (honors macOS Keychain "Never Trust").
     let native = load_native();
     for err in native.errors {
-        os_errors.push(err.to_string());
+        let msg = err.to_string();
+        if let Some(ref cp) = custom_path_str {
+            if !cp.is_empty() && msg.contains(cp.as_str()) {
+                continue;
+            }
+        }
+        os_errors.push(msg);
     }
     let (os_roots_loaded, _os_ignored) = root_store.add_parsable_certificates(native.certs);
 
@@ -707,6 +714,12 @@ mod tests {
         assert!(
             !fallback_summary.os_errors.is_empty(),
             "missing custom CA error should still be reported in os_errors"
+        );
+        assert_eq!(
+            fallback_summary.os_errors.len(),
+            1,
+            "missing custom CA error should appear once without duplicate native loader warnings: {:?}",
+            fallback_summary.os_errors
         );
 
         let (keychain_certs, _errs) = load_macos_keychain_certs();

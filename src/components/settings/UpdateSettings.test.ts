@@ -82,6 +82,25 @@ describe("UpdateSettings.svelte", () => {
     );
   });
 
+  it("distinguishes network/proxy errors from missing latest.json manifest", async () => {
+    mockUpdaterCheck.mockRejectedValueOnce(
+      new Error(
+        "error sending request for url (https://github.com/vnknowledge2014/colima-ui/releases/latest/download/latest.json)",
+      ),
+    );
+    render(UpdateSettings);
+
+    await fireEvent.click(screen.getByRole("button", { name: /check for updates/i }));
+
+    expect(
+      await screen.findByText(/Check your internet connection or proxy settings/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/does not publish a signed updater manifest \(latest\.json\) yet/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Open GitHub Releases/i })).toBeInTheDocument();
+  });
+
   it("displays available update details and installs on click", async () => {
     const downloadAndInstall = vi.fn().mockResolvedValue(undefined);
     mockUpdaterCheck.mockResolvedValueOnce({

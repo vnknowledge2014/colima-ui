@@ -770,6 +770,7 @@
     "installing": "安装中…",
     "installed": "更新已安装。重启 ColimaUI 以完成。",
     "check_failed": "无法检查更新。",
+    "network_hint": "无法连接到 GitHub。请检查网络连接或代理设置（HTTPS_PROXY / SSL_CERT_FILE），或前往 GitHub Releases 手动下载。",
     "unsigned_hint": "当前版本尚未发布已签名的自动更新清单 (latest.json)。您可以前往 GitHub Releases 手动查看并下载最新版本。",
     "open_releases": "打开 GitHub Releases"
   },

@@ -88,29 +88,20 @@
 
   .ai-chips-scroll-container {
     display: flex;
-    gap: 8px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding: 2px 2px 6px 2px;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    scroll-snap-type: x mandatory;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .ai-chips-scroll-container::-webkit-scrollbar {
-    display: none;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 2px 0 4px 0;
   }
 
   .ai-chip-wrapper {
     display: inline-flex;
     align-items: center;
+    max-width: 100%;
     background: var(--bg-card);
     border: 1px solid var(--border-primary);
     border-radius: var(--radius-full);
     transition: background var(--transition-fast), border-color var(--transition-fast);
     flex-shrink: 0;
-    scroll-snap-align: start;
     box-shadow: var(--shadow-sm);
   }
 
@@ -134,6 +125,9 @@
     cursor: pointer;
     text-align: left;
     white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     border-top-left-radius: var(--radius-full);
     border-bottom-left-radius: var(--radius-full);
     outline: none;

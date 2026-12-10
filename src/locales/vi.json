@@ -770,6 +770,7 @@
     "installing": "Đang cài…",
     "installed": "Đã cài bản cập nhật. Khởi động lại ColimaUI để hoàn tất.",
     "check_failed": "Không kiểm tra được cập nhật.",
+    "network_hint": "Không thể kết nối tới GitHub. Hãy kiểm tra mạng hoặc cấu hình proxy (HTTPS_PROXY / SSL_CERT_FILE), hoặc tải bản phát hành thủ công trên GitHub.",
     "unsigned_hint": "Bản phát hành hiện tại chưa xuất bản tệp kê khai cập nhật đã ký (latest.json). Bạn có thể kiểm tra và tải bản mới thủ công trên GitHub.",
     "open_releases": "Mở GitHub Releases"
   },

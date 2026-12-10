@@ -16,9 +16,14 @@
   // The updater Update handle, kept so we can install what we just found.
   let pending: { version: string; body?: string; downloadAndInstall: () => Promise<void> } | null = null;
 
+  const isNetworkError = $derived(
+    checkError !== null &&
+      /error sending request|connection refused|timed out|dns|network|proxy|certificate|tls/i.test(checkError),
+  );
   const isMissingManifestError = $derived(
     checkError !== null &&
-      /release\s+json|latest\.json|404/i.test(checkError),
+      !isNetworkError &&
+      /valid release json|\b404\b|not found/i.test(checkError),
   );
 
   async function check() {
@@ -93,10 +98,16 @@
         <div style="font-size: var(--text-xs); color: var(--text-secondary); margin-top: 6px; word-break: break-word;">
           {checkError}
         </div>
-        {#if isMissingManifestError}
+        {#if isNetworkError}
+          <div style="font-size: var(--text-xs); color: var(--text-muted); margin-top: 8px;">
+            {t('updates.network_hint', { default: 'Could not reach GitHub. Check your internet connection or proxy settings (HTTPS_PROXY / SSL_CERT_FILE), or download releases manually on GitHub.' })}
+          </div>
+        {:else if isMissingManifestError}
           <div style="font-size: var(--text-xs); color: var(--text-muted); margin-top: 8px;">
             {t('updates.unsigned_hint', { default: 'This release build does not publish a signed updater manifest (latest.json) yet. You can check and download releases manually on GitHub.' })}
           </div>
+        {/if}
+        {#if isNetworkError || isMissingManifestError}
           <button
             class="btn btn-ghost"
             style="margin-top: 10px;"

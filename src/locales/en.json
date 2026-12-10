@@ -770,6 +770,7 @@
     "installing": "Installing…",
     "installed": "Update installed. Restart ColimaUI to finish.",
     "check_failed": "Could not check for updates.",
+    "network_hint": "Could not reach GitHub. Check your internet connection or proxy settings (HTTPS_PROXY / SSL_CERT_FILE), or download releases manually on GitHub.",
     "unsigned_hint": "This release build does not publish a signed updater manifest (latest.json) yet. You can check and download releases manually on GitHub.",
     "open_releases": "Open GitHub Releases"
   },
