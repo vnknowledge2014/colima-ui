@@ -24,6 +24,7 @@
   import Kubernetes from "./pages/Kubernetes.svelte";
   import LinuxVMs from "./pages/LinuxVMs.svelte";
   import Settings from "./pages/Settings.svelte";
+  import Sandboxes from "./pages/Sandboxes.svelte";
   import Terminal from "./pages/Terminal.svelte";
   import Security from "./pages/Security.svelte";
   import Help from "./pages/Help.svelte";
@@ -202,6 +203,8 @@
            leaving the page hides it instead of destroying it. See below. -->
     {:else if uiState.currentPage === "models"}
       <Models />
+    {:else if uiState.currentPage === "sandboxes"}
+      <Sandboxes />
     {:else if uiState.currentPage === "help"}
       <Help />
     {:else}

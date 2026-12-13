@@ -5,6 +5,7 @@ export * from "./colima";
 export * from "./docker";
 export * from "./volumes";
 export * from "./networks";
+export * from "./registries";
 export * from "./topology";
 export * from "./diagnostics";
 export * from "./system";

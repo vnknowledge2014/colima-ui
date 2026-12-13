@@ -24,10 +24,10 @@ describe("gapApi", () => {
       issuer: "did:web:localhost:colima-ui",
       snapshotGeneration: 2,
       branchSetHash: "hash-branches-2",
-      branchCount: 7,
-      operationCount: 265,
-      readOnlyCount: 115,
-      mutatingCount: 150,
+      branchCount: 8,
+      operationCount: 282,
+      readOnlyCount: 147,
+      mutatingCount: 135,
       policyVersionHex: "0x1234567890abcdef",
       policyVersionU64: 42,
       ed25519KeyId: "colimaui-ed25519-aaa",
@@ -60,7 +60,7 @@ describe("gapApi", () => {
     expect(res.responseCacheEnabled).toBe(true);
     expect(res.ipcSocketPath).toBe("/Users/test/.colima-ui/gap/hub.sock");
     expect(res.transportModes?.local_ipc.mode).toBe("local_ipc");
-    expect(res.branchCount).toBe(7);
+    expect(res.branchCount).toBe(8);
     expect(res.endpoints.mcp).toBe("/mcp");
     expect(res.endpoints.graphqlStream).toBe("/graphql/stream");
   });
@@ -70,7 +70,7 @@ describe("gapApi", () => {
       data: {
         __metaGraph: {
           generation: 2,
-          groupCount: 7,
+          groupCount: 8,
           tokensEstimate: 480,
           branches: [],
         },
@@ -81,7 +81,7 @@ describe("gapApi", () => {
     expect(gapClient.gapExecute).toHaveBeenCalledWith(
       expect.objectContaining({ operationName: "GapMetaGraph" }),
     );
-    expect(mg.groupCount).toBe(7);
+    expect(mg.groupCount).toBe(8);
 
     vi.mocked(gapClient.gapExecute).mockResolvedValueOnce({
       data: {

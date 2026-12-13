@@ -45,6 +45,7 @@ use self::branches::docker::DockerConnector;
 use self::branches::k8s::K8sConnector;
 use self::branches::kb::KbConnector;
 use self::branches::net::NetConnector;
+use self::branches::sandbox::SandboxConnector;
 use self::branches::security::SecurityConnector;
 use self::branches::system::SystemConnector;
 use self::decision::ColimaDecisionService;
@@ -445,6 +446,8 @@ impl ColimaGapGateway {
             .map_err(|e| format!("failed to attach `net` branch: {e}"))?
             .with_branch("kb", TrustTier::T0, KbConnector::new())
             .map_err(|e| format!("failed to attach `kb` branch: {e}"))?
+            .with_branch("sandbox", TrustTier::T0, SandboxConnector::new())
+            .map_err(|e| format!("failed to attach `sandbox` branch: {e}"))?
             .with_a2a_text_agent(Arc::new(ColimaAiA2aTextHandler::new()))
             .with_decision_service(Arc::new(ColimaDecisionService::new()))
             .with_a2a_base_url(base_url)

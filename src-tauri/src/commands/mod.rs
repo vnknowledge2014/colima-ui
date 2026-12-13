@@ -3,6 +3,7 @@ pub mod announcements;
 pub mod agent_loop;
 /// Start Colima at login, via launchd (macOS) or systemd --user (Linux).
 pub mod autostart;
+pub mod cli_install;
 pub mod ai_chat;
 pub mod colima;
 pub mod colima_config;
@@ -51,7 +52,9 @@ mod activity_coverage;
 pub mod activity_feed;
 pub mod models;
 pub mod networks;
+pub mod registries;
 pub mod runtime;
+pub mod sandbox;
 pub mod searxng;
 pub mod secret_store;
 /// Image vulnerability scanning. Drives Trivy; never bundles it.

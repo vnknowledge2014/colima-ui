@@ -23,6 +23,7 @@ pub const VALID_UI_PAGES: &[&str] = &[
     "linux-vms",
     "models",
     "terminal",
+    "sandboxes",
     "settings",
     "help",
     "ai-chat",

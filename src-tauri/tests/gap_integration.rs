@@ -108,7 +108,7 @@ async fn init_test_gateway(
 }
 
 #[tokio::test]
-async fn supergraph_composes_all_7_branches_with_zero_warnings() {
+async fn supergraph_composes_all_8_branches_with_zero_warnings() {
     let dir = TestDir::new("supergraph");
     let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
 
@@ -120,10 +120,10 @@ async fn supergraph_composes_all_7_branches_with_zero_warnings() {
 
     let summary = gw.status_summary();
     assert_eq!(summary.protocol_version, "1.3.0");
-    assert_eq!(summary.branch_count, 7, "expected 7 NGC branches: {summary:?}");
+    assert_eq!(summary.branch_count, 8, "expected 8 NGC branches: {summary:?}");
     assert!(
-        summary.operation_count >= 260,
-        "expected >= 260 supergraph operations, got {}",
+        summary.operation_count >= 280,
+        "expected >= 280 supergraph operations, got {}",
         summary.operation_count
     );
 
@@ -150,8 +150,8 @@ async fn supergraph_composes_all_7_branches_with_zero_warnings() {
     let branches = data["__metaGraph"]["branches"]
         .as_array()
         .expect("branches array");
-    assert_eq!(branches.len(), 7);
-    for expected in ["system", "colima", "docker", "k8s", "security", "net", "kb"] {
+    assert_eq!(branches.len(), 8);
+    for expected in ["system", "colima", "docker", "k8s", "security", "net", "kb", "sandbox"] {
         assert!(
             branches
                 .iter()
@@ -703,7 +703,7 @@ async fn dry_run_idempotency_four_eyes_receipts_and_hot_reload() {
         .await
         .expect("hot_reload_k8s_branch");
     assert!(gen3 > gen2, "expected gen3 ({gen3}) > gen2 ({gen2})");
-    assert_eq!(gw.status_summary().branch_count, 7);
+    assert_eq!(gw.status_summary().branch_count, 8);
 }
 
 #[tokio::test]
@@ -756,8 +756,8 @@ async fn start_instance_deserializes_integer_start_config_through_protobuf_wire(
 }
 
 #[tokio::test]
-async fn metagraph_reports_all_7_branches_and_265_operations() {
-    let dir = TestDir::new("metagraph-265");
+async fn metagraph_reports_all_8_branches_and_282_operations() {
+    let dir = TestDir::new("metagraph-282");
     let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
 
     let res = gw
@@ -778,18 +778,21 @@ async fn metagraph_reports_all_7_branches_and_265_operations() {
     assert!(res.errors.is_empty(), "__metaGraph errors: {:?}", res.errors);
     let mg = &res.data.expect("__metaGraph data")["__metaGraph"];
     let branches = mg["branches"].as_array().expect("branches array");
-    assert_eq!(branches.len(), 7, "expected 7 branches in __metaGraph");
+    assert_eq!(branches.len(), 8, "expected 8 branches in __metaGraph");
 
     let total_ops: u64 = branches
         .iter()
         .map(|b| b["operationCount"].as_u64().expect("operationCount"))
         .sum();
     assert_eq!(
-        total_ops, 265,
-        "sum of branch operationCounts must equal 265 (status={:?})",
+        total_ops, 282,
+        "sum of branch operationCounts must equal 282 (status={:?})",
         gw.status_summary()
     );
-    assert_eq!(gw.status_summary().operation_count as u64, total_ops);
+    let summary = gw.status_summary();
+    assert_eq!(summary.operation_count as u64, total_ops);
+    assert_eq!(summary.read_only_count, 147, "read_only_count={summary:?}");
+    assert_eq!(summary.mutating_count, 135, "mutating_count={summary:?}");
 }
 
 #[tokio::test]
@@ -1087,8 +1090,8 @@ async fn snapshot_cache_warm_hit_and_tamper_fail_closed() {
         !summary3.snapshot_cache_hit,
         "tampered SnapshotCache must fail-closed and trigger cold rebuild"
     );
-    assert_eq!(summary3.branch_count, 7);
-    assert_eq!(summary3.operation_count, 265);
+    assert_eq!(summary3.branch_count, 8);
+    assert_eq!(summary3.operation_count, 282);
 }
 
 #[tokio::test]
@@ -1211,4 +1214,481 @@ async fn lan_qr_pairing_lifecycle_t2_promote_t1_and_revoke() {
     let revoked = gw_b.lan_revoke_peer(&peer_id).expect("revoke peer");
     assert_eq!(revoked["revoked"], true, "{revoked}");
     assert_eq!(gw_b.lan_list_peers().as_array().map(Vec::len), Some(0));
+}
+
+#[tokio::test]
+async fn sandbox_git_workspace_diff_patch_apply_and_remove_lifecycle() {
+    use colima_ui_lib::commands::sandbox::sandbox_remove;
+
+    let dir = TestDir::new("sandbox-lifecycle");
+    let repo_dir = dir.0.join("repo");
+    std::fs::create_dir_all(&repo_dir).expect("create repo dir");
+    let repo_canon = std::fs::canonicalize(&repo_dir).expect("canonicalize repo");
+    std::fs::write(repo_canon.join("README.md"), "# initial\n").expect("write initial README");
+
+    let repo_str = repo_canon.to_string_lossy().into_owned();
+    for args in [
+        vec!["-C", repo_str.as_str(), "init", "-q"],
+        vec![
+            "-C",
+            repo_str.as_str(),
+            "-c",
+            "core.hooksPath=/dev/null",
+            "add",
+            "README.md",
+        ],
+        vec![
+            "-C",
+            repo_str.as_str(),
+            "-c",
+            "user.name=Gap Tester",
+            "-c",
+            "user.email=tester@colima.local",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-q",
+            "-m",
+            "initial",
+        ],
+    ] {
+        let out = std::process::Command::new("git")
+            .args(&args)
+            .output()
+            .expect("run git init/commit");
+        assert!(out.status.success(), "git setup failed: {:?}", out);
+    }
+
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    // 1. Query sandboxBranches via GraphQL.
+    let branches_vars = serde_json::Map::from_iter([("input".to_owned(), json!({ "repo": repo_str }))]);
+    let branches_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query SandboxBranches($input: JSON) { sandboxBranches(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: branches_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(branches_res.errors.is_empty(), "sandboxBranches errors: {:?}", branches_res.errors);
+    let branch_arr = branches_res.data.as_ref().unwrap()["sandboxBranches"]["data"]
+        .as_array()
+        .expect("branches array");
+    assert!(!branch_arr.is_empty(), "expected >= 1 branch in {branch_arr:?}");
+
+    // 2. Create workspace-only sandbox via GraphQL.
+    let create_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({
+            "name": "int-lifecycle",
+            "repo": repo_str,
+            "workspaceOnly": true
+        }),
+    )]);
+    let create_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation SandboxCreate($input: JSON) { sandboxCreate(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: create_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(create_res.errors.is_empty(), "sandboxCreate errors: {:?}", create_res.errors);
+    let created = &create_res.data.as_ref().unwrap()["sandboxCreate"]["data"];
+    let sb_id = created["id"].as_str().expect("sandbox id").to_owned();
+    let ws_path = PathBuf::from(created["workspacePath"].as_str().expect("workspacePath"));
+    assert!(ws_path.is_dir(), "workspace dir should exist");
+
+    // Mutate workspace files without touching host repo.
+    std::fs::write(ws_path.join("README.md"), "# initial\nupdated-via-gap\n").expect("modify README");
+    std::fs::write(ws_path.join("ADDED.txt"), "added file\n").expect("create ADDED.txt");
+
+    let id_vars = || serde_json::Map::from_iter([("input".to_owned(), json!({ "id": sb_id }))]);
+
+    // 3. sandboxDiff & sandboxExportPatch.
+    let diff_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query SandboxDiff($input: JSON) { sandboxDiff(input: $input) { ok data } }"#.to_owned(),
+            variables: id_vars(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(diff_res.errors.is_empty(), "sandboxDiff errors: {:?}", diff_res.errors);
+    let diff_data = &diff_res.data.as_ref().unwrap()["sandboxDiff"]["data"];
+    assert_eq!(diff_data["filesChanged"].as_f64(), Some(2.0), "{diff_data}");
+    assert!(diff_data["diff"].as_str().unwrap_or("").contains("updated-via-gap"));
+
+    let export_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation SandboxExport($input: JSON) { sandboxExportPatch(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: id_vars(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(export_res.errors.is_empty(), "sandboxExportPatch errors: {:?}", export_res.errors);
+    let export_data = &export_res.data.as_ref().unwrap()["sandboxExportPatch"]["data"];
+    assert_eq!(export_data["filesChanged"].as_f64(), Some(2.0));
+    assert_eq!(export_data["sha256"].as_str().unwrap_or("").len(), 64);
+
+    // 4. Dry-run apply leaves host repo untouched; live apply patches host repo.
+    let dry_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({ "id": sb_id, "dryRun": true }),
+    )]);
+    let dry_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation SandboxApplyDry($input: JSON) { sandboxApplyPatch(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: dry_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(dry_res.errors.is_empty(), "dry sandboxApplyPatch errors: {:?}", dry_res.errors);
+    let dry_data = &dry_res.data.as_ref().unwrap()["sandboxApplyPatch"]["data"];
+    assert_eq!(dry_data["canApply"], true, "{dry_data}");
+    assert_eq!(dry_data["applied"], false, "{dry_data}");
+    assert!(!repo_canon.join("ADDED.txt").exists());
+
+    let apply_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({ "id": sb_id, "dryRun": false }),
+    )]);
+    let apply_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation SandboxApplyLive($input: JSON) { sandboxApplyPatch(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: apply_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(apply_res.errors.is_empty(), "live sandboxApplyPatch errors: {:?}", apply_res.errors);
+    let apply_data = &apply_res.data.as_ref().unwrap()["sandboxApplyPatch"]["data"];
+    assert_eq!(apply_data["applied"], true, "{apply_data}");
+    assert!(repo_canon.join("ADDED.txt").is_file());
+    assert!(
+        std::fs::read_to_string(repo_canon.join("README.md"))
+            .unwrap()
+            .contains("updated-via-gap")
+    );
+
+    // 5. sandboxMcpConfig.
+    let mcp_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({ "scope": "sandbox", "target": sb_id }),
+    )]);
+    let mcp_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query SandboxMcp($input: JSON) { sandboxMcpConfig(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: mcp_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(mcp_res.errors.is_empty(), "sandboxMcpConfig errors: {:?}", mcp_res.errors);
+    let mcp_args = mcp_res.data.as_ref().unwrap()["sandboxMcpConfig"]["data"]["args"]
+        .as_array()
+        .expect("mcp args");
+    assert_eq!(mcp_args, &vec![json!("sandbox"), json!("mcp"), json!("--sandbox"), json!(sb_id)]);
+
+    // 6. sandboxRemove via GraphQL cleans workspace directory (fallback remove ensures TestDir cleanliness).
+    let rm_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation SandboxRemove($input: JSON) { sandboxRemove(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: id_vars(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(rm_res.errors.is_empty(), "sandboxRemove errors: {:?}", rm_res.errors);
+    assert_eq!(rm_res.data.as_ref().unwrap()["sandboxRemove"]["data"]["removed"], true);
+    assert!(!ws_path.exists());
+    let _ = sandbox_remove(&sb_id).await;
+}
+
+#[tokio::test]
+async fn scoped_sandbox_mcp_enforces_strict_isolation() {
+    use colima_ui_lib::commands::sandbox::{
+        handle_scoped_mcp_request, sandbox_create, sandbox_remove, ScopedSandboxMcpScope,
+    };
+
+    let dir = TestDir::new("scoped-mcp-isolation");
+    let repo_a = dir.0.join("repo-a");
+    let repo_b = dir.0.join("repo-b");
+    std::fs::create_dir_all(&repo_a).expect("create repo_a");
+    std::fs::create_dir_all(&repo_b).expect("create repo_b");
+    let repo_a_canon = std::fs::canonicalize(&repo_a).expect("canon repo_a");
+    let repo_b_canon = std::fs::canonicalize(&repo_b).expect("canon repo_b");
+
+    for r in [&repo_a_canon, &repo_b_canon] {
+        std::fs::write(r.join("main.txt"), "seed\n").expect("seed file");
+        let r_str = r.to_string_lossy().into_owned();
+        for args in [
+            vec!["-C", r_str.as_str(), "init", "-q"],
+            vec!["-C", r_str.as_str(), "-c", "core.hooksPath=/dev/null", "add", "main.txt"],
+            vec![
+                "-C",
+                r_str.as_str(),
+                "-c",
+                "user.name=Gap Tester",
+                "-c",
+                "user.email=tester@colima.local",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+        ] {
+            let out = std::process::Command::new("git")
+                .args(&args)
+                .output()
+                .expect("git init");
+            assert!(out.status.success(), "git setup failed: {:?}", out);
+        }
+    }
+
+    let sb_a = sandbox_create(
+        "scope-sb-a".to_owned(),
+        repo_a_canon.to_string_lossy().into_owned(),
+        None,
+        None,
+        false,
+        true,
+    )
+    .await
+    .expect("create sb_a");
+    let sb_b = sandbox_create(
+        "scope-sb-b".to_owned(),
+        repo_b_canon.to_string_lossy().into_owned(),
+        None,
+        None,
+        false,
+        true,
+    )
+    .await
+    .expect("create sb_b");
+
+    let scope_sb = ScopedSandboxMcpScope::Sandbox(sb_a.id.clone());
+    let tools_list = handle_scoped_mcp_request(
+        &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+        &scope_sb,
+    )
+    .await
+    .expect("tools/list");
+    let tools = tools_list["result"]["tools"].as_array().expect("tools array");
+    assert_eq!(tools.len(), 5, "unexpected scoped tools list: {tools:?}");
+
+    let list_a = handle_scoped_mcp_request(
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sandbox_list","arguments":{}}}),
+        &scope_sb,
+    )
+    .await
+    .expect("sandbox_list");
+    let items_a = list_a["result"]["structuredContent"]
+        .as_array()
+        .expect("structuredContent array");
+    assert!(items_a.iter().any(|item| item["id"] == sb_a.id));
+    assert!(!items_a.iter().any(|item| item["id"] == sb_b.id));
+
+    let cross_sb = handle_scoped_mcp_request(
+        &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sandbox_diff","arguments":{"id":sb_b.id}}}),
+        &scope_sb,
+    )
+    .await
+    .expect("cross sandbox call");
+    assert_eq!(cross_sb["error"]["code"], -32602, "{cross_sb}");
+
+    let scope_repo = ScopedSandboxMcpScope::Repo(repo_a_canon.clone());
+    let list_repo = handle_scoped_mcp_request(
+        &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sandbox_list","arguments":{}}}),
+        &scope_repo,
+    )
+    .await
+    .expect("repo scoped list");
+    let items_repo = list_repo["result"]["structuredContent"]
+        .as_array()
+        .expect("repo structuredContent");
+    assert!(items_repo.iter().any(|item| item["id"] == sb_a.id));
+    assert!(!items_repo.iter().any(|item| item["id"] == sb_b.id));
+
+    let cross_repo = handle_scoped_mcp_request(
+        &json!({
+            "jsonrpc":"2.0",
+            "id":5,
+            "method":"tools/call",
+            "params":{
+                "name":"sandbox_apply_patch",
+                "arguments":{
+                    "id": sb_a.id,
+                    "repo": repo_b_canon.to_string_lossy(),
+                    "dryRun": true
+                }
+            }
+        }),
+        &scope_repo,
+    )
+    .await
+    .expect("cross repo apply");
+    assert_eq!(cross_repo["error"]["code"], -32602, "{cross_repo}");
+
+    let _ = sandbox_remove(&sb_a.id).await;
+    let _ = sandbox_remove(&sb_b.id).await;
+}
+
+#[tokio::test]
+async fn registry_presets_proxy_and_cli_install_status_via_graphql() {
+    let dir = TestDir::new("registry-cli");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    // 1. registryPresets returns 22 curated presets.
+    let presets_res = gw
+        .execute_local(GapExecuteRequest {
+            query: "query { registryPresets { ok data } }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(presets_res.errors.is_empty(), "registryPresets errors: {:?}", presets_res.errors);
+    let presets = presets_res.data.as_ref().unwrap()["registryPresets"]["data"]
+        .as_array()
+        .expect("presets array");
+    assert_eq!(presets.len(), 22, "expected 22 registry presets");
+
+    // 2. registryProxySet rejects embedded credentials (user:pass@).
+    let bad_proxy_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({
+            "mode": "manual",
+            "httpProxy": "http://user:pass@proxy.local:8080"
+        }),
+    )]);
+    let bad_proxy_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation BadProxy($input: JSON) { registryProxySet(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: bad_proxy_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        !bad_proxy_res.errors.is_empty(),
+        "embedded credentials in proxy URL must fail closed"
+    );
+
+    // 3. Valid manual proxy persists and can be read via registryProxyGet.
+    let set_proxy_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({
+            "mode": "manual",
+            "httpProxy": "http://proxy.local:8080",
+            "httpsProxy": "https://proxy.local:8443",
+            "noProxy": "localhost,127.0.0.1"
+        }),
+    )]);
+    let set_proxy_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation SetProxy($input: JSON) { registryProxySet(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: set_proxy_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(set_proxy_res.errors.is_empty(), "registryProxySet errors: {:?}", set_proxy_res.errors);
+    assert_eq!(
+        set_proxy_res.data.as_ref().unwrap()["registryProxySet"]["data"]["mode"],
+        "manual"
+    );
+
+    let get_proxy_res = gw
+        .execute_local(GapExecuteRequest {
+            query: "query { registryProxyGet { ok data } }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(get_proxy_res.errors.is_empty());
+    let proxy_data = &get_proxy_res.data.as_ref().unwrap()["registryProxyGet"]["data"];
+    assert_eq!(proxy_data["mode"], "manual");
+    assert_eq!(proxy_data["httpProxy"], "http://proxy.local:8080");
+
+    // Restore inherited mode so KB setting stays clean.
+    let reset_proxy_vars = serde_json::Map::from_iter([("input".to_owned(), json!({ "mode": "inherited" }))]);
+    let reset_proxy = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation ResetProxy($input: JSON) { registryProxySet(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: reset_proxy_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(reset_proxy.errors.is_empty());
+
+    // 4. registryLogin / registryList / registryLogout round-trip in isolated test mode (never leaks secret).
+    let login_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({
+            "server": "ghcr.io",
+            "username": "int-tester",
+            "password": "ghp_secret_int_token_do_not_leak"
+        }),
+    )]);
+    let login_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation RegLogin($input: JSON) { registryLogin(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: login_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(login_res.errors.is_empty(), "registryLogin errors: {:?}", login_res.errors);
+    let login_data = &login_res.data.as_ref().unwrap()["registryLogin"]["data"];
+    assert_eq!(login_data["server"], "ghcr.io");
+    assert_eq!(login_data["storedInKeychain"], true);
+    assert_eq!(login_data["hasDockerAuth"], true);
+
+    let list_res = gw
+        .execute_local(GapExecuteRequest {
+            query: "query { registryList { ok data } }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(list_res.errors.is_empty(), "registryList errors: {:?}", list_res.errors);
+    let list_json = serde_json::to_string(&list_res.data).expect("serialize registryList");
+    assert!(list_json.contains("ghcr.io"));
+    assert!(
+        !list_json.contains("ghp_secret_int_token_do_not_leak"),
+        "registryList must never leak secret password/token"
+    );
+
+    let logout_vars = serde_json::Map::from_iter([("input".to_owned(), json!({ "server": "ghcr.io" }))]);
+    let logout_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation RegLogout($input: JSON) { registryLogout(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: logout_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(logout_res.errors.is_empty(), "registryLogout errors: {:?}", logout_res.errors);
+    assert_eq!(
+        logout_res.data.as_ref().unwrap()["registryLogout"]["data"]["loggedOut"],
+        true
+    );
+
+    // 5. cliInstallStatus returns safe status payload without mutating system paths.
+    let cli_res = gw
+        .execute_local(GapExecuteRequest {
+            query: "query { cliInstallStatus { ok data } }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(cli_res.errors.is_empty(), "cliInstallStatus errors: {:?}", cli_res.errors);
+    let cli_data = &cli_res.data.as_ref().unwrap()["cliInstallStatus"]["data"];
+    assert!(cli_data["targetPath"].as_str().is_some_and(|s| s.ends_with("cui")));
+    assert!(cli_data["manualCommand"].as_str().is_some_and(|s| s.contains("ln -sf")));
 }

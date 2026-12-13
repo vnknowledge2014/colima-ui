@@ -18,7 +18,7 @@ use super::{
 use crate::commands::{
     compose, compose_autofix, compose_autofix_apply, compose_diagnose, compose_intel,
     container_diagnose, container_fs, containers, file_transfer, file_watch_bridge, image_needs,
-    models, networks, topology, volumes,
+    models, networks, registries, topology, volumes,
 };
 
 const TYPES_SDL: &str = r#"
@@ -61,6 +61,9 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("watchList", "DockerPayload!", "List active host-to-guest file watch bridges."),
     BranchOpSpec::query("modelsList", "DockerPayload!", "List local AI models served in the active runtime profile."),
     BranchOpSpec::query("transfers", "DockerPayload!", "List active and recent background image/file transfers."),
+    BranchOpSpec::query("registryPresets", "DockerPayload!", "List 22 curated container registry presets."),
+    BranchOpSpec::query("registryList", "DockerPayload!", "List configured OCI registries (with Keychain status; never exposes credentials)."),
+    BranchOpSpec::query("registryProxyGet", "DockerPayload!", "Inspect current OCI registry proxy configuration (`inherited`/`direct`/`manual`)."),
     // Mutations
     BranchOpSpec::mutation_reversible("startContainer", "stopContainer", "DockerPayload!", "Start a stopped Docker container."),
     BranchOpSpec::mutation("stopContainer", SideEffectHint::SeNone, "DockerPayload!", "Stop a running Docker container."),
@@ -99,6 +102,9 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("modelPull", SideEffectHint::SeNone, "DockerPayload!", "Pull an AI model into the local Colima model runner."),
     BranchOpSpec::mutation("modelServe", SideEffectHint::SeNone, "DockerPayload!", "Serve an AI model on a local port."),
     BranchOpSpec::mutation("modelDelete", SideEffectHint::SeIrreversible, "DockerPayload!", "Delete a local AI model."),
+    BranchOpSpec::mutation("registryLogin", SideEffectHint::SeNone, "DockerPayload!", "Log in to an OCI registry via Keychain and stdin `--password-stdin`."),
+    BranchOpSpec::mutation("registryLogout", SideEffectHint::SeNone, "DockerPayload!", "Log out and remove Keychain credentials for an OCI registry."),
+    BranchOpSpec::mutation("registryProxySet", SideEffectHint::SeNone, "DockerPayload!", "Configure OCI registry HTTP/HTTPS/SOCKS5 proxy mode (`inherited`/`direct`/`manual`)."),
     // Subscription
     BranchOpSpec::subscription("dockerEvents", "(topics: [String!])", "DockerEvent!", "Stream real-time Docker engine and file transfer updates."),
 ];
@@ -256,6 +262,17 @@ impl Connector for DockerConnector {
             }
             "transfers" => serde_json::to_value(file_transfer::transfer_list().await.map_err(to_ngc_err)?)
                 .map_err(to_ngc_err)?,
+            "registryPresets" => {
+                serde_json::to_value(registries::registry_presets()).map_err(to_ngc_err)?
+            }
+            "registryList" => {
+                serde_json::to_value(registries::registry_list().await.map_err(to_ngc_err)?)
+                    .map_err(to_ngc_err)?
+            }
+            "registryProxyGet" => {
+                serde_json::to_value(registries::registry_proxy_get().await.map_err(to_ngc_err)?)
+                    .map_err(to_ngc_err)?
+            }
             other => {
                 return Err(NgcErrorInfo::new(
                     NgcErrorCode::NotFound,
@@ -530,6 +547,33 @@ impl Connector for DockerConnector {
                                 .await
                                 .map_err(to_ngc_err)?,
                         )
+                    }
+                    "registryLogin" => {
+                        let server = arg_req_str(&raw, &["server"], "server")?;
+                        let username = arg_req_str(&raw, &["username"], "username")?;
+                        let password = arg_req_str(&raw, &["password"], "password")?;
+                        serde_json::to_value(
+                            registries::registry_login(server, username, password)
+                                .await
+                                .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
+                    }
+                    "registryLogout" => {
+                        let server = arg_req_str(&raw, &["server"], "server")?;
+                        registries::registry_logout(server).await.map_err(to_ngc_err)?
+                    }
+                    "registryProxySet" => {
+                        let mode = arg_req_str(&raw, &["mode"], "mode")?;
+                        let http_proxy = arg_opt_str(&raw, &["httpProxy", "http_proxy"]).map(str::to_owned);
+                        let https_proxy = arg_opt_str(&raw, &["httpsProxy", "https_proxy"]).map(str::to_owned);
+                        let no_proxy = arg_opt_str(&raw, &["noProxy", "no_proxy"]).map(str::to_owned);
+                        serde_json::to_value(
+                            registries::registry_proxy_set(mode, http_proxy, https_proxy, no_proxy)
+                                .await
+                                .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
                     }
                     other => {
                         return Err(NgcErrorInfo::new(

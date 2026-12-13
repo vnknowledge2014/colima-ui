@@ -18,6 +18,7 @@ pub(crate) mod handlers_gap;
 pub(crate) mod handlers_infra;
 pub(crate) mod handlers_kiri;
 pub(crate) mod handlers_ops;
+pub(crate) mod handlers_sandbox;
 pub mod output;
 
 use std::path::Path;
@@ -26,7 +27,7 @@ use std::sync::Once;
 use clap::{CommandFactory, FromArgMatches};
 
 use self::args::{
-    ChatArgs, Cli, Commands, GapApprovalsCommand, GapCommand, GapReceiptsCommand,
+    ChatArgs, Cli, Commands, GapApprovalsCommand, GapCommand, GapReceiptsCommand, SandboxCommand,
     DEFAULT_A2A_SESSION_ID, KNOWN_TOP_SUBCOMMANDS,
 };
 use self::client::DesktopClient;
@@ -477,6 +478,12 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
     if let Commands::Mcp { .. } = command {
         return handlers_ops::handle_mcp().await;
     }
+    if let Commands::Sandbox {
+        action: SandboxCommand::Mcp { sandbox, repo },
+    } = command
+    {
+        return handlers_sandbox::handle_sandbox_mcp(sandbox, repo).await;
+    }
 
     let desktop_client = DesktopClient::discover().await;
     let client_ref = desktop_client.as_ref();
@@ -615,6 +622,9 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
                 handlers_gap::handle_gap_unpair(peer_id, client_ref, use_json).await
             }
         },
+        Commands::Sandbox { action } => {
+            handlers_sandbox::handle_sandbox(action, client_ref, use_json).await
+        }
         Commands::System { action } => {
             handlers_infra::handle_system(action, client_ref, use_json).await
         }
@@ -866,6 +876,8 @@ mod tests {
             &["doctor"],
             &["chat", "--yes", "--mirror-ui", "Check Colima status"],
             &["mcp"],
+            &["sandbox", "ls"],
+            &["sandbox", "mcp", "--sandbox", "sb-abc12345"],
             &["system", "check"],
             &["status"],
         ];

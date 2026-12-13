@@ -39,9 +39,52 @@ describe("Settings.svelte", () => {
       plaintextRemaining: 0,
     });
     mockGapExecute.mockResolvedValue({
-      data: { __metaGraph: { generation: 1, groupCount: 7, tokensEstimate: 100, branches: [] } },
+      data: { __metaGraph: { generation: 1, groupCount: 8, tokensEstimate: 100, branches: [] } },
     });
     mockGapOp.mockImplementation(async (_kind: string, op: string) => {
+      if (op === "cliInstallStatus") {
+        return {
+          status: "missing",
+          installedPath: null,
+          bundledPath: "/Applications/ColimaUI.app/Contents/Resources/resources/bin/cui",
+          targetPath: "/usr/local/bin/cui",
+          translocated: false,
+          canInstall: true,
+          version: "0.4.0",
+          manualCommand:
+            "sudo mkdir -p '/usr/local/bin' && sudo ln -sf '/Applications/ColimaUI.app/Contents/Resources/resources/bin/cui' '/usr/local/bin/cui'",
+          hint: null,
+        };
+      }
+      if (op === "registryPresets") {
+        return [
+          {
+            id: "dockerhub",
+            name: "Docker Hub",
+            server: "docker.io",
+            category: "public",
+            hint: "Default public & Docker Hub Pro registry",
+          },
+          {
+            id: "ghcr",
+            name: "GitHub Container Registry",
+            server: "ghcr.io",
+            category: "public",
+            hint: "Use a GitHub PAT with write:packages",
+          },
+        ];
+      }
+      if (op === "registryList") {
+        return [];
+      }
+      if (op === "registryProxyGet") {
+        return {
+          mode: "inherited",
+          httpProxy: "",
+          httpsProxy: "",
+          noProxy: "localhost,127.0.0.1",
+        };
+      }
       if (op === "tlsTrustStatus") {
         return {
           osRootsLoaded: 150,
@@ -58,10 +101,10 @@ describe("Settings.svelte", () => {
           issuer: "did:web:localhost:colima-ui",
           snapshotGeneration: 1,
           branchSetHash: "abc",
-          branchCount: 7,
-          operationCount: 265,
-          readOnlyCount: 115,
-          mutatingCount: 150,
+          branchCount: 8,
+          operationCount: 282,
+          readOnlyCount: 147,
+          mutatingCount: 135,
           policyVersionHex: "0x1",
           policyVersionU64: 1,
           ed25519KeyId: "k1",
@@ -105,10 +148,16 @@ describe("Settings.svelte", () => {
     });
 
     expect(screen.getByText("About ColimaUI")).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: /search settings/i })).toBeInTheDocument();
     expect(await screen.findByText("291")).toBeInTheDocument();
+    expect(await screen.findByText("Docker Hub (docker.io)")).toBeInTheDocument();
     await waitFor(() => {
       expect(mockGapOp).toHaveBeenCalledWith("query", "tlsTrustStatus");
       expect(mockGapOp).toHaveBeenCalledWith("query", "gapStatus");
+      expect(mockGapOp).toHaveBeenCalledWith("query", "cliInstallStatus");
+      expect(mockGapOp).toHaveBeenCalledWith("query", "registryPresets");
+      expect(mockGapOp).toHaveBeenCalledWith("query", "registryList");
+      expect(mockGapOp).toHaveBeenCalledWith("query", "registryProxyGet");
     });
   });
 });

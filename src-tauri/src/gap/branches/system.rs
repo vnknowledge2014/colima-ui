@@ -19,8 +19,8 @@ use super::{
     normalize_branch_op, payload_map, query_one, resolve_topics, subscribe_sse_topics, to_ngc_err,
 };
 use crate::commands::{
-    announcements, autostart, colima, diagnostics, knowledge_bank, resolution, runtime, system,
-    system_capabilities,
+    announcements, autostart, cli_install, colima, diagnostics, knowledge_bank, resolution,
+    runtime, system, system_capabilities,
 };
 use crate::helpers::run_blocking;
 use crate::{platform, pro, subscription, telemetry, tls_roots, ui_bridge};
@@ -76,6 +76,7 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("gapTransportStatus", "SystemPayload!", "Inspect active multi-mode transport listeners (local_ipc UDS, offline_lan PQC, http_server)."),
     BranchOpSpec::query("gapLanIdentity", "SystemPayload!", "Return this gateway's RFC 10073 hybrid ML-DSA-65 + Ed25519 LAN identity and fingerprint."),
     BranchOpSpec::query("gapLanPeers", "SystemPayload!", "List TOFU-paired offline LAN peers and trust tiers."),
+    BranchOpSpec::query("cliInstallStatus", "SystemPayload!", "Inspect bundled `cui` CLI symlink status and AppTranslocation safety."),
     // Mutations
     BranchOpSpec::mutation("setSetting", SideEffectHint::SeNone, "SystemPayload!", "Persist an application setting key/value."),
     BranchOpSpec::mutation("savePreset", SideEffectHint::SeNone, "SystemPayload!", "Create or update a named VM preset."),
@@ -93,8 +94,9 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("gapSetResponseCache", SideEffectHint::SeNone, "SystemPayload!", "Persist opt-in Cedar-scoped Moka ResponseCache setting."),
     BranchOpSpec::mutation("gapLanIssueQr", SideEffectHint::SeNone, "SystemPayload!", "Issue a signed gap-pair://v1/... QR pairing URI targeting a peer hybrid public key."),
     BranchOpSpec::mutation("gapLanAcceptQr", SideEffectHint::SeNone, "SystemPayload!", "Verify and accept a signed gap-pair://v1/... QR pairing URI (defaults peer to T2)."),
-    BranchOpSpec::mutation("gapLanPromotePeer", SideEffectHint::SeReversible, "SystemPayload!", "Promote a paired TOFU LAN peer from T2 quarantine to T1."),
-    BranchOpSpec::mutation("gapLanRevokePeer", SideEffectHint::SeReversible, "SystemPayload!", "Revoke a paired LAN peer and purge its pinned hybrid fingerprint."),
+    BranchOpSpec::mutation("gapLanPromotePeer", SideEffectHint::SeNone, "SystemPayload!", "Promote a paired TOFU LAN peer from T2 quarantine to T1."),
+    BranchOpSpec::mutation("gapLanRevokePeer", SideEffectHint::SeNone, "SystemPayload!", "Revoke a paired LAN peer and purge its pinned hybrid fingerprint."),
+    BranchOpSpec::mutation("cliInstall", SideEffectHint::SeNone, "SystemPayload!", "Install or update the bundled `cui` CLI symlink onto PATH safely."),
     // Subscription
     BranchOpSpec::subscription("uiEvents", "(topics: [String!])", "SystemEvent!", "Stream UI remote navigation and agent turn events."),
 ];
@@ -377,6 +379,12 @@ impl Connector for SystemConnector {
                 let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
                 gw.lan_list_peers()
             }
+            "cliInstallStatus" => serde_json::to_value(
+                run_blocking(cli_install::cli_install_status)
+                    .await
+                    .map_err(to_ngc_err)?,
+            )
+            .map_err(to_ngc_err)?,
             other => {
                 let _ = arg_vec_str(&raw, &["_"]);
                 return Err(NgcErrorInfo::new(
@@ -580,6 +588,12 @@ impl Connector for SystemConnector {
                         let peer_id = arg_req_str(&raw, &["peerId", "peer_id"], "peerId")?;
                         gw.lan_revoke_peer(&peer_id).map_err(to_ngc_err)?
                     }
+                    "cliInstall" => serde_json::to_value(
+                        run_blocking(cli_install::cli_install)
+                            .await
+                            .map_err(to_ngc_err)?,
+                    )
+                    .map_err(to_ngc_err)?,
                     other => {
                         return Err(NgcErrorInfo::new(
                             NgcErrorCode::NotFound,

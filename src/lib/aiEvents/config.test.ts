@@ -141,7 +141,7 @@ describe("aiEvents 130-event bus parity & handlers", () => {
   it("navigate delegates to applyUiNavigatePayload supporting VALID_PAGES, ai-chat, section, and invalid-page rejection", async () => {
     const { executeEvent } = await import("../aiEventBus");
 
-    expect(VALID_PAGES.length).toBe(17);
+    expect(VALID_PAGES.length).toBe(18);
 
     const okMsg = await executeEvent("navigate", { page: "environment" });
     expect(okMsg).toBe("Navigated to environment tab.");

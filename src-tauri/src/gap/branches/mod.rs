@@ -1,6 +1,6 @@
 //! In-process zero-spawn GraphProtocol NGC (`gap.ngc.v1.Connector`) branches for ColimaUI (`v1.3.0`).
 //!
-//! All 7 domain branches (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`) share this
+//! All 8 domain branches (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox`) share this
 //! module's schema generator, prost<->JSON converters, bounded idempotency replay cache (`FED-010`),
 //! `dry_run` handler (`NGC-031`), and RAII broadcast subscription streamer (`NGC-040`).
 
@@ -9,6 +9,7 @@ pub mod docker;
 pub mod k8s;
 pub mod kb;
 pub mod net;
+pub mod sandbox;
 pub mod security;
 pub mod system;
 

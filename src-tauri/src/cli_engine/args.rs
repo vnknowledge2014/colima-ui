@@ -56,6 +56,8 @@ pub const KNOWN_TOP_SUBCOMMANDS: &[&str] = &[
     "chat",
     "mcp",
     "gap",
+    "sandbox",
+    "sandboxes",
     "system",
     "sys",
     "status",
@@ -270,6 +272,13 @@ pub enum Commands {
     Gap {
         #[command(subcommand)]
         action: GapCommand,
+    },
+
+    /// Git-backed AI coding sandboxes, patch export/apply & Scoped MCP server
+    #[command(visible_alias = "sandboxes")]
+    Sandbox {
+        #[command(subcommand)]
+        action: SandboxCommand,
     },
 
     /// Host & container runtime system utilities (`check`, `df`, `prune`, `specs`)
@@ -1571,5 +1580,71 @@ pub enum GapApprovalsCommand {
         decision: String,
         #[arg(long)]
         note: Option<String>,
+    },
+}
+
+// ============================================================================
+// 24. Sandbox
+// ============================================================================
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum SandboxCommand {
+    /// List isolated AI coding sandboxes
+    #[command(visible_alias = "list")]
+    Ls,
+
+    /// List local Git branches for a repository
+    Branches { repo: String },
+
+    /// Create a Git archive snapshot sandbox workspace and hardened container
+    Create {
+        name: String,
+        repo: String,
+        #[arg(long, default_value = "HEAD")]
+        reference: String,
+        #[arg(long, default_value = "ubuntu:24.04")]
+        image: String,
+        #[arg(long = "allow-network")]
+        allow_network: bool,
+        #[arg(long = "workspace-only")]
+        workspace_only: bool,
+    },
+
+    /// Execute a command inside a sandbox container
+    Exec {
+        id: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        argv: Vec<String>,
+    },
+
+    /// Inspect unified diff of changes inside a sandbox
+    Diff { id: String },
+
+    /// Export unified Git patch from a sandbox
+    Patch {
+        id: String,
+        #[arg(long)]
+        output: Option<String>,
+    },
+
+    /// Check or apply a sandbox patch onto its host repository
+    Apply {
+        id: String,
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+
+    /// Remove a sandbox container and workspace
+    #[command(visible_alias = "remove")]
+    Rm { id: String },
+
+    /// Serve a strictly scoped stdio MCP server pinned to one sandbox or repository
+    Mcp {
+        #[arg(long)]
+        sandbox: Option<String>,
+        #[arg(long)]
+        repo: Option<String>,
     },
 }

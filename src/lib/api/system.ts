@@ -134,3 +134,20 @@ export const sysMethods = {
       instanceProfile: profile,
     }),
 };
+
+export interface CliInstallStatus {
+  status: "app" | "other" | "missing" | string;
+  installedPath: string | null;
+  bundledPath: string | null;
+  targetPath: string;
+  translocated: boolean;
+  canInstall: boolean;
+  version: string;
+  manualCommand: string;
+  hint: string | null;
+}
+
+export const cliInstallApi = {
+  getStatus: () => gapOp<CliInstallStatus>("query", "cliInstallStatus"),
+  install: () => gapOp<CliInstallStatus>("mutation", "cliInstall"),
+};

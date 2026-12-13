@@ -242,8 +242,8 @@ describe("uiBridge & A2A Session Isolation", () => {
   });
 
   describe("applyUiNavigatePayload", () => {
-    it("navigates to all 17 valid pages (including case/whitespace normalization)", () => {
-      expect(VALID_PAGES).toHaveLength(17);
+    it("navigates to all 18 valid pages (including case/whitespace normalization)", () => {
+      expect(VALID_PAGES).toHaveLength(18);
 
       for (const page of VALID_PAGES) {
         uiState.currentPage = "dashboard";

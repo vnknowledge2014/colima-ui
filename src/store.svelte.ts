@@ -54,6 +54,7 @@ export const VALID_PAGES = [
   "linux-vms",
   "models",
   "terminal",
+  "sandboxes",
   "settings",
   "help",
 ] as const;

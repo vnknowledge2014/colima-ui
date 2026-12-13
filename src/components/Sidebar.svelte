@@ -92,6 +92,7 @@
       items: [
         { id: "models", label: t("sidebar.local_ai_models", { default: "Local AI Models" }), icon: Icons.Models },
         { id: "ai-chat", label: t("sidebar.ai_chat", { default: "AI Assistant" }), icon: Icons.AiCenter },
+        { id: "sandboxes", label: t("sidebar.sandboxes", { default: "Sandboxes" }), icon: Icons.Package },
         { id: "terminal", label: t("sidebar.terminal", { default: "Terminal" }), icon: Icons.Terminal },
         { id: "settings", label: t("sidebar.settings", { default: "Settings" }), icon: Icons.Settings },
         // Help deliberately lives in the footer, not here: it is a reference

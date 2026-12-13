@@ -6,7 +6,7 @@ const E2E_TOKEN = "e2e-web-token-colimaui";
 const METAGRAPH_PAYLOAD = {
   generation: 1,
   branchSetHash: "bhash-e2e-123456",
-  groupCount: 265,
+  groupCount: 282,
   tokensEstimate: 100,
   branches: [
     {
@@ -41,9 +41,9 @@ const METAGRAPH_PAYLOAD = {
       synopsis: "System info, settings, TLS roots & GAP status",
       nodeCategories: ["Setting"],
       edgePredicates: ["CONFIGURES"],
-      operationCount: 57,
-      readOnlyCount: 30,
-      mutatingCount: 27,
+      operationCount: 59,
+      readOnlyCount: 40,
+      mutatingCount: 19,
     },
     {
       id: "kb",
@@ -77,9 +77,9 @@ const METAGRAPH_PAYLOAD = {
       synopsis: "Containers, Images, Volumes & Networks",
       nodeCategories: ["Container"],
       edgePredicates: ["RUNS_IMAGE"],
-      operationCount: 65,
-      readOnlyCount: 30,
-      mutatingCount: 35,
+      operationCount: 71,
+      readOnlyCount: 31,
+      mutatingCount: 40,
     },
     {
       id: "colima",
@@ -93,6 +93,18 @@ const METAGRAPH_PAYLOAD = {
       readOnlyCount: 9,
       mutatingCount: 14,
     },
+    {
+      id: "sandbox",
+      protocol: "graphql",
+      trust: "T0",
+      status: "ACTIVE",
+      synopsis: "Git-backed AI coding sandboxes, patch export & Scoped MCP",
+      nodeCategories: ["Sandbox"],
+      edgePredicates: ["CLONED_FROM"],
+      operationCount: 9,
+      readOnlyCount: 4,
+      mutatingCount: 5,
+    },
   ],
 };
 
@@ -101,10 +113,10 @@ const GAP_STATUS_PAYLOAD = {
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 1,
   branchSetHash: "bhash-e2e-123456",
-  branchCount: 7,
-  operationCount: 265,
-  readOnlyCount: 121,
-  mutatingCount: 144,
+  branchCount: 8,
+  operationCount: 282,
+  readOnlyCount: 147,
+  mutatingCount: 135,
   policyVersionHex: "0xdeadbeef12345678",
   policyVersionU64: 1,
   ed25519KeyId: "colima-ed-1",
@@ -293,6 +305,41 @@ async function installWebBackendRoutes(page: Page) {
       },
       setSetting: "Setting saved",
       gapStatus: GAP_STATUS_PAYLOAD,
+      cliInstallStatus: {
+        status: "missing",
+        installedPath: null,
+        bundledPath: "/Applications/ColimaUI.app/Contents/Resources/resources/bin/cui",
+        targetPath: "/usr/local/bin/cui",
+        translocated: false,
+        canInstall: true,
+        version: "0.4.0",
+        manualCommand:
+          "sudo mkdir -p '/usr/local/bin' && sudo ln -sf '/Applications/ColimaUI.app/Contents/Resources/resources/bin/cui' '/usr/local/bin/cui'",
+        hint: null,
+      },
+      registryPresets: [
+        {
+          id: "dockerhub",
+          name: "Docker Hub",
+          server: "docker.io",
+          category: "public",
+          hint: "Default public & Docker Hub Pro registry",
+        },
+        {
+          id: "ghcr",
+          name: "GitHub Container Registry",
+          server: "ghcr.io",
+          category: "public",
+          hint: "Use a GitHub PAT with write:packages",
+        },
+      ],
+      registryList: [],
+      registryProxyGet: {
+        mode: "inherited",
+        httpProxy: "",
+        httpsProxy: "",
+        noProxy: "localhost,127.0.0.1",
+      },
       gapReceipts: [],
       gapApprovals: { pending: [], tasks: [] },
       systemCheck: {
@@ -466,9 +513,9 @@ test.describe("ColimaUI Web Mode E2E", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByText(/Gen #1 · 7 branches · 265 ops · ~100 tokens/i),
+      dialog.getByText(/Gen #1 · 8 branches · 282 ops · ~100 tokens/i),
     ).toBeVisible();
-    await expect(dialog.getByText(/265 branches/i)).toHaveCount(0);
+    await expect(dialog.getByText(/282 branches/i)).toHaveCount(0);
 
     await dialog.getByRole("button", { name: /^Explain$/i }).click();
     await expect(dialog.getByTestId("gap-explain-report")).toBeVisible();

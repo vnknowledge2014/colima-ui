@@ -7,8 +7,11 @@
   import { setLanguage, getLanguage, t } from "../lib/i18n.svelte";
   import { dashboardState, uiState } from "../store.svelte";
   import AIPanelSettings from "../components/settings/AIPanelSettings.svelte";
+  import CliInstallerSection from "../components/settings/CliInstallerSection.svelte";
   import GraphProtocolSection from "../components/settings/GraphProtocolSection.svelte";
   import PrivacySettings from "../components/settings/PrivacySettings.svelte";
+  import RegistrySettings from "../components/settings/RegistrySettings.svelte";
+  import SettingsSearchBar from "../components/settings/SettingsSearchBar.svelte";
   import SettingsSection from "../components/settings/SettingsSection.svelte";
   import UpdateSettings from "../components/settings/UpdateSettings.svelte";
   import ResourceSaverSettings from "../components/settings/ResourceSaverSettings.svelte";
@@ -23,6 +26,112 @@
   let tlsSummary = $state<TlsTrustSummary | null>(null);
   let tlsLoading = $state(false);
   let tlsError = $state<string | null>(null);
+  let highlightedSection = $state<string | null>(null);
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function jumpToSection(id: string) {
+    highlightedSection = id;
+    if (highlightTimer) clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => {
+      highlightedSection = null;
+    }, 2000);
+    if (typeof document !== "undefined") {
+      document
+        .getElementById(`settings-${id}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
+  $effect(() => {
+    const target = uiState.settingsSection;
+    if (target) {
+      uiState.settingsSection = null;
+      jumpToSection(target);
+    }
+  });
+
+  const searchableSections = $derived([
+    {
+      id: "appearance",
+      title: t("settings.appearance", { default: "Appearance" }),
+      keywords: ["language", "ngôn ngữ", "言語", "语言", "theme", "appearance"],
+    },
+    {
+      id: "dependencies",
+      title: t("settings.deps_title", { default: "System Dependencies" }),
+      keywords: ["colima", "docker", "lima", "binary", "dependencies", "phụ thuộc", "依存"],
+    },
+    {
+      id: "colima-config",
+      title: t("settings.colima_config_title", { default: "Colima Configuration" }),
+      keywords: ["cpu", "ram", "memory", "disk", "vm", "vz", "qemu", "rosetta", "cấu hình"],
+    },
+    {
+      id: "cli-installer",
+      title: t("settings.cli.title", { default: "Terminal CLI (cui)" }),
+      keywords: ["cli", "cui", "symlink", "/usr/local/bin", "path", "apptranslocation", "cài đặt cli"],
+    },
+    {
+      id: "registries",
+      title: t("settings.registries.title", { default: "Container Registries & Proxy" }),
+      keywords: ["registry", "registries", "login", "keychain", "ghcr", "ecr", "proxy", "http_proxy", "no_proxy", "đăng nhập"],
+    },
+    {
+      id: "migration-domains",
+      title: t("settings.migration_domains_title", { default: "Migration & Local Domains" }),
+      keywords: ["import", "migration", "orbstack", "podman", "rancher", "domains", ".colima.localhost", "dns"],
+    },
+    {
+      id: "tray",
+      title: t("settings.tray_title", { default: "Menu Bar & Tray" }),
+      keywords: ["tray", "menubar", "autostart", "khay hệ thống", "メニューバー"],
+    },
+    {
+      id: "notifications",
+      title: t("settings.notifications_title", { default: "Notifications" }),
+      keywords: ["notification", "alert", "thông báo", "通知"],
+    },
+    {
+      id: "self-healing",
+      title: t("settings.self_heal_title", { default: "Self-Healing" }),
+      keywords: ["self-heal", "recovery", "auto repair", "tự phục hồi", "自動修復"],
+    },
+    {
+      id: "resource-saver",
+      title: t("settings.resource_saver_title", { default: "Resource Saver" }),
+      keywords: ["resource saver", "auto pause", "idle", "tiết kiệm", "省リソース"],
+    },
+    {
+      id: "ai-panel",
+      title: t("settings.ai_panel_title", { default: "AI Assistant" }),
+      keywords: ["ai", "ollama", "anthropic", "openai", "gemini", "model", "keychain", "assistant"],
+    },
+    {
+      id: "graphprotocol",
+      title: t("gap.section_title", { default: "GraphProtocol (GAP v1.3.0)" }),
+      keywords: ["graphprotocol", "gap", "mcp", "a2a", "ag-ui", "pqc", "ml-dsa-65", "uds", "hub.sock", "lan", "qr", "responsecache", "snapshotcache"],
+    },
+    {
+      id: "tls-trust",
+      title: t("settings.tls_trust_title", { default: "TLS Trust Store" }),
+      keywords: ["tls", "ssl", "certificate", "ca", "ssl_cert_file", "roots", "keychain", "chứng chỉ"],
+    },
+    {
+      id: "privacy",
+      title: t("settings.privacy_title", { default: "Privacy & Telemetry" }),
+      keywords: ["privacy", "telemetry", "analytics", "riêng tư", "プライバシー"],
+    },
+    {
+      id: "updates",
+      title: t("settings.updates_title", { default: "Updates" }),
+      keywords: ["update", "updater", "version", "cập nhật", "アップデート"],
+    },
+    {
+      id: "about",
+      title: t("settings.about_title", { default: "About ColimaUI" }),
+      keywords: ["about", "version", "tauri", "svelte", "rust", "giới thiệu", "ライセンス"],
+    },
+  ]);
 
   function getTlsTrustApi(): typeof tlsTrustApiType | undefined {
     try {
@@ -70,8 +179,10 @@
 
 <div class="content-body">
   <div style="max-width: 800px; padding-bottom: 60px;">
-  
+    <SettingsSearchBar sections={searchableSections} onSelect={jumpToSection} />
+
     <!-- Appearance Settings -->
+    <div id="settings-appearance" class:settings-highlight={highlightedSection === "appearance"}>
     <SettingsSection title={t('settings.appearance', { default: 'Appearance' })} icon="Settings">
       <div style="display: flex; flex-direction: column; gap: 16px;">
         <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -90,8 +201,10 @@
         </div>
       </div>
     </SettingsSection>
+    </div>
 
   <!-- System Dependencies -->
+  <div id="settings-dependencies" class:settings-highlight={highlightedSection === "dependencies"}>
   <SettingsSection title="System Dependencies">
     <div style="display: flex; flex-direction: column; gap: 0;">
       {#each deps as dep, i (dep.name)}
@@ -115,9 +228,21 @@
       {/each}
     </div>
   </SettingsSection>
+  </div>
 
-  <ColimaConfig />
+  <div id="settings-colima-config" class:settings-highlight={highlightedSection === "colima-config"}>
+    <ColimaConfig />
+  </div>
 
+  <div id="settings-cli-installer" class:settings-highlight={highlightedSection === "cli-installer"}>
+    <CliInstallerSection />
+  </div>
+
+  <div id="settings-registries" class:settings-highlight={highlightedSection === "registries"}>
+    <RegistrySettings />
+  </div>
+
+  <div id="settings-migration-domains" class:settings-highlight={highlightedSection === "migration-domains"}>
   <SettingsSection title={t('settings.migration_domains_title', { default: 'Migration & Local Domains' })}>
     <div style="display: flex; flex-direction: column; gap: 16px;">
       <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;">
@@ -145,14 +270,28 @@
       </div>
     </div>
   </SettingsSection>
+  </div>
 
-  <TraySettings />
+  <div id="settings-tray" class:settings-highlight={highlightedSection === "tray"}>
+    <TraySettings />
+  </div>
 
-  <NotificationSettings />
-  <SelfHealing />
-  <ResourceSaverSettings />
-  <AIPanelSettings />
-  <GraphProtocolSection />
+  <div id="settings-notifications" class:settings-highlight={highlightedSection === "notifications"}>
+    <NotificationSettings />
+  </div>
+  <div id="settings-self-healing" class:settings-highlight={highlightedSection === "self-healing"}>
+    <SelfHealing />
+  </div>
+  <div id="settings-resource-saver" class:settings-highlight={highlightedSection === "resource-saver"}>
+    <ResourceSaverSettings />
+  </div>
+  <div id="settings-ai-panel" class:settings-highlight={highlightedSection === "ai-panel"}>
+    <AIPanelSettings />
+  </div>
+  <div id="settings-graphprotocol" class:settings-highlight={highlightedSection === "graphprotocol"}>
+    <GraphProtocolSection />
+  </div>
+  <div id="settings-tls-trust" class:settings-highlight={highlightedSection === "tls-trust"}>
   <SettingsSection title={t('settings.tls_trust_title', { default: 'TLS Trust Store' })}>
     <div style="display: flex; flex-direction: column; gap: 12px;">
       <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
@@ -201,10 +340,16 @@
       {/if}
     </div>
   </SettingsSection>
-  <PrivacySettings />
-  <UpdateSettings />
+  </div>
+  <div id="settings-privacy" class:settings-highlight={highlightedSection === "privacy"}>
+    <PrivacySettings />
+  </div>
+  <div id="settings-updates" class:settings-highlight={highlightedSection === "updates"}>
+    <UpdateSettings />
+  </div>
 
   <!-- About -->
+  <div id="settings-about" class:settings-highlight={highlightedSection === "about"}>
   <SettingsSection title="About ColimaUI">
     <p style="font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.7; margin: 0;">
       ColimaUI is a cross-platform graphical interface for managing Colima instances,
@@ -220,9 +365,11 @@
       <span class="badge" style="background: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--accent-green);">Rust</span>
     </div>
   </SettingsSection>
+  </div>
 
   <!-- Third-party notices. EPL-2.0 obliges us to name the component, state the
        licence, and point at the source we redistribute. -->
+  <div id="settings-licenses" class:settings-highlight={highlightedSection === "licenses"}>
   <SettingsSection title="Open Source Licenses">
     <p style="font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.7; margin: 0;">
       ColimaUI bundles third-party components. Their licenses apply to those components only.
@@ -240,6 +387,7 @@
     </ul>
   </SettingsSection>
   </div>
+  </div>
 </div>
 
 <EngineMigrationModal
@@ -247,3 +395,11 @@
   availableProfiles={dashboardState.colimaInstances.map((i) => i.name)}
   onClose={() => (showMigrationModal = false)}
 />
+
+<style>
+  .settings-highlight {
+    border-radius: var(--radius-md);
+    box-shadow: 0 0 0 2px var(--accent-blue);
+    transition: box-shadow 0.2s ease;
+  }
+</style>
