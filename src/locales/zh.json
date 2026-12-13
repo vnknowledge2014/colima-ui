@@ -924,7 +924,41 @@
     "actions": "Actions",
     "tag_action": "标记镜像",
     "remove": "删除镜像",
-    "load_failed_title": "无法加载 Docker 镜像"
+    "load_failed_title": "无法加载 Docker 镜像",
+    "buildx": {
+      "tab": "Buildx 构建器",
+      "create_heading": "创建多平台构建器",
+      "create_desc": "创建支持 arm64/amd64 多架构镜像构建的 BuildKit 构建器。",
+      "name_label": "构建器名称",
+      "driver_label": "驱动类型",
+      "platforms_label": "目标平台",
+      "use_on_create": "设为当前构建器",
+      "bootstrap_on_create": "立即引导启动",
+      "creating": "创建中…",
+      "create_btn": "创建构建器",
+      "empty": "未检测到 Buildx 构建器。",
+      "active_badge": "当前使用",
+      "use_btn": "启用",
+      "remove_btn": "删除",
+      "remove_title": "删除 Buildx 构建器",
+      "remove_confirm": "确定永久删除 Buildx 构建器 '{name}'？",
+      "created_toast": "已创建 Buildx 构建器 {name}",
+      "activated_toast": "已切换当前 Buildx 构建器为 {name}",
+      "removed_toast": "已删除 Buildx 构建器 {name}"
+    },
+    "inspector": {
+      "tab_overview": "概览 JSON",
+      "tab_layers": "镜像层",
+      "tab_files": "文件浏览（只读）",
+      "loading_layers": "正在加载镜像层…",
+      "layer_count": "{count} 层",
+      "loading_fs": "正在检查导出镜像归档…",
+      "empty_dir": "目录为空。",
+      "select_file": "选择镜像内的常规文件以预览内容（敏感凭据已自动脱敏）。",
+      "truncated": "已截断 (256 KiB)",
+      "binary_notice": "检测到二进制负载；已跳过文本预览。",
+      "symlink_blocked": "只读预览已阻止直接跟随符号链接目标 ({path})。"
+    }
   },
   "activity": {
     "title": "活动",
@@ -1806,5 +1840,32 @@
     "delete_confirm_title": "删除沙盒",
     "delete_confirm_msg": "确定永久删除沙盒 {id} 及其隔离工作区？",
     "removed_toast": "已删除沙盒 {id}"
+  },
+  "k8s": {
+    "routes": {
+      "unavailable_hint": "此集群未安装 OpenShift Route API (route.openshift.io)。"
+    },
+    "migrate": {
+      "action": "迁移 / 导出纯净 YAML",
+      "short_btn": "迁移 / YAML",
+      "title": "迁移工作负载 / 导出纯净 YAML",
+      "target_ctx": "目标上下文",
+      "current_ctx": "当前活跃上下文",
+      "target_ns": "目标命名空间",
+      "target_name": "工作负载名称",
+      "strip_affinity": "剥离 nodeName、nodeSelector 和 affinity 规则",
+      "refresh_yaml": "重新生成纯净 YAML",
+      "warnings_heading": "需手动检查的引用资源",
+      "stripped_label": "已剥离临时字段：",
+      "dry_result": "空运行输出：",
+      "apply_result": "应用输出：",
+      "copy_yaml": "复制 YAML",
+      "dry_run_btn": "空运行测试",
+      "applying": "正在应用…",
+      "apply_btn": "迁移工作负载",
+      "dry_ok": "空运行检查已通过",
+      "applied_ok": "已将 {name} 迁移至 {ns}",
+      "copied": "已复制纯净 YAML 到剪贴板"
+    }
   }
 }

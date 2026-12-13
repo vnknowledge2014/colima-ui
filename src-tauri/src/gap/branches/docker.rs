@@ -16,9 +16,9 @@ use super::{
     query_one, resolve_topics, subscribe_sse_topics_async, to_ngc_err,
 };
 use crate::commands::{
-    compose, compose_autofix, compose_autofix_apply, compose_diagnose, compose_intel,
-    container_diagnose, container_fs, containers, file_transfer, file_watch_bridge, image_needs,
-    models, networks, registries, topology, volumes,
+    buildx, compose, compose_autofix, compose_autofix_apply, compose_diagnose, compose_intel,
+    container_diagnose, container_fs, containers, file_transfer, file_watch_bridge, image_inspect,
+    image_needs, models, networks, registries, topology, volumes,
 };
 
 const TYPES_SDL: &str = r#"
@@ -64,6 +64,11 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("registryPresets", "DockerPayload!", "List 22 curated container registry presets."),
     BranchOpSpec::query("registryList", "DockerPayload!", "List configured OCI registries (with Keychain status; never exposes credentials)."),
     BranchOpSpec::query("registryProxyGet", "DockerPayload!", "Inspect current OCI registry proxy configuration (`inherited`/`direct`/`manual`)."),
+    BranchOpSpec::query("buildxList", "DockerPayload!", "List configured Docker Buildx multi-platform builders."),
+    BranchOpSpec::query("buildxInspect", "DockerPayload!", "Inspect nodes and platforms for a Docker Buildx builder."),
+    BranchOpSpec::query("imageLayers", "DockerPayload!", "Inspect Dockerfile layer history and image metadata."),
+    BranchOpSpec::query("imageFsBrowse", "DockerPayload!", "Browse read-only directory entries inside an unstarted container image."),
+    BranchOpSpec::query("imageFsPreview", "DockerPayload!", "Preview bounded redacted file contents inside an unstarted container image."),
     // Mutations
     BranchOpSpec::mutation_reversible("startContainer", "stopContainer", "DockerPayload!", "Start a stopped Docker container."),
     BranchOpSpec::mutation("stopContainer", SideEffectHint::SeNone, "DockerPayload!", "Stop a running Docker container."),
@@ -105,6 +110,9 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("registryLogin", SideEffectHint::SeNone, "DockerPayload!", "Log in to an OCI registry via Keychain and stdin `--password-stdin`."),
     BranchOpSpec::mutation("registryLogout", SideEffectHint::SeNone, "DockerPayload!", "Log out and remove Keychain credentials for an OCI registry."),
     BranchOpSpec::mutation("registryProxySet", SideEffectHint::SeNone, "DockerPayload!", "Configure OCI registry HTTP/HTTPS/SOCKS5 proxy mode (`inherited`/`direct`/`manual`)."),
+    BranchOpSpec::mutation("buildxCreate", SideEffectHint::SeNone, "DockerPayload!", "Create a new Docker Buildx builder instance with validated driver and platforms."),
+    BranchOpSpec::mutation("buildxUse", SideEffectHint::SeNone, "DockerPayload!", "Switch the active default Docker Buildx builder."),
+    BranchOpSpec::mutation("buildxRemove", SideEffectHint::SeIrreversible, "DockerPayload!", "Remove a custom Docker Buildx builder instance."),
     // Subscription
     BranchOpSpec::subscription("dockerEvents", "(topics: [String!])", "DockerEvent!", "Stream real-time Docker engine and file transfer updates."),
 ];
@@ -272,6 +280,38 @@ impl Connector for DockerConnector {
             "registryProxyGet" => {
                 serde_json::to_value(registries::registry_proxy_get().await.map_err(to_ngc_err)?)
                     .map_err(to_ngc_err)?
+            }
+            "buildxList" => serde_json::to_value(buildx::buildx_list().await.map_err(to_ngc_err)?)
+                .map_err(to_ngc_err)?,
+            "buildxInspect" => {
+                let name = arg_req_str(&raw, &["name"], "name")?;
+                serde_json::to_value(buildx::buildx_inspect(&name).await.map_err(to_ngc_err)?)
+                    .map_err(to_ngc_err)?
+            }
+            "imageLayers" => {
+                let image = arg_req_str(&raw, &["image", "imageRef", "imageId"], "image")?;
+                serde_json::to_value(image_inspect::image_layers(&image).await.map_err(to_ngc_err)?)
+                    .map_err(to_ngc_err)?
+            }
+            "imageFsBrowse" => {
+                let image = arg_req_str(&raw, &["image", "imageRef", "imageId"], "image")?;
+                let path = arg_str(&raw, &["path"], "/");
+                serde_json::to_value(
+                    image_inspect::image_fs_browse(&image, &path)
+                        .await
+                        .map_err(to_ngc_err)?,
+                )
+                .map_err(to_ngc_err)?
+            }
+            "imageFsPreview" => {
+                let image = arg_req_str(&raw, &["image", "imageRef", "imageId"], "image")?;
+                let path = arg_req_str(&raw, &["path"], "path")?;
+                serde_json::to_value(
+                    image_inspect::image_fs_preview(&image, &path)
+                        .await
+                        .map_err(to_ngc_err)?,
+                )
+                .map_err(to_ngc_err)?
             }
             other => {
                 return Err(NgcErrorInfo::new(
@@ -574,6 +614,27 @@ impl Connector for DockerConnector {
                                 .map_err(to_ngc_err)?,
                         )
                         .map_err(to_ngc_err)?
+                    }
+                    "buildxCreate" => {
+                        let name = arg_req_str(&raw, &["name"], "name")?;
+                        let driver = arg_opt_str(&raw, &["driver"]).map(str::to_owned);
+                        let platforms = arg_vec_str(&raw, &["platforms", "platform"]);
+                        let use_builder = arg_bool(&raw, &["use", "useBuilder", "use_builder"], true);
+                        let bootstrap = arg_bool(&raw, &["bootstrap"], false);
+                        serde_json::to_value(
+                            buildx::buildx_create(name, driver, platforms, use_builder, bootstrap)
+                                .await
+                                .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
+                    }
+                    "buildxUse" => {
+                        let name = arg_req_str(&raw, &["name"], "name")?;
+                        buildx::buildx_use(&name).await.map_err(to_ngc_err)?
+                    }
+                    "buildxRemove" => {
+                        let name = arg_req_str(&raw, &["name"], "name")?;
+                        buildx::buildx_remove(&name).await.map_err(to_ngc_err)?
                     }
                     other => {
                         return Err(NgcErrorInfo::new(

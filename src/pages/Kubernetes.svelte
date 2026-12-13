@@ -12,6 +12,18 @@
   import { parseItems, timeAgo, statusColor, getColumns } from "../lib/k8sUtils";
   import XRay from "./XRay.svelte";
   import ClusterTopology from "./ClusterTopology.svelte";
+  import WorkloadMigrateModal from "../components/k8s/WorkloadMigrateModal.svelte";
+
+  const MIGRATABLE_RESOURCES = new Set([
+    "deployments",
+    "statefulsets",
+    "daemonsets",
+    "jobs",
+    "cronjobs",
+    "services",
+    "configmaps",
+    "routes",
+  ]);
 
   // Use the global state
   let connected = $derived(k8sState.connected);
@@ -63,6 +75,8 @@
     concurrency: number;
   } | null>(null);
   let ctxMenu = $state<{ x: number; y: number; item: K8sResource } | null>(null);
+  let routesHint = $state<string | null>(null);
+  let migrateModal = $state<{ kind: string; namespace: string; name: string } | null>(null);
   
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
@@ -95,6 +109,7 @@
       items: [
         { id: "services", label: "Services", resource: "services" },
         { id: "ingresses", label: "Ingresses", resource: "ingresses" },
+        { id: "routes", label: "Routes", resource: "routes" },
       ],
     },
     {
@@ -205,11 +220,26 @@
   async function fetchData() {
     if (!k8sState.connected) return;
     k8sState.dataLoading = true;
+    routesHint = null;
     try {
       if (k8sState.activeResource.startsWith("crd:")) {
         const crdName = k8sState.activeResource.slice(4);
         const raw = await k8sApi.crdResources(crdName, k8sState.namespace);
         k8sState.items = parseItems(raw);
+        return;
+      }
+      if (k8sState.activeResource === "routes") {
+        const report = await k8sApi.routes(k8sState.namespace);
+        if (!report.available) {
+          routesHint =
+            report.hint ||
+            t("k8s.routes.unavailable_hint", {
+              default: "OpenShift Route API (route.openshift.io) is not installed on this cluster.",
+            });
+          k8sState.items = [];
+          return;
+        }
+        k8sState.items = parseItems(report.routes);
         return;
       }
       const info = ALL_ITEMS.find(i => i.id === k8sState.activeResource);
@@ -435,6 +465,18 @@
     if (activeInfo?.canRestart) {
       result.push({ label: "Restart", action: async () => await handleRestart(item) });
     }
+    if (MIGRATABLE_RESOURCES.has(activeResource)) {
+      result.push({
+        label: t("k8s.migrate.action", { default: "Migrate / Export Clean YAML" }),
+        action: () => {
+          migrateModal = {
+            kind: activeInfo?.resource || activeResource,
+            namespace: item.namespace || k8sState.namespace || "default",
+            name: item.name,
+          };
+        },
+      });
+    }
     if (activeResource === "services") {
       result.push({ label: "⚡ Benchmark", action: async () => {
         benchModal = item;
@@ -582,6 +624,12 @@
           </span>
         </div>
 
+        {#if activeResource === "routes" && routesHint}
+          <div class="card" style="padding: 12px 16px; margin-bottom: 12px; border-color: var(--accent-yellow); color: var(--accent-yellow); font-size: var(--text-sm);">
+            {routesHint}
+          </div>
+        {/if}
+
         {#if dataLoading}
           <div style="display: flex; justify-content: center; padding: 40px;">
             <div class="spinner"></div>
@@ -707,6 +755,21 @@
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
                   </button>
                 {/if}
+                {#if MIGRATABLE_RESOURCES.has(activeResource)}
+                  <button
+                    type="button"
+                    class="btn btn-ghost"
+                    onclick={() => {
+                      migrateModal = {
+                        kind: activeInfo?.resource || activeResource,
+                        namespace: selectedItem?.namespace || k8sState.namespace || "default",
+                        name: selectedItem?.name || "",
+                      };
+                    }}
+                  >
+                    {t("k8s.migrate.short_btn", { default: "Migrate / YAML" })}
+                  </button>
+                {/if}
                 <button class="btn btn-ghost" onclick={() => selectedItem = null} aria-label="Close details" title="Close details">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                 </button>
@@ -787,6 +850,18 @@
 
       {#if ctxMenu}
         <ContextMenu x={ctxMenu.x} y={ctxMenu.y} items={getCtxItems(ctxMenu.item)} onClose={() => ctxMenu = null} />
+      {/if}
+
+      {#if migrateModal}
+        <WorkloadMigrateModal
+          kind={migrateModal.kind}
+          sourceNamespace={migrateModal.namespace}
+          name={migrateModal.name}
+          contexts={contexts}
+          namespaces={namespaces.map((n) => n.name)}
+          onClose={() => (migrateModal = null)}
+          onMigrated={() => void fetchData()}
+        />
       {/if}
 
       {#if benchModal}

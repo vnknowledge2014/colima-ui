@@ -5,18 +5,59 @@ import { dockerState } from "../store.svelte";
 import { dockerApi } from "../lib/api";
 import type { DockerImage } from "../lib/api";
 
-vi.mock("../lib/api", () => ({
-  dockerApi: {
+const { mockDockerApi, mockGetRuntimeInfo } = vi.hoisted(() => ({
+  mockDockerApi: {
     listImages: vi.fn(),
     pullImage: vi.fn().mockResolvedValue(""),
     removeImage: vi.fn().mockResolvedValue(undefined),
     pruneImages: vi.fn().mockResolvedValue(""),
     inspectImage: vi.fn().mockResolvedValue('{"Id":"sha256:abc"}'),
     tagImage: vi.fn().mockResolvedValue(undefined),
+    buildxList: vi.fn().mockResolvedValue([
+      {
+        name: "default",
+        driver: "docker",
+        endpoint: "unix:///var/run/docker.sock",
+        status: "running",
+        isDefault: true,
+        platforms: ["linux/arm64"],
+        nodes: [],
+      },
+    ]),
+    buildxInspect: vi.fn().mockResolvedValue({
+      name: "default",
+      driver: "docker",
+      status: "running",
+      platforms: ["linux/arm64"],
+      raw: "Name: default",
+    }),
+    buildxCreate: vi.fn(),
+    buildxUse: vi.fn(),
+    buildxRemove: vi.fn(),
+    imageLayers: vi.fn().mockResolvedValue({
+      image: "gap-ga-runner:ubuntu24.04",
+      architecture: "arm64",
+      os: "linux",
+      digest: "sha256:eab13e8c63001122",
+      totalSizeBytes: 1024,
+      layerCount: 1,
+      layers: [],
+    }),
+    imageFsBrowse: vi.fn().mockResolvedValue([]),
+    imageFsPreview: vi.fn(),
   },
+  mockGetRuntimeInfo: vi.fn().mockResolvedValue("docker"),
+}));
+
+vi.mock("../lib/api", () => ({
+  dockerApi: mockDockerApi,
   sysMethods: {
-    getRuntimeInfo: vi.fn().mockResolvedValue("docker"),
+    getRuntimeInfo: mockGetRuntimeInfo,
   },
+}));
+
+vi.mock("../lib/api/docker", () => ({
+  dockerApi: mockDockerApi,
 }));
 
 vi.mock("../lib/topology-link", () => ({
@@ -116,5 +157,15 @@ describe("Images.svelte table layout & row action controls", () => {
     await fireEvent.click(removeBtn);
 
     expect(screen.getByRole("heading", { level: 2, name: /Remove Image/i })).toBeDefined();
+  });
+
+  it("switches to Buildx Builders tab and lists configured builders", async () => {
+    render(Images);
+
+    await fireEvent.click(screen.getByRole("tab", { name: "Buildx Builders" }));
+    expect(await screen.findByText("Create Multi-Platform Builder")).toBeDefined();
+    await waitFor(() => {
+      expect(dockerApi.buildxList).toHaveBeenCalled();
+    });
   });
 });

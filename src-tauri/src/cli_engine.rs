@@ -14,6 +14,7 @@
 
 pub mod args;
 pub mod client;
+pub(crate) mod handlers_buildx;
 pub(crate) mod handlers_gap;
 pub(crate) mod handlers_infra;
 pub(crate) mod handlers_kiri;
@@ -625,6 +626,9 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
         Commands::Sandbox { action } => {
             handlers_sandbox::handle_sandbox(action, client_ref, use_json).await
         }
+        Commands::Buildx { action } => {
+            handlers_buildx::handle_buildx(action, client_ref, use_json).await
+        }
         Commands::System { action } => {
             handlers_infra::handle_system(action, client_ref, use_json).await
         }
@@ -878,6 +882,8 @@ mod tests {
             &["mcp"],
             &["sandbox", "ls"],
             &["sandbox", "mcp", "--sandbox", "sb-abc12345"],
+            &["buildx", "ls"],
+            &["buildx", "create", "multiarch", "--driver", "docker-container", "--platform", "linux/arm64,linux/amd64", "--use"],
             &["system", "check"],
             &["status"],
         ];

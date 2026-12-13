@@ -1,0 +1,501 @@
+import { test, expect, type Page, type Route } from "@playwright/test";
+
+const E2E_TOKEN = "e2e-visual-matrix-token";
+const API_ORIGIN = "http://127.0.0.1:11420";
+
+const VIEWPORTS = [
+  { name: "desktop-1440", width: 1440, height: 900 },
+  { name: "laptop-1280", width: 1280, height: 800 },
+  { name: "compact-920", width: 920, height: 680 },
+] as const;
+
+const MATRIX_OP_DATA: Record<string, unknown> = {
+  allSettings: {
+    "app.language": "en",
+    "telemetry.consent": "granted",
+    colimaui_setup_complete: "true",
+    colimaui_tour_complete: "true",
+    ai_provider: "ollama-local",
+    ai_model: "",
+    "ai_model.ollama-local": "gemma4:31b-cloud",
+  },
+  setSetting: "Setting saved",
+  telemetryShouldPrompt: false,
+  telemetryConsent: "granted",
+  announcements: [],
+  proStatus: { licensed: false, licenseEmail: null },
+  entitlementCheck: { licensed: false },
+  autostartStatus: { enabled: false },
+  localDomainsStatus: { running: false, domains: [], routes: [] },
+  shareTunnelStatus: { active: false, tunnels: [] },
+  platform: { os: "macos", arch: "aarch64", wsl: false, wsl_available: false, package_managers: [] },
+  engineResources: null,
+  runtimeInfo: "docker",
+  kindList: "No kind clusters found.",
+  limaList: [],
+  selfHealConfig: { enabled: false, rules: [] },
+  gapStatus: {
+    protocolVersion: "1.3.0",
+    issuer: "did:web:localhost:colima-ui",
+    snapshotGeneration: 1,
+    branchSetHash: "bhash-visual-matrix",
+    branchCount: 8,
+    operationCount: 293,
+    readOnlyCount: 154,
+    mutatingCount: 139,
+    policyVersionHex: "0xdeadbeef01",
+    policyVersionU64: 1,
+    ed25519KeyId: "colimaui-ed25519-1",
+    mldsa65KeyId: "colimaui-mldsa65-1",
+    pendingApprovals: 0,
+    receiptCount: 1,
+    peerInbound: false,
+    snapshotCacheHit: true,
+    responseCacheEnabled: true,
+    warnings: [],
+    endpoints: {
+      graphql: `${API_ORIGIN}/graphql`,
+      graphqlStream: `${API_ORIGIN}/graphql/stream`,
+      mcp: `${API_ORIGIN}/mcp`,
+      a2a: `${API_ORIGIN}/a2a`,
+      agUi: `${API_ORIGIN}/ag-ui`,
+      agUiCapabilities: `${API_ORIGIN}/ag-ui/capabilities`,
+      agentCard: `${API_ORIGIN}/.well-known/agent-card.json`,
+      jwks: `${API_ORIGIN}/.well-known/gap-jwks.json`,
+    },
+  },
+  systemCheck: {
+    os: "macos",
+    arch: "aarch64",
+    colima_installed: true,
+    docker_installed: true,
+    lima_installed: true,
+    colima_version: "colima version 0.10.3",
+    docker_version: "29.2.1",
+    lima_version: "2.0.3",
+    instances: [
+      {
+        name: "default",
+        status: "Running",
+        arch: "aarch64",
+        cpus: 4,
+        memory: 8589934592,
+        disk: 64424509440,
+        runtime: "docker",
+        address: "192.168.106.2",
+        kubernetes: true,
+      },
+    ],
+  },
+  instances: [
+    {
+      name: "default",
+      status: "Running",
+      arch: "aarch64",
+      cpus: 4,
+      memory: 8589934592,
+      disk: 64424509440,
+      runtime: "docker",
+      address: "192.168.106.2",
+      kubernetes: true,
+    },
+  ],
+  containers: [
+    {
+      Id: "c1234567890",
+      Names: "/e2e-nginx",
+      Image: "nginx:alpine",
+      State: "running",
+      Status: "Up 10 minutes",
+      Ports: "0.0.0.0:8080->80/tcp",
+      CreatedAt: "2026-12-10T00:00:00Z",
+      Size: "48MB",
+      Command: "nginx -g 'daemon off;'",
+    },
+  ],
+  images: [
+    {
+      Id: "sha256:img11223344",
+      Repository: "nginx",
+      Tag: "latest",
+      Size: "192 MB",
+      CreatedAt: "2026-12-10T00:00:00Z",
+    },
+  ],
+  inspectImage: JSON.stringify([{ Id: "sha256:img11223344", Architecture: "arm64", Os: "linux" }], null, 2),
+  imageLayers: {
+    image: "nginx:latest",
+    architecture: "arm64",
+    os: "linux",
+    digest: "sha256:img11223344",
+    totalSizeBytes: 192_000_000,
+    layerCount: 2,
+    layers: [
+      {
+        id: "sha256:l1",
+        createdAt: "2026-12-10",
+        createdBy: "CMD [\"nginx\",\"-g\",\"daemon off;\"]",
+        size: "0B",
+        sizeBytes: 0,
+        comment: "",
+        emptyLayer: true,
+      },
+      {
+        id: "sha256:l2",
+        createdAt: "2026-12-10",
+        createdBy: "apk add --no-cache nginx",
+        size: "25MB",
+        sizeBytes: 25_000_000,
+        comment: "",
+        emptyLayer: false,
+      },
+    ],
+  },
+  imageFsPreview: {
+    path: "/etc/nginx.conf",
+    content: "worker_processes auto;",
+    truncated: false,
+    isBinary: false,
+    sizeBytes: 22,
+  },
+  buildxList: [
+    {
+      name: "default",
+      driver: "docker",
+      endpoint: "unix:///var/run/docker.sock",
+      status: "running",
+      isDefault: true,
+      platforms: ["linux/arm64"],
+      nodes: [],
+    },
+    {
+      name: "multiarch",
+      driver: "docker-container",
+      endpoint: "colima",
+      status: "running",
+      isDefault: false,
+      platforms: ["linux/arm64", "linux/amd64"],
+      nodes: [],
+    },
+  ],
+  sandboxList: [
+    {
+      id: "sb-matrix01",
+      name: "agent-fix",
+      repoPath: "/Users/dev/demo-repo",
+      reference: "main",
+      baseCommit: "deadbeef1234",
+      image: "ubuntu:24.04",
+      workspacePath: "/Users/dev/.colima-ui/sandboxes/sb-matrix01/workspace",
+      containerId: null,
+      containerName: "colimaui-sb-matrix01",
+      allowNetwork: false,
+      workspaceOnly: true,
+      status: "workspace_ready",
+      createdAt: "2026-12-14T00:00:00Z",
+    },
+  ],
+  sandboxBranches: [{ name: "main", commit: "deadbeef", isHead: true }],
+  sandboxDiff: {
+    id: "sb-matrix01",
+    baseCommit: "deadbeef",
+    filesChanged: 1,
+    insertions: 2,
+    deletions: 0,
+    truncated: false,
+    diff: "+fixed",
+  },
+  k8sContexts: "colima\nkind-prod",
+  k8sCurrentContext: "colima",
+  k8sCheck: "Kubernetes control plane is running at https://127.0.0.1:6443",
+  k8sNamespaces: [{ name: "default", status: "Active", age: "2026-12-01T00:00:00Z" }],
+  k8sPfList: "",
+  k8sCrds: JSON.stringify({ items: [] }),
+  k8sPods: [
+    {
+      name: "web-api-7d9",
+      namespace: "default",
+      status: "Running",
+      ready: "1/1",
+      restarts: "0",
+      age: "2026-12-10T00:00:00Z",
+      node: "colima",
+    },
+  ],
+  k8sResources: JSON.stringify({
+    items: [
+      {
+        metadata: {
+          name: "web-api",
+          namespace: "default",
+          creationTimestamp: "2026-12-10T00:00:00Z",
+        },
+        spec: {
+          replicas: 2,
+          template: {
+            spec: { containers: [{ name: "web", image: "nginx:1.27" }] },
+          },
+        },
+        status: { readyReplicas: 2, availableReplicas: 2 },
+      },
+    ],
+  }),
+  k8sDescribe: "Name: web-api\nNamespace: default\nReplicas: 2 desired | 2 ready",
+  k8sYaml: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-api\n",
+  k8sRoutes: {
+    available: false,
+    routes: [],
+    hint: "OpenShift Route API (route.openshift.io) is not installed on this cluster.",
+  },
+  k8sWorkloadExport: {
+    kind: "Deployment",
+    sourceName: "web-api",
+    sourceNamespace: "default",
+    targetName: "web-api",
+    targetNamespace: "default",
+    targetContext: null,
+    strippedFields: ["status", "metadata.uid", "spec.template.spec.nodeName"],
+    warnings: ["References PersistentVolumeClaim 'web-pvc' (ensure PVC exists in target cluster/namespace)"],
+    cleanYaml: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web-api\n  namespace: default\n",
+  },
+  cliInstallStatus: {
+    status: "missing",
+    installedPath: null,
+    bundledPath: "/Applications/ColimaUI.app/Contents/Resources/resources/bin/cui",
+    targetPath: "/usr/local/bin/cui",
+    translocated: false,
+    canInstall: true,
+    version: "0.4.0",
+    manualCommand: "sudo ln -sf '/Applications/ColimaUI.app/Contents/Resources/resources/bin/cui' '/usr/local/bin/cui'",
+    hint: null,
+  },
+  registryPresets: [
+    {
+      id: "dockerhub",
+      name: "Docker Hub",
+      server: "docker.io",
+      category: "public",
+      hint: "Default public & Docker Hub Pro registry",
+    },
+  ],
+  registryList: [],
+  registryProxyGet: {
+    mode: "inherited",
+    httpProxy: "",
+    httpsProxy: "",
+    noProxy: "localhost,127.0.0.1",
+  },
+  tlsTrustStatus: {
+    osRootsLoaded: 150,
+    mozillaRootsLoaded: 140,
+    customEnvRootsLoaded: 0,
+    totalRoots: 290,
+    osErrors: [],
+    customCaEnvVar: null,
+  },
+  composeList: [],
+  volumes: [],
+  networks: [],
+  limaList: [],
+  engineResources: null,
+  systemCapabilities: [],
+  platform: { os: "macos", arch: "aarch64", wsl: false, wsl_available: false, package_managers: [] },
+  autostartStatus: { enabled: false },
+  runtimeInfo: "docker",
+  secretStoreStatus: {
+    backend: "macos-keychain",
+    storedProviders: [],
+    migratedCount: 0,
+    plaintextRemaining: 0,
+  },
+};
+
+async function installMatrixRoutes(page: Page) {
+  await page.route(`${API_ORIGIN}/**`, async (route: Route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+
+    if (req.method() === "OPTIONS") {
+      await route.fulfill({ status: 204 });
+      return;
+    }
+    if (url.pathname === "/api/health") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, protocol: "gap-v1.3.0", service: "colima-ui" }),
+      });
+      return;
+    }
+    if (url.pathname === "/graphql/stream") {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: ": keepalive\n\n",
+      });
+      return;
+    }
+    if (url.pathname !== "/graphql") {
+      await route.fulfill({ status: 404, body: "Not found" });
+      return;
+    }
+
+    const body = (req.postDataJSON() ?? {}) as {
+      query?: string;
+      variables?: Record<string, unknown>;
+    };
+    const q = body.query ?? "";
+    const vars = body.variables ?? {};
+
+    if (q.includes("__metaGraph")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: {
+            __metaGraph: {
+              generation: 1,
+              groupCount: 293,
+              tokensEstimate: 100,
+              branches: [],
+            },
+          },
+        }),
+      });
+      return;
+    }
+
+    const opMatch = q.match(/\{\s*([A-Za-z0-9_]+)\s*(?:\(|{|\s)/);
+    const opName = opMatch?.[1] ?? "";
+
+    let payload: unknown = [];
+    if (opName === "imageFsBrowse") {
+      const path = String((vars.input as Record<string, unknown> | undefined)?.path ?? "/");
+      payload =
+        path === "/etc"
+          ? [
+              {
+                name: "nginx.conf",
+                path: "/etc/nginx.conf",
+                isDir: false,
+                isSymlink: false,
+                size: 22,
+                mode: "-rw-r--r--",
+                modified: "",
+              },
+            ]
+          : [
+              {
+                name: "etc",
+                path: "/etc",
+                isDir: true,
+                isSymlink: false,
+                size: 0,
+                mode: "drwxr-xr-x",
+                modified: "",
+              },
+            ];
+    } else if (opName in MATRIX_OP_DATA) {
+      payload = MATRIX_OP_DATA[opName];
+    }
+
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ data: { [opName || "unknown"]: { ok: true, data: payload } } }),
+    });
+  });
+}
+
+async function assertNoHorizontalOverflow(page: Page, contextLabel: string) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(overflow, `Horizontal overflow at ${contextLabel}`).toBe(false);
+}
+
+test.describe("Playwright Visual Matrix QA", () => {
+  for (const vp of VIEWPORTS) {
+    test(`renders Dashboard, Images+Buildx+Drawer, Sandboxes, Kubernetes+Routes+Migration, and Settings without overflow (${vp.name})`, async ({
+      page,
+    }) => {
+      const pageErrors: string[] = [];
+      const consoleErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+      });
+
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await installMatrixRoutes(page);
+      await page.goto(`/#token=${E2E_TOKEN}`);
+
+      // 1. Dashboard / initial view
+      await expect(page.locator('[data-tour-id="nav-dashboard"]')).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-tour-id="nav-dashboard"]').click();
+      await assertNoHorizontalOverflow(page, `${vp.name}:dashboard`);
+
+      // 2. Images -> Image Inspector Drawer (Layers + Files) -> Buildx Builders
+      await page.locator('[data-tour-id="nav-images"]').click();
+      await expect(page.getByText("nginx")).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:images`);
+
+      await page.getByRole("button", { name: "Inspect nginx:latest", exact: true }).click();
+      await expect(page.getByRole("tab", { name: "Layers" })).toBeVisible();
+      await page.getByRole("tab", { name: "Layers" }).click();
+      await expect(page.getByText(/apk add --no-cache nginx/i)).toBeVisible();
+      await page.getByRole("tab", { name: /Files \(Read-Only\)/i }).click();
+      await page.getByRole("button", { name: /etc\//i }).click();
+      await page.getByRole("button", { name: /nginx\.conf/i }).click();
+      await expect(page.getByText("worker_processes auto;")).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:images-drawer`);
+
+      await page.getByRole("tab", { name: "Buildx Builders" }).click();
+      await expect(page.getByText("Create Multi-Platform Builder")).toBeVisible();
+      await expect(page.getByText("multiarch")).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:buildx`);
+
+      // 3. Sandboxes
+      await page.locator('[data-tour-id="nav-sandboxes"]').click();
+      await expect(page.getByText("agent-fix")).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:sandboxes`);
+
+      // 4. Kubernetes -> Deployments + Migrate Modal -> OpenShift Routes
+      await page.locator('[data-tour-id="nav-kubernetes"]').click();
+      await page.getByRole("button", { name: /^Deployments$/i }).click();
+      await expect(page.getByText("web-api")).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:k8s-deployments`);
+
+      await page.getByText("web-api").first().click();
+      const migrateBtn = page.getByRole("button", { name: "Migrate / YAML", exact: true });
+      await expect(migrateBtn).toBeVisible();
+      await migrateBtn.click();
+      const migrateDialog = page.getByRole("dialog");
+      await expect(migrateDialog).toBeVisible();
+      await expect(migrateDialog.getByText(/web-pvc/)).toBeVisible();
+      await migrateDialog.getByRole("button", { name: /^Close$/i }).click();
+      await expect(migrateDialog).toBeHidden();
+      await page.getByRole("button", { name: "Close details", exact: true }).click();
+
+      await page.getByRole("button", { name: /^Routes$/i }).click();
+      await expect(page.getByText(/OpenShift Route API/i)).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:k8s-routes`);
+
+      // 5. Settings -> Search Bar, CLI Installer & Registries/Proxy
+      await page.locator('[data-tour-id="nav-settings"]').click();
+      const searchBox = page.getByRole("searchbox", { name: /Search settings/i });
+      await expect(searchBox).toBeVisible();
+      const box = await searchBox.boundingBox();
+      expect(box).not.toBeNull();
+      if (box) {
+        expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 1);
+      }
+      await expect(page.getByText("Registry Login (Keychain)")).toBeVisible();
+      await expect(page.locator("option", { hasText: "Docker Hub (docker.io)" })).toHaveCount(1);
+      await assertNoHorizontalOverflow(page, `${vp.name}:settings`);
+
+      expect(pageErrors, `Uncaught page errors at ${vp.name}`).toEqual([]);
+      expect(consoleErrors, `Console errors at ${vp.name}`).toEqual([]);
+    });
+  }
+});

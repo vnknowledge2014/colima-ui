@@ -58,6 +58,7 @@ pub const KNOWN_TOP_SUBCOMMANDS: &[&str] = &[
     "gap",
     "sandbox",
     "sandboxes",
+    "buildx",
     "system",
     "sys",
     "status",
@@ -279,6 +280,12 @@ pub enum Commands {
     Sandbox {
         #[command(subcommand)]
         action: SandboxCommand,
+    },
+
+    /// Manage Docker Buildx multi-architecture builders
+    Buildx {
+        #[command(subcommand)]
+        action: BuildxCommand,
     },
 
     /// Host & container runtime system utilities (`check`, `df`, `prune`, `specs`)
@@ -1647,4 +1654,38 @@ pub enum SandboxCommand {
         #[arg(long)]
         repo: Option<String>,
     },
+}
+
+// ============================================================================
+// 25. Buildx
+// ============================================================================
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum BuildxCommand {
+    /// List configured Docker Buildx builders
+    #[command(visible_alias = "list")]
+    Ls,
+
+    /// Inspect nodes and supported platforms of a Buildx builder
+    Inspect { name: String },
+
+    /// Create a new Docker Buildx builder instance
+    Create {
+        name: String,
+        #[arg(long, default_value = "docker-container")]
+        driver: String,
+        #[arg(long = "platform", value_delimiter = ',')]
+        platform: Vec<String>,
+        #[arg(long = "use")]
+        use_builder: bool,
+        #[arg(long)]
+        bootstrap: bool,
+    },
+
+    /// Set the active Docker Buildx builder
+    Use { name: String },
+
+    /// Remove a custom Docker Buildx builder
+    #[command(visible_alias = "remove")]
+    Rm { name: String },
 }

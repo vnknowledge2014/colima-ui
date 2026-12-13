@@ -68,9 +68,13 @@ pub async fn k8s_apply(yaml: String, namespace: String) -> Result<String, Colima
                 .map_err(|e| format!("Failed to wait: {e}"))?;
 
             if output.status.success() {
-                Ok(String::from_utf8_lossy(&output.stdout).to_string())
+                Ok(crate::commands::k8s_noise::strip_kubectl_noise(
+                    &String::from_utf8_lossy(&output.stdout),
+                ))
             } else {
-                Err(String::from_utf8_lossy(&output.stderr).to_string())
+                Err(crate::commands::k8s_noise::strip_kubectl_noise(
+                    &String::from_utf8_lossy(&output.stderr),
+                ))
             }
         })
         .await
@@ -188,9 +192,12 @@ pub async fn k8s_generic_scale(
 
 #[tauri::command]
 pub async fn k8s_crds() -> Result<String, ColimaError> {
-    run_blocking(|| run_cmd("kubectl", &["get", "crd", "-o", "json"]))
-        .await
-        .map_err(ColimaError::from)
+    run_blocking(|| {
+        let raw = run_cmd("kubectl", &["get", "crd", "-o", "json"])?;
+        Ok(crate::commands::k8s_noise::extract_json_payload(&raw).to_owned())
+    })
+    .await
+    .map_err(ColimaError::from)
 }
 
 #[tauri::command]

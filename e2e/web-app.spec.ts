@@ -6,7 +6,7 @@ const E2E_TOKEN = "e2e-web-token-colimaui";
 const METAGRAPH_PAYLOAD = {
   generation: 1,
   branchSetHash: "bhash-e2e-123456",
-  groupCount: 282,
+  groupCount: 293,
   tokensEstimate: 100,
   branches: [
     {
@@ -65,9 +65,9 @@ const METAGRAPH_PAYLOAD = {
       synopsis: "Kubernetes & kind cluster control",
       nodeCategories: ["Pod"],
       edgePredicates: ["SCHEDULED_ON"],
-      operationCount: 37,
-      readOnlyCount: 17,
-      mutatingCount: 20,
+      operationCount: 40,
+      readOnlyCount: 26,
+      mutatingCount: 14,
     },
     {
       id: "docker",
@@ -77,9 +77,9 @@ const METAGRAPH_PAYLOAD = {
       synopsis: "Containers, Images, Volumes & Networks",
       nodeCategories: ["Container"],
       edgePredicates: ["RUNS_IMAGE"],
-      operationCount: 71,
-      readOnlyCount: 31,
-      mutatingCount: 40,
+      operationCount: 79,
+      readOnlyCount: 36,
+      mutatingCount: 43,
     },
     {
       id: "colima",
@@ -114,9 +114,9 @@ const GAP_STATUS_PAYLOAD = {
   snapshotGeneration: 1,
   branchSetHash: "bhash-e2e-123456",
   branchCount: 8,
-  operationCount: 282,
-  readOnlyCount: 147,
-  mutatingCount: 135,
+  operationCount: 293,
+  readOnlyCount: 154,
+  mutatingCount: 139,
   policyVersionHex: "0xdeadbeef12345678",
   policyVersionU64: 1,
   ed25519KeyId: "colima-ed-1",
@@ -340,6 +340,32 @@ async function installWebBackendRoutes(page: Page) {
         httpsProxy: "",
         noProxy: "localhost,127.0.0.1",
       },
+      buildxList: [
+        {
+          name: "default",
+          driver: "docker",
+          endpoint: "unix:///var/run/docker.sock",
+          status: "running",
+          isDefault: true,
+          platforms: ["linux/arm64"],
+          nodes: [],
+        },
+      ],
+      imageLayers: {
+        image: "nginx:alpine",
+        architecture: "arm64",
+        os: "linux",
+        digest: "sha256:abc",
+        totalSizeBytes: 25_000_000,
+        layerCount: 1,
+        layers: [],
+      },
+      imageFsBrowse: [],
+      k8sRoutes: {
+        available: false,
+        routes: [],
+        hint: "OpenShift Route API (route.openshift.io) is not installed on this cluster.",
+      },
       gapReceipts: [],
       gapApprovals: { pending: [], tasks: [] },
       systemCheck: {
@@ -513,9 +539,9 @@ test.describe("ColimaUI Web Mode E2E", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByText(/Gen #1 · 8 branches · 282 ops · ~100 tokens/i),
+      dialog.getByText(/Gen #1 · 8 branches · 293 ops · ~100 tokens/i),
     ).toBeVisible();
-    await expect(dialog.getByText(/282 branches/i)).toHaveCount(0);
+    await expect(dialog.getByText(/293 branches/i)).toHaveCount(0);
 
     await dialog.getByRole("button", { name: /^Explain$/i }).click();
     await expect(dialog.getByTestId("gap-explain-report")).toBeVisible();

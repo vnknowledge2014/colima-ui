@@ -34,6 +34,17 @@ export function parseItems(raw: unknown): K8sResource[] {
           flat.clusterIP = asString(item.clusterIP ?? item.cluster_ip);
         }
         if (item.ports !== undefined) flat.ports = asString(item.ports);
+        if (item.host !== undefined) flat.host = asString(item.host);
+        if (item.path !== undefined) flat.path = asString(item.path);
+        if (item.serviceName !== undefined || item.service_name !== undefined) {
+          flat.targetService = asString(item.serviceName ?? item.service_name);
+        }
+        if (item.tlsTermination !== undefined || item.tls_termination !== undefined) {
+          flat.tls = asString(item.tlsTermination ?? item.tls_termination);
+        }
+        if (typeof item.admitted === "boolean") {
+          flat.status = item.admitted ? "Admitted" : "Pending";
+        }
         return flat;
       }
 
@@ -228,6 +239,16 @@ export function getColumns(resourceId: string): { key: string; label: string; mo
       { key: "hosts", label: "Hosts" },
       { key: "paths", label: "Paths", mono: true },
       { key: "address", label: "Address", mono: true },
+      { key: "age", label: "Age" },
+    ];
+    case "routes": return [
+      { key: "name", label: "Name", mono: true },
+      { key: "namespace", label: "Namespace" },
+      { key: "host", label: "Host", mono: true },
+      { key: "path", label: "Path", mono: true },
+      { key: "targetService", label: "Service", mono: true },
+      { key: "tls", label: "TLS" },
+      { key: "status", label: "Status", color: (v) => statusColor(v) },
       { key: "age", label: "Age" },
     ];
     case "configmaps": return [

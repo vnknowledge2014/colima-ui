@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::process::Command;
 
+use crate::commands::k8s_noise::{extract_json_payload, strip_kubectl_noise};
+
 fn kubectl_cmd() -> Command {
     let mut cmd = Command::new(crate::path_util::resolve_binary("kubectl"));
     crate::path_util::apply_path_to_cmd(&mut cmd);
@@ -56,6 +58,7 @@ pub fn normalize_listable_resource(resource: &str) -> String {
         "limitrange" => "limitranges".to_string(),
         "resourcequota" => "resourcequotas".to_string(),
         "poddisruptionbudget" => "poddisruptionbudgets".to_string(),
+        "route" => "routes".to_string(),
         _ => trimmed,
     }
 }
@@ -118,11 +121,11 @@ pub async fn k8s_check() -> Result<String, crate::error::ColimaError> {
         if !output.status.success() {
             return Err(format!(
                 "Cluster not reachable: {}",
-                String::from_utf8_lossy(&output.stderr)
+                strip_kubectl_noise(&String::from_utf8_lossy(&output.stderr))
             ));
         }
 
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        Ok(strip_kubectl_noise(&String::from_utf8_lossy(&output.stdout)))
     })
     .await
     .map_err(crate::error::ColimaError::from)
@@ -140,13 +143,13 @@ pub async fn k8s_namespaces() -> Result<Vec<K8sNamespace>, crate::error::ColimaE
         if !output.status.success() {
             return Err(format!(
                 "kubectl get namespaces failed: {}",
-                String::from_utf8_lossy(&output.stderr)
+                strip_kubectl_noise(&String::from_utf8_lossy(&output.stderr))
             ));
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let parsed: serde_json::Value =
-            serde_json::from_str(&stdout).map_err(|e| format!("Failed to parse namespaces: {}", e))?;
+        let parsed: serde_json::Value = serde_json::from_str(extract_json_payload(&stdout))
+            .map_err(|e| format!("Failed to parse namespaces: {}", e))?;
 
         let empty = vec![];
         let items = parsed["items"].as_array().unwrap_or(&empty);
@@ -194,13 +197,13 @@ pub async fn k8s_pods(namespace: String) -> Result<Vec<K8sPod>, crate::error::Co
         if !output.status.success() {
             return Err(format!(
                 "kubectl get pods failed: {}",
-                String::from_utf8_lossy(&output.stderr)
+                strip_kubectl_noise(&String::from_utf8_lossy(&output.stderr))
             ));
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let parsed: serde_json::Value =
-            serde_json::from_str(&stdout).map_err(|e| format!("Failed to parse pods: {}", e))?;
+        let parsed: serde_json::Value = serde_json::from_str(extract_json_payload(&stdout))
+            .map_err(|e| format!("Failed to parse pods: {}", e))?;
 
         let empty = vec![];
         let items = parsed["items"].as_array().unwrap_or(&empty);
@@ -279,13 +282,13 @@ pub async fn k8s_services(namespace: String) -> Result<Vec<K8sService>, crate::e
         if !output.status.success() {
             return Err(format!(
                 "kubectl get services failed: {}",
-                String::from_utf8_lossy(&output.stderr)
+                strip_kubectl_noise(&String::from_utf8_lossy(&output.stderr))
             ));
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let parsed: serde_json::Value =
-            serde_json::from_str(&stdout).map_err(|e| format!("Failed to parse services: {}", e))?;
+        let parsed: serde_json::Value = serde_json::from_str(extract_json_payload(&stdout))
+            .map_err(|e| format!("Failed to parse services: {}", e))?;
 
         let empty = vec![];
         let items = parsed["items"].as_array().unwrap_or(&empty);
@@ -363,13 +366,13 @@ pub async fn k8s_deployments(namespace: String) -> Result<Vec<K8sDeployment>, cr
         if !output.status.success() {
             return Err(format!(
                 "kubectl get deployments failed: {}",
-                String::from_utf8_lossy(&output.stderr)
+                strip_kubectl_noise(&String::from_utf8_lossy(&output.stderr))
             ));
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let parsed: serde_json::Value =
-            serde_json::from_str(&stdout).map_err(|e| format!("Failed to parse deployments: {}", e))?;
+        let parsed: serde_json::Value = serde_json::from_str(extract_json_payload(&stdout))
+            .map_err(|e| format!("Failed to parse deployments: {}", e))?;
 
         let empty = vec![];
         let items = parsed["items"].as_array().unwrap_or(&empty);
@@ -644,6 +647,7 @@ pub const K8S_LISTABLE_RESOURCES: &[&str] = &[
     "resourcequotas",
     "poddisruptionbudgets",
     "pdb",
+    "routes",
 ];
 
 /// List any allowlisted resource type as JSON.
@@ -683,11 +687,12 @@ pub async fn k8s_resources(
         if !output.status.success() {
             return Err(format!(
                 "kubectl get failed: {}",
-                String::from_utf8_lossy(&output.stderr)
+                strip_kubectl_noise(&String::from_utf8_lossy(&output.stderr))
             ));
         }
 
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        let raw_stdout = String::from_utf8_lossy(&output.stdout);
+        Ok(extract_json_payload(&raw_stdout).to_owned())
     })
     .await
     .map_err(crate::error::ColimaError::from)

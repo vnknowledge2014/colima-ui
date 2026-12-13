@@ -110,7 +110,7 @@ async function main() {
   const branches = mg.body?.data?.__metaGraph?.branches ?? [];
   const totalOps = branches.reduce((acc, b) => acc + (b.operationCount || 0), 0);
   assert(branches.length === 8, `expected 8 branches, got ${branches.length}`);
-  assert(totalOps === 282, `expected 282 operations, got ${totalOps}`);
+  assert(totalOps === 293, `expected 293 operations, got ${totalOps}`);
   console.log(`✅ __metaGraph OK: ${branches.length} branches, ${totalOps} ops`);
 
   // gapStatus + signed executionReceipt + extensions.gap.cost

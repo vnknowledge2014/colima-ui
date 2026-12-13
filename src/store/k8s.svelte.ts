@@ -20,6 +20,10 @@ export interface K8sResource {
   schedule?: string;
   lastSchedule?: string;
   hosts?: string;
+  host?: string;
+  path?: string;
+  targetService?: string;
+  tls?: string;
   paths?: string;
   address?: string;
   dataCount?: string;

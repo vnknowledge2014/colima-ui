@@ -1,5 +1,42 @@
 import { gapOp, gapSubscribe } from "./gapClient";
 
+export interface K8sRouteInfo {
+  name: string;
+  namespace: string;
+  host: string;
+  path: string;
+  serviceName: string;
+  targetPort: string;
+  tlsTermination: string;
+  admitted: boolean;
+  age: string;
+}
+
+export interface K8sRoutesReport {
+  available: boolean;
+  routes: K8sRouteInfo[];
+  hint?: string | null;
+}
+
+export interface WorkloadMigrationPlan {
+  kind: string;
+  sourceName: string;
+  sourceNamespace: string;
+  targetName: string;
+  targetNamespace: string;
+  targetContext?: string | null;
+  strippedFields: string[];
+  warnings: string[];
+  cleanYaml: string;
+}
+
+export interface WorkloadMigrationResult {
+  plan: WorkloadMigrationPlan;
+  dryRun: boolean;
+  applied: boolean;
+  output: string;
+}
+
 // ===== Kubernetes API =====
 
 export const k8sApi = {
@@ -143,6 +180,27 @@ export const k8sApi = {
   // Benchmark
   benchmark: (url: string, concurrency = 5, requests = 50, method = "GET") =>
     gapOp<string>("query", "k8sBenchmark", { url, concurrency, requests, method }),
+  // Podbag P1: OpenShift Routes + Clean Workload Migration
+  routes: (namespace = "all") =>
+    gapOp<K8sRoutesReport>("query", "k8sRoutes", { namespace }),
+  workloadExport: (input: {
+    kind: string;
+    namespace: string;
+    name: string;
+    targetNamespace?: string;
+    newName?: string;
+    stripNodeAffinity?: boolean;
+  }) => gapOp<WorkloadMigrationPlan>("query", "k8sWorkloadExport", input),
+  workloadMigrate: (input: {
+    kind: string;
+    sourceNamespace: string;
+    name: string;
+    targetContext?: string;
+    targetNamespace?: string;
+    newName?: string;
+    stripNodeAffinity?: boolean;
+    dryRun?: boolean;
+  }) => gapOp<WorkloadMigrationResult>("mutation", "k8sWorkloadMigrate", input),
 };
 
 // ===== Kind API =====

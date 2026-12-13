@@ -11,7 +11,11 @@
   import { columnResize } from "../lib/columnResize";
   import { blockingCapability, capabilityNotice } from "../store/capabilities.svelte";
   import TransferDialog from "../components/transfer/TransferDialog.svelte";
+  import BuildxBuildersPanel from "../components/images/BuildxBuildersPanel.svelte";
+  import ImageInspectorDrawer from "../components/images/ImageInspectorDrawer.svelte";
   import type { TransferMode } from "../lib/api/transfer";
+
+  let activeView = $state<"images" | "buildx">("images");
 
   let searchTerm = $state("");
   let showPull = $state(false);
@@ -275,17 +279,44 @@
     {/if}
   </h1>
   <div class="content-header-actions">
-    <input class="input header-search" placeholder={t('images.search', { default: 'Search images...' })} bind:value={searchTerm} />
-    <button class="btn btn-ghost" onclick={handlePrune} disabled={actionLoading === "prune"}>{actionLoading === "prune" ? t('images.pruning', { default: 'Pruning...' }) : t('images.prune', { default: 'Prune' })}</button>
-    <button class="btn btn-ghost" onclick={() => transfer = { mode: "import", images: [] }}>{t('images.import', { default: 'Import TAR' })}</button>
-    <!-- Export needs a selection: exporting "whatever is on screen" would be a
-         surprising several-gigabyte write. -->
-    <button class="btn btn-ghost" disabled={selected.size === 0} onclick={() => transfer = { mode: "export", images: exportTargets() }}>{t('images.export', { default: 'Export TAR' })}</button>
-    <button class="btn btn-primary" onclick={() => showPull = !showPull}>{t('images.pull', { default: 'Pull Image' })}</button>
+    <div class="img-view-tabs" role="tablist">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeView === "images"}
+        class="btn btn-ghost"
+        class:active-action={activeView === "images"}
+        onclick={() => (activeView = "images")}
+      >
+        {t('images.title', { default: 'Images' })}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeView === "buildx"}
+        class="btn btn-ghost"
+        class:active-action={activeView === "buildx"}
+        onclick={() => (activeView = "buildx")}
+      >
+        {t('images.buildx.tab', { default: 'Buildx Builders' })}
+      </button>
+    </div>
+    {#if activeView === "images"}
+      <input class="input header-search" placeholder={t('images.search', { default: 'Search images...' })} bind:value={searchTerm} />
+      <button class="btn btn-ghost" onclick={handlePrune} disabled={actionLoading === "prune"}>{actionLoading === "prune" ? t('images.pruning', { default: 'Pruning...' }) : t('images.prune', { default: 'Prune' })}</button>
+      <button class="btn btn-ghost" onclick={() => transfer = { mode: "import", images: [] }}>{t('images.import', { default: 'Import TAR' })}</button>
+      <!-- Export needs a selection: exporting "whatever is on screen" would be a
+           surprising several-gigabyte write. -->
+      <button class="btn btn-ghost" disabled={selected.size === 0} onclick={() => transfer = { mode: "export", images: exportTargets() }}>{t('images.export', { default: 'Export TAR' })}</button>
+      <button class="btn btn-primary" onclick={() => showPull = !showPull}>{t('images.pull', { default: 'Pull Image' })}</button>
+    {/if}
   </div>
 </div>
 
 <div class="content-body">
+  {#if activeView === "buildx"}
+    <BuildxBuildersPanel />
+  {:else}
   {#if showPull}
     <div class="card" style="margin-bottom: 16px; padding: 16px;">
       <h3 style="margin: 0 0 12px; font-size: var(--text-base);">{t('images.pull_title', { default: 'Pull Docker Image' })}</h3>
@@ -387,7 +418,11 @@
           {/if}
           
           {#if inspecting === img.Id}
-            <pre class="vtable-expanded" style="margin: 0; padding: 12px 16px; background: var(--bg-app); font-size: var(--text-xs); overflow: auto; max-height: 300px; color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle);">{inspectData}</pre>
+            <ImageInspectorDrawer
+              imageId={img.Id}
+              imageRef={img.Repository && img.Repository !== "<none>" && img.Tag && img.Tag !== "<none>" ? `${img.Repository}:${img.Tag}` : img.Id}
+              inspectData={inspectData}
+            />
           {/if}
         {/each}
       </div>
@@ -409,6 +444,7 @@
         <div class="empty-state-text">{searchTerm ? "Try a different search term." : "Click \"Pull Image\" to download your first image."}</div>
       {/if}
     </div>
+  {/if}
   {/if}
 </div>
 
@@ -467,5 +503,11 @@
 
   .danger-action {
     color: var(--accent-red);
+  }
+
+  .img-view-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 </style>

@@ -16,11 +16,11 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::{
-    BranchOpSpec, MutationCache, arg_bool, arg_req_str, arg_str, arg_u16, arg_u32,
+    BranchOpSpec, MutationCache, arg_bool, arg_opt_str, arg_req_str, arg_str, arg_u16, arg_u32,
     build_describe_response, extract_raw_map, normalize_branch_op, payload_map, query_one,
     to_ngc_err,
 };
-use crate::commands::{k8s_cluster, k8s_resources, kind, kubernetes};
+use crate::commands::{k8s_cluster, k8s_migration, k8s_resources, kind, kubernetes};
 use crate::validation::is_valid_k8s_name;
 
 const TYPES_SDL: &str = r#"
@@ -59,6 +59,8 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("k8sCrdResources", "K8sPayload!", "List instances of a Custom Resource Definition."),
     BranchOpSpec::query("k8sBenchmark", "K8sPayload!", "Run HTTP throughput/latency benchmark against a service endpoint."),
     BranchOpSpec::query("kindList", "K8sPayload!", "List local kind Kubernetes clusters."),
+    BranchOpSpec::query("k8sRoutes", "K8sPayload!", "Inspect OpenShift Routes (degrades cleanly when route.openshift.io is absent)."),
+    BranchOpSpec::query("k8sWorkloadExport", "K8sPayload!", "Export sanitized portable YAML for an allowlisted Kubernetes workload."),
     // Mutations
     BranchOpSpec::mutation("k8sDeletePod", SideEffectHint::SeIrreversible, "K8sPayload!", "Delete a Kubernetes pod."),
     BranchOpSpec::mutation("k8sScale", SideEffectHint::SeNone, "K8sPayload!", "Scale a Kubernetes deployment replica count."),
@@ -73,6 +75,7 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("k8sExec", SideEffectHint::SeNone, "K8sPayload!", "Open or run exec shell on a pod."),
     BranchOpSpec::mutation("kindCreate", SideEffectHint::SeNone, "K8sPayload!", "Create a local kind cluster."),
     BranchOpSpec::mutation("kindDelete", SideEffectHint::SeIrreversible, "K8sPayload!", "Permanently delete a local kind cluster."),
+    BranchOpSpec::mutation("k8sWorkloadMigrate", SideEffectHint::SeNone, "K8sPayload!", "Clean and apply (or dry-run) a Kubernetes workload manifest across namespaces or contexts."),
     // Subscription
     BranchOpSpec::subscription(
         "k8sPodLogStream",
@@ -226,6 +229,32 @@ impl Connector for K8sConnector {
                 )
             }
             "kindList" => Value::String(kind::kind_list().await.map_err(to_ngc_err)?),
+            "k8sRoutes" => {
+                let ns = arg_str(&raw, &["namespace"], "all");
+                serde_json::to_value(k8s_migration::k8s_routes(ns).await.map_err(to_ngc_err)?)
+                    .map_err(to_ngc_err)?
+            }
+            "k8sWorkloadExport" => {
+                let kind_arg = arg_req_str(&raw, &["kind", "resourceType", "resource_type"], "kind")?;
+                let ns = arg_str(&raw, &["namespace"], "default");
+                let name = arg_req_str(&raw, &["name"], "name")?;
+                let target_ns = arg_opt_str(&raw, &["targetNamespace", "target_namespace"]).map(str::to_owned);
+                let new_name = arg_opt_str(&raw, &["newName", "new_name"]).map(str::to_owned);
+                let strip_node = arg_bool(&raw, &["stripNodeAffinity", "strip_node_affinity"], true);
+                serde_json::to_value(
+                    k8s_migration::k8s_workload_export(
+                        kind_arg,
+                        ns,
+                        name,
+                        target_ns,
+                        new_name,
+                        strip_node,
+                    )
+                    .await
+                    .map_err(to_ngc_err)?,
+                )
+                .map_err(to_ngc_err)?
+            }
             other => {
                 return Err(NgcErrorInfo::new(
                     NgcErrorCode::NotFound,
@@ -357,6 +386,31 @@ impl Connector for K8sConnector {
                     "kindDelete" => {
                         let name = arg_req_str(&raw, &["name"], "name")?;
                         Value::String(kind::kind_delete(name).await.map_err(to_ngc_err)?)
+                    }
+                    "k8sWorkloadMigrate" => {
+                        let kind_arg = arg_req_str(&raw, &["kind", "resourceType", "resource_type"], "kind")?;
+                        let source_ns = arg_str(&raw, &["sourceNamespace", "source_namespace", "namespace"], "default");
+                        let name = arg_req_str(&raw, &["name"], "name")?;
+                        let target_ctx = arg_opt_str(&raw, &["targetContext", "target_context"]).map(str::to_owned);
+                        let target_ns = arg_opt_str(&raw, &["targetNamespace", "target_namespace"]).map(str::to_owned);
+                        let new_name = arg_opt_str(&raw, &["newName", "new_name"]).map(str::to_owned);
+                        let strip_node = arg_bool(&raw, &["stripNodeAffinity", "strip_node_affinity"], true);
+                        let dry_run = arg_bool(&raw, &["dryRun", "dry_run"], true);
+                        serde_json::to_value(
+                            k8s_migration::k8s_workload_migrate(
+                                kind_arg,
+                                source_ns,
+                                name,
+                                target_ctx,
+                                target_ns,
+                                new_name,
+                                strip_node,
+                                dry_run,
+                            )
+                            .await
+                            .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
                     }
                     other => {
                         return Err(NgcErrorInfo::new(

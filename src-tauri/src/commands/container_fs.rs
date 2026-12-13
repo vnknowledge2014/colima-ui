@@ -1061,6 +1061,277 @@ fn extract_single_file_from_tar(tar_bytes: &[u8]) -> Result<(Vec<u8>, u64), Stri
     Err("File not found in container TAR stream".to_string())
 }
 
+struct ParsedTarRecord<'a> {
+    rel_segs: Vec<String>,
+    typeflag: u8,
+    size: u64,
+    mode_octal: u64,
+    mtime_epoch: u64,
+    payload: &'a [u8],
+}
+
+fn format_tar_mode(mode_octal: u64, is_dir: bool, is_symlink: bool) -> String {
+    let prefix = if is_symlink {
+        'l'
+    } else if is_dir {
+        'd'
+    } else {
+        '-'
+    };
+    let mut out = String::with_capacity(10);
+    out.push(prefix);
+    for shift in [6u32, 3, 0] {
+        let triad = (mode_octal >> shift) & 0o7;
+        out.push(if (triad & 0o4) != 0 { 'r' } else { '-' });
+        out.push(if (triad & 0o2) != 0 { 'w' } else { '-' });
+        out.push(if (triad & 0o1) != 0 { 'x' } else { '-' });
+    }
+    out
+}
+
+fn walk_tar_entries<'a>(
+    tar_bytes: &'a [u8],
+    mut on_entry: impl FnMut(ParsedTarRecord<'a>) -> Result<bool, String>,
+) -> Result<(), String> {
+    let mut pax = PaxOverrides::default();
+    let mut gnu_long_name: Option<String> = None;
+    let mut gnu_long_link: Option<String> = None;
+    let mut offset: usize = 0;
+
+    while offset < tar_bytes.len() {
+        if tar_bytes.len() - offset < 512 {
+            return Err("Truncated TAR header block".to_string());
+        }
+        let header: &[u8; 512] = tar_bytes[offset..offset + 512]
+            .try_into()
+            .map_err(|_| "Invalid TAR header slice".to_string())?;
+        offset += 512;
+
+        if header.iter().all(|&b| b == 0) {
+            break;
+        }
+
+        verify_tar_checksum(header)?;
+        let typeflag = header[156];
+        let header_size = parse_tar_size(&header[124..136])?;
+        let entry_size = pax.size.take().unwrap_or(header_size);
+        let mode_octal = parse_octal_u64(&header[100..108]).unwrap_or(0);
+        let mtime_epoch = parse_octal_u64(&header[136..148]).unwrap_or(0);
+
+        let padded_u64 = entry_size
+            .checked_add(511)
+            .ok_or_else(|| "TAR entry size overflow".to_string())?
+            / 512
+            * 512;
+        let padded_len = usize::try_from(padded_u64)
+            .map_err(|_| "TAR entry size exceeds addressable memory".to_string())?;
+        let size_usize = usize::try_from(entry_size)
+            .map_err(|_| "TAR entry size exceeds addressable memory".to_string())?;
+
+        if tar_bytes.len() - offset < padded_len {
+            return Err("Truncated TAR entry payload".to_string());
+        }
+        let payload = &tar_bytes[offset..offset + size_usize];
+        offset += padded_len;
+
+        match typeflag {
+            b'x' => {
+                if size_usize > MAX_PAX_HEADER_BYTES {
+                    return Err("PAX extended header exceeds size limit".to_string());
+                }
+                parse_pax_records(payload, &mut pax)?;
+                continue;
+            }
+            b'g' | b'V' => continue,
+            b'L' => {
+                if size_usize > MAX_GNU_LONG_BYTES {
+                    return Err("GNU long name header exceeds size limit".to_string());
+                }
+                let raw = payload.split(|&b| b == 0).next().unwrap_or(&[]);
+                gnu_long_name = Some(
+                    std::str::from_utf8(raw)
+                        .map_err(|_| "GNU long name is not valid UTF-8".to_string())?
+                        .to_string(),
+                );
+                continue;
+            }
+            b'K' => {
+                if size_usize > MAX_GNU_LONG_BYTES {
+                    return Err("GNU long linkname header exceeds size limit".to_string());
+                }
+                let raw = payload.split(|&b| b == 0).next().unwrap_or(&[]);
+                gnu_long_link = Some(
+                    std::str::from_utf8(raw)
+                        .map_err(|_| "GNU long linkname is not valid UTF-8".to_string())?
+                        .to_string(),
+                );
+                continue;
+            }
+            _ => {}
+        }
+
+        let _ = gnu_long_link.take();
+        let _ = pax.linkpath.take();
+        let name_part = read_cstr(&header[0..100])?;
+        let prefix_part = read_cstr(&header[345..500])?;
+        let raw_name = if let Some(p) = pax.path.take() {
+            p
+        } else if let Some(g) = gnu_long_name.take() {
+            g
+        } else if prefix_part.is_empty() {
+            name_part
+        } else {
+            format!("{prefix_part}/{name_part}")
+        };
+
+        let Some(rel) = sanitize_tar_rel_path(&raw_name)? else {
+            continue;
+        };
+        let rel_segs: Vec<String> = rel
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(os) => Some(os.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        if rel_segs.is_empty() {
+            continue;
+        }
+
+        if !on_entry(ParsedTarRecord {
+            rel_segs,
+            typeflag,
+            size: entry_size,
+            mode_octal,
+            mtime_epoch,
+            payload,
+        })? {
+            break;
+        }
+    }
+
+    Ok(())
+}
+
+/// Index immediate child entries under `dir_path` inside an in-memory ustar/PAX TAR archive.
+pub(crate) fn index_tar_dir_entries(
+    tar_bytes: &[u8],
+    dir_path: &str,
+) -> Result<Vec<ContainerFsEntry>, String> {
+    let norm_dir = normalize_container_path(dir_path)?;
+    let prefix_segs: Vec<String> = if norm_dir == "/" {
+        Vec::new()
+    } else {
+        norm_dir
+            .trim_start_matches('/')
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let mut by_name: std::collections::BTreeMap<String, ContainerFsEntry> =
+        std::collections::BTreeMap::new();
+
+    walk_tar_entries(tar_bytes, |rec| {
+        if rec.rel_segs.len() <= prefix_segs.len() || !rec.rel_segs.starts_with(&prefix_segs) {
+            return Ok(true);
+        }
+        let child_name = &rec.rel_segs[prefix_segs.len()];
+        let has_deeper = rec.rel_segs.len() > prefix_segs.len() + 1;
+
+        if has_deeper {
+            by_name.entry(child_name.clone()).or_insert_with(|| {
+                ContainerFsEntry {
+                    name: child_name.clone(),
+                    path: join_container_path(&norm_dir, child_name),
+                    is_dir: true,
+                    is_symlink: false,
+                    size: 0,
+                    mode: "drwxr-xr-x".to_owned(),
+                    modified: String::new(),
+                }
+            });
+            return Ok(true);
+        }
+
+        let is_dir = rec.typeflag == b'5';
+        let is_symlink = rec.typeflag == b'2';
+        let mode = format_tar_mode(rec.mode_octal, is_dir, is_symlink);
+        let modified = chrono::DateTime::<chrono::Utc>::from_timestamp(rec.mtime_epoch as i64, 0)
+            .map_or_default(|dt| dt.format("%Y-%m-%d %H:%M").to_string());
+
+        by_name.insert(
+            child_name.clone(),
+            ContainerFsEntry {
+                name: child_name.clone(),
+                path: join_container_path(&norm_dir, child_name),
+                is_dir,
+                is_symlink,
+                size: if is_dir { 0 } else { rec.size },
+                mode,
+                modified,
+            },
+        );
+
+        Ok(by_name.len() < MAX_BROWSE_ENTRIES)
+    })?;
+
+    let mut entries: Vec<ContainerFsEntry> = by_name.into_values().collect();
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(entries)
+}
+
+/// Preview a bounded regular file directly from an in-memory ustar/PAX TAR archive.
+pub(crate) fn preview_tar_file_entry(
+    tar_bytes: &[u8],
+    file_path: &str,
+) -> Result<ContainerFilePreview, String> {
+    let norm_path = normalize_container_path(file_path)?;
+    if norm_path == "/" {
+        return Err("Cannot preview root directory '/' as a file".to_string());
+    }
+    let target_segs: Vec<String> = norm_path
+        .trim_start_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+
+    let mut found: Option<ContainerFilePreview> = None;
+    walk_tar_entries(tar_bytes, |rec| {
+        if rec.rel_segs == target_segs {
+            match rec.typeflag {
+                b'5' => return Err(format!("Path '{norm_path}' is a directory, not a file")),
+                b'2' | b'1' => {
+                    return Err(format!(
+                        "Refusing to follow symlink/hardlink entry '{norm_path}' during read-only image preview"
+                    ));
+                }
+                b'0' | 0 => {
+                    found = Some(build_preview_from_bytes(
+                        &norm_path,
+                        rec.payload,
+                        Some(rec.size),
+                    ));
+                    return Ok(false);
+                }
+                _ => {
+                    return Err(format!("Unsupported TAR entry type at '{norm_path}'"));
+                }
+            }
+        }
+        Ok(true)
+    })?;
+
+    found.ok_or_else(|| format!("File '{norm_path}' not found in image archive"))
+}
+
 async fn read_bounded_tar_from_cp(
     container_id: &str,
     norm_path: &str,
@@ -1759,5 +2030,45 @@ drwxr-xr-x 2 root root 4096 2026-12-06 09:15 logs
         let removed = cleanup_container_fs_views().await.expect("cleanup ok");
         assert!(removed >= 1);
         assert!(!sample_view.exists());
+    }
+
+    #[test]
+    fn in_memory_tar_index_and_preview_browse_nested_trees_safely() {
+        let long_payload = "x".repeat(MAX_PREVIEW_BYTES + 128);
+        let tar = build_ustar_archive(&[
+            ("app/", TestTarKind::Dir),
+            ("app/config.env", TestTarKind::File(b"API_KEY=sk-1234567890abcdefghijklmnop\nPORT=8080\n")),
+            ("app/bin.dat", TestTarKind::File(b"\x00\x01\x02ELF")),
+            ("app/big.txt", TestTarKind::File(long_payload.as_bytes())),
+            ("app/link", TestTarKind::Symlink("config.env")),
+        ]);
+
+        let root_entries = index_tar_dir_entries(&tar, "/").expect("index /");
+        assert_eq!(root_entries.len(), 1);
+        assert_eq!(root_entries[0].name, "app");
+        assert!(root_entries[0].is_dir);
+
+        let app_entries = index_tar_dir_entries(&tar, "/app").expect("index /app");
+        assert_eq!(app_entries.len(), 4);
+        assert!(app_entries.iter().any(|e| e.name == "link" && e.is_symlink));
+
+        let env_preview = preview_tar_file_entry(&tar, "/app/config.env").expect("preview config");
+        assert!(!env_preview.is_binary);
+        assert!(!env_preview.content.contains("sk-1234567890"));
+        assert!(env_preview.content.contains("PORT=8080"));
+
+        let bin_preview = preview_tar_file_entry(&tar, "/app/bin.dat").expect("preview bin");
+        assert!(bin_preview.is_binary);
+        assert!(bin_preview.content.is_empty());
+
+        let big_preview = preview_tar_file_entry(&tar, "/app/big.txt").expect("preview big");
+        assert!(big_preview.truncated);
+        assert_eq!(big_preview.content.len(), MAX_PREVIEW_BYTES);
+
+        assert!(preview_tar_file_entry(&tar, "/app/link").is_err());
+        assert!(index_tar_dir_entries(&tar, "/etc;rm -rf /").is_err());
+
+        let evil = build_ustar_archive(&[("../escape", TestTarKind::File(b"pwnd"))]);
+        assert!(index_tar_dir_entries(&evil, "/").is_err());
     }
 }

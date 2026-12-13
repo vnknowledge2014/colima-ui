@@ -1,5 +1,6 @@
 import { gapOp } from "./gapClient";
 import type { DockerContainer, DockerImage } from "./types";
+import type { ContainerFilePreview, ContainerFsEntry } from "./watchFs";
 import { normalizeContainer } from "../normalizers";
 
 export type DiagnosisCause =
@@ -52,6 +53,52 @@ export interface ImageNeedsReport {
   exposedPorts: string[];
   volumes: string[];
   source: string;
+}
+
+export interface BuildxNodeInfo {
+  name: string;
+  endpoint: string;
+  status: string;
+  buildkitVersion: string;
+  platforms: string[];
+}
+
+export interface BuildxBuilderInfo {
+  name: string;
+  driver: string;
+  endpoint: string;
+  status: string;
+  isDefault: boolean;
+  platforms: string[];
+  nodes: BuildxNodeInfo[];
+}
+
+export interface BuildxInspectReport {
+  name: string;
+  driver: string;
+  status: string;
+  platforms: string[];
+  raw: string;
+}
+
+export interface ImageLayerEntry {
+  id: string;
+  createdAt: string;
+  createdBy: string;
+  size: string;
+  sizeBytes: number;
+  comment: string;
+  emptyLayer: boolean;
+}
+
+export interface ImageLayersReport {
+  image: string;
+  architecture: string;
+  os: string;
+  digest: string;
+  totalSizeBytes: number;
+  layerCount: number;
+  layers: ImageLayerEntry[];
 }
 
 // ===== Docker API =====
@@ -166,4 +213,37 @@ export const dockerApi = {
 
   inspectImageNeeds: (image: string) =>
     gapOp<ImageNeedsReport>("query", "imageNeeds", { image }),
+
+  buildxList: async (): Promise<BuildxBuilderInfo[]> => {
+    const raw = await gapOp<BuildxBuilderInfo[]>("query", "buildxList");
+    return Array.isArray(raw) ? raw : [];
+  },
+
+  buildxInspect: (name: string) =>
+    gapOp<BuildxInspectReport>("query", "buildxInspect", { name }),
+
+  buildxCreate: (input: {
+    name: string;
+    driver?: string;
+    platforms?: string[];
+    use?: boolean;
+    bootstrap?: boolean;
+  }) => gapOp<BuildxInspectReport>("mutation", "buildxCreate", { ...input }),
+
+  buildxUse: (name: string) =>
+    gapOp<{ active: string }>("mutation", "buildxUse", { name }),
+
+  buildxRemove: (name: string) =>
+    gapOp<{ removed: boolean; name: string }>("mutation", "buildxRemove", { name }),
+
+  imageLayers: (image: string) =>
+    gapOp<ImageLayersReport>("query", "imageLayers", { image }),
+
+  imageFsBrowse: async (image: string, path = "/"): Promise<ContainerFsEntry[]> => {
+    const raw = await gapOp<ContainerFsEntry[]>("query", "imageFsBrowse", { image, path });
+    return Array.isArray(raw) ? raw : [];
+  },
+
+  imageFsPreview: (image: string, path: string) =>
+    gapOp<ContainerFilePreview>("query", "imageFsPreview", { image, path }),
 };

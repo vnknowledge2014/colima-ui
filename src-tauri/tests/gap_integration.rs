@@ -756,8 +756,8 @@ async fn start_instance_deserializes_integer_start_config_through_protobuf_wire(
 }
 
 #[tokio::test]
-async fn metagraph_reports_all_8_branches_and_282_operations() {
-    let dir = TestDir::new("metagraph-282");
+async fn metagraph_reports_all_8_branches_and_293_operations() {
+    let dir = TestDir::new("metagraph-293");
     let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
 
     let res = gw
@@ -785,14 +785,14 @@ async fn metagraph_reports_all_8_branches_and_282_operations() {
         .map(|b| b["operationCount"].as_u64().expect("operationCount"))
         .sum();
     assert_eq!(
-        total_ops, 282,
-        "sum of branch operationCounts must equal 282 (status={:?})",
+        total_ops, 293,
+        "sum of branch operationCounts must equal 293 (status={:?})",
         gw.status_summary()
     );
     let summary = gw.status_summary();
     assert_eq!(summary.operation_count as u64, total_ops);
-    assert_eq!(summary.read_only_count, 147, "read_only_count={summary:?}");
-    assert_eq!(summary.mutating_count, 135, "mutating_count={summary:?}");
+    assert_eq!(summary.read_only_count, 154, "read_only_count={summary:?}");
+    assert_eq!(summary.mutating_count, 139, "mutating_count={summary:?}");
 }
 
 #[tokio::test]
@@ -1091,7 +1091,7 @@ async fn snapshot_cache_warm_hit_and_tamper_fail_closed() {
         "tampered SnapshotCache must fail-closed and trigger cold rebuild"
     );
     assert_eq!(summary3.branch_count, 8);
-    assert_eq!(summary3.operation_count, 282);
+    assert_eq!(summary3.operation_count, 293);
 }
 
 #[tokio::test]
@@ -1691,4 +1691,145 @@ async fn registry_presets_proxy_and_cli_install_status_via_graphql() {
     let cli_data = &cli_res.data.as_ref().unwrap()["cliInstallStatus"]["data"];
     assert!(cli_data["targetPath"].as_str().is_some_and(|s| s.ends_with("cui")));
     assert!(cli_data["manualCommand"].as_str().is_some_and(|s| s.contains("ln -sf")));
+}
+
+#[tokio::test]
+async fn buildx_and_image_inspect_validation_over_graphql() {
+    let dir = TestDir::new("buildx-img-val");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    // 1. buildxRemove("default") MUST fail closed (protects built-in builder).
+    let rm_default_vars = serde_json::Map::from_iter([("input".to_owned(), json!({ "name": "default" }))]);
+    let rm_default = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation RmDefault($input: JSON) { buildxRemove(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: rm_default_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        !rm_default.errors.is_empty(),
+        "removing protected default Buildx builder must fail closed"
+    );
+
+    // 2. buildxCreate rejects invalid driver & flag injection before invoking docker.
+    let bad_driver_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({ "name": "ok-name", "driver": "evil-driver" }),
+    )]);
+    let bad_driver = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation BadDriver($input: JSON) { buildxCreate(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: bad_driver_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(!bad_driver.errors.is_empty(), "invalid Buildx driver must be rejected");
+
+    let flag_name_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({ "name": "--help", "driver": "docker-container" }),
+    )]);
+    let flag_name = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation FlagName($input: JSON) { buildxCreate(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: flag_name_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(!flag_name.errors.is_empty(), "flag-like Buildx builder name must be rejected");
+
+    // 3. imageFsBrowse rejects invalid image refs and shell metacharacters in paths before touching Docker.
+    let bad_img_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({ "image": "../escape:latest", "path": "/etc" }),
+    )]);
+    let bad_img = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query BadImg($input: JSON) { imageFsBrowse(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: bad_img_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(!bad_img.errors.is_empty(), "invalid image ref must be rejected");
+
+    let bad_path_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({ "image": "nginx:alpine", "path": "/etc;rm -rf /" }),
+    )]);
+    let bad_path = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query BadPath($input: JSON) { imageFsBrowse(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: bad_path_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(!bad_path.errors.is_empty(), "shell metacharacters in imageFsBrowse path must be rejected");
+}
+
+#[tokio::test]
+async fn k8s_workload_migrate_and_routes_validation_over_graphql() {
+    let dir = TestDir::new("k8s-mig-val");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    // 1. Disallowed resource kinds like Secret or ClusterRole must be rejected before running kubectl.
+    for kind in ["secret", "clusterrole"] {
+        let vars = serde_json::Map::from_iter([(
+            "input".to_owned(),
+            json!({ "kind": kind, "namespace": "default", "name": "demo" }),
+        )]);
+        let res = gw
+            .execute_local(GapExecuteRequest {
+                query: r#"query BadExport($input: JSON) { k8sWorkloadExport(input: $input) { ok data } }"#
+                    .to_owned(),
+                variables: vars,
+                ..GapExecuteRequest::default()
+            })
+            .await;
+        assert!(
+            !res.errors.is_empty(),
+            "workload export for sensitive kind `{kind}` must be rejected"
+        );
+    }
+
+    // 2. Flag-like kubeconfig context injection must be rejected on k8sWorkloadMigrate.
+    let bad_ctx_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({
+            "kind": "deployment",
+            "sourceNamespace": "default",
+            "name": "web",
+            "targetContext": "--kubeconfig=/etc/passwd",
+            "dryRun": true
+        }),
+    )]);
+    let bad_ctx = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation BadCtx($input: JSON) { k8sWorkloadMigrate(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: bad_ctx_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(!bad_ctx.errors.is_empty(), "flag-like targetContext must be rejected");
+
+    // 3. k8sRoutes rejects invalid namespaces cleanly.
+    let bad_ns_vars = serde_json::Map::from_iter([(
+        "input".to_owned(),
+        json!({ "namespace": "../invalid ns" }),
+    )]);
+    let bad_ns = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query BadRoutesNs($input: JSON) { k8sRoutes(input: $input) { ok data } }"#
+                .to_owned(),
+            variables: bad_ns_vars,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(!bad_ns.errors.is_empty(), "invalid namespace in k8sRoutes must be rejected");
 }

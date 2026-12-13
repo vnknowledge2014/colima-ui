@@ -924,7 +924,41 @@
     "actions": "Actions",
     "tag_action": "Gắn thẻ image",
     "remove": "Xóa image",
-    "load_failed_title": "Không thể tải danh sách Docker images"
+    "load_failed_title": "Không thể tải danh sách Docker images",
+    "buildx": {
+      "tab": "Buildx Builders",
+      "create_heading": "Tạo Builder Đa Kiến Trúc",
+      "create_desc": "Khởi tạo BuildKit builder hỗ trợ build image đa kiến trúc arm64/amd64.",
+      "name_label": "Tên Builder",
+      "driver_label": "Driver",
+      "platforms_label": "Nền tảng (Platforms)",
+      "use_on_create": "Đặt làm builder mặc định",
+      "bootstrap_on_create": "Bootstrap ngay lập tức",
+      "creating": "Đang tạo…",
+      "create_btn": "Tạo Builder",
+      "empty": "Chưa có Buildx builder nào.",
+      "active_badge": "Đang dùng",
+      "use_btn": "Chọn",
+      "remove_btn": "Xoá",
+      "remove_title": "Xoá Buildx Builder",
+      "remove_confirm": "Xoá vĩnh viễn Buildx builder '{name}'?",
+      "created_toast": "Đã tạo Buildx builder {name}",
+      "activated_toast": "Đã chuyển Buildx builder mặc định sang {name}",
+      "removed_toast": "Đã xoá Buildx builder {name}"
+    },
+    "inspector": {
+      "tab_overview": "JSON Tổng Quan",
+      "tab_layers": "Layers",
+      "tab_files": "Tệp Tin (Chỉ Đọc)",
+      "loading_layers": "Đang tải danh sách image layers…",
+      "layer_count": "{count} layers",
+      "loading_fs": "Đang giải nén chỉ mục image…",
+      "empty_dir": "Thư mục trống.",
+      "select_file": "Chọn một tệp hợp lệ trong image để xem trước nội dung (đã che bí mật).",
+      "truncated": "Đã cắt ngắn (256 KiB)",
+      "binary_notice": "Phát hiện dữ liệu nhị phân; bỏ qua xem trước dạng văn bản.",
+      "symlink_blocked": "Chế độ chỉ đọc chặn mở trực tiếp symlink ({path})."
+    }
   },
   "activity": {
     "title": "Hoạt động",
@@ -1806,5 +1840,32 @@
     "delete_confirm_title": "Xoá Hộp cát",
     "delete_confirm_msg": "Xoá vĩnh viễn hộp cát {id} và thư mục làm việc cô lập của nó?",
     "removed_toast": "Đã xoá hộp cát {id}"
+  },
+  "k8s": {
+    "routes": {
+      "unavailable_hint": "API OpenShift Route (route.openshift.io) chưa được cài đặt trên cluster này."
+    },
+    "migrate": {
+      "action": "Di chuyển / Xuất YAML sạch",
+      "short_btn": "Di chuyển / YAML",
+      "title": "Di chuyển Workload / Xuất YAML Sạch",
+      "target_ctx": "Context Đích",
+      "current_ctx": "Context hiện tại",
+      "target_ns": "Namespace Đích",
+      "target_name": "Tên Workload",
+      "strip_affinity": "Loại bỏ nodeName, nodeSelector & affinity",
+      "refresh_yaml": "Tạo lại YAML sạch",
+      "warnings_heading": "Tài nguyên tham chiếu cần kiểm tra thủ công",
+      "stripped_label": "Các trường tạm đã lược bỏ:",
+      "dry_result": "Kết quả Dry-run:",
+      "apply_result": "Kết quả áp dụng:",
+      "copy_yaml": "Sao chép YAML",
+      "dry_run_btn": "Chạy thử (Dry-Run)",
+      "applying": "Đang áp dụng…",
+      "apply_btn": "Di chuyển Workload",
+      "dry_ok": "Kiểm tra dry-run thành công",
+      "applied_ok": "Đã di chuyển {name} sang {ns}",
+      "copied": "Đã sao chép YAML sạch vào bộ nhớ tạm"
+    }
   }
 }

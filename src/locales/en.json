@@ -924,7 +924,41 @@
     "actions": "Actions",
     "tag_action": "Tag image",
     "remove": "Remove image",
-    "load_failed_title": "Could not load Docker images"
+    "load_failed_title": "Could not load Docker images",
+    "buildx": {
+      "tab": "Buildx Builders",
+      "create_heading": "Create Multi-Platform Builder",
+      "create_desc": "Provision BuildKit builders for multi-arch arm64/amd64 image builds.",
+      "name_label": "Builder Name",
+      "driver_label": "Driver",
+      "platforms_label": "Platforms",
+      "use_on_create": "Set as active builder",
+      "bootstrap_on_create": "Bootstrap immediately",
+      "creating": "Creating…",
+      "create_btn": "Create Builder",
+      "empty": "No Buildx builders detected.",
+      "active_badge": "Active",
+      "use_btn": "Use",
+      "remove_btn": "Remove",
+      "remove_title": "Remove Buildx Builder",
+      "remove_confirm": "Permanently remove Buildx builder '{name}'?",
+      "created_toast": "Created Buildx builder {name}",
+      "activated_toast": "Switched active Buildx builder to {name}",
+      "removed_toast": "Removed Buildx builder {name}"
+    },
+    "inspector": {
+      "tab_overview": "Overview JSON",
+      "tab_layers": "Layers",
+      "tab_files": "Files (Read-Only)",
+      "loading_layers": "Loading image layers…",
+      "layer_count": "{count} layers",
+      "loading_fs": "Inspecting exported image archive…",
+      "empty_dir": "Directory is empty.",
+      "select_file": "Select a regular file inside the image to preview contents (secrets redacted).",
+      "truncated": "Truncated (256 KiB)",
+      "binary_notice": "Binary payload detected; text preview omitted.",
+      "symlink_blocked": "Read-only preview blocks direct symlink targets ({path})."
+    }
   },
   "activity": {
     "title": "Activity",
@@ -1806,5 +1840,32 @@
     "delete_confirm_title": "Delete Sandbox",
     "delete_confirm_msg": "Permanently remove sandbox {id} and its isolated workspace?",
     "removed_toast": "Removed sandbox {id}"
+  },
+  "k8s": {
+    "routes": {
+      "unavailable_hint": "OpenShift Route API (route.openshift.io) is not installed on this cluster."
+    },
+    "migrate": {
+      "action": "Migrate / Export Clean YAML",
+      "short_btn": "Migrate / YAML",
+      "title": "Migrate Workload / Export Clean YAML",
+      "target_ctx": "Target Context",
+      "current_ctx": "Current active context",
+      "target_ns": "Target Namespace",
+      "target_name": "Workload Name",
+      "strip_affinity": "Strip nodeName, nodeSelector & affinity rules",
+      "refresh_yaml": "Regenerate Clean YAML",
+      "warnings_heading": "Referenced Resources Requiring Manual Check",
+      "stripped_label": "Stripped ephemeral fields:",
+      "dry_result": "Dry-run output:",
+      "apply_result": "Applied output:",
+      "copy_yaml": "Copy YAML",
+      "dry_run_btn": "Dry-Run Apply",
+      "applying": "Applying…",
+      "apply_btn": "Migrate Workload",
+      "dry_ok": "Dry-run check passed cleanly",
+      "applied_ok": "Migrated {name} to {ns}",
+      "copied": "Copied clean YAML to clipboard"
+    }
   }
 }

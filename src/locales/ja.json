@@ -924,7 +924,41 @@
     "actions": "Actions",
     "tag_action": "イメージにタグ付け",
     "remove": "イメージを削除",
-    "load_failed_title": "Docker イメージを読み込めませんでした"
+    "load_failed_title": "Docker イメージを読み込めませんでした",
+    "buildx": {
+      "tab": "Buildx ビルダー",
+      "create_heading": "マルチプラットフォームビルダーを作成",
+      "create_desc": "arm64/amd64 マルチアーキテクチャ向けの BuildKit ビルダーを作成します。",
+      "name_label": "ビルダー名",
+      "driver_label": "ドライバー",
+      "platforms_label": "プラットフォーム",
+      "use_on_create": "アクティブに設定",
+      "bootstrap_on_create": "即時ブートストラップ",
+      "creating": "作成中…",
+      "create_btn": "ビルダー作成",
+      "empty": "Buildx ビルダーが見つかりません。",
+      "active_badge": "アクティブ",
+      "use_btn": "使用",
+      "remove_btn": "削除",
+      "remove_title": "Buildx ビルダーを削除",
+      "remove_confirm": "Buildx ビルダー '{name}' を完全に削除しますか？",
+      "created_toast": "Buildx ビルダー {name} を作成しました",
+      "activated_toast": "アクティブな Buildx ビルダーを {name} に切り替えました",
+      "removed_toast": "Buildx ビルダー {name} を削除しました"
+    },
+    "inspector": {
+      "tab_overview": "概要 JSON",
+      "tab_layers": "レイヤー",
+      "tab_files": "ファイル (読み取り専用)",
+      "loading_layers": "イメージレイヤーを読込中…",
+      "layer_count": "{count} レイヤー",
+      "loading_fs": "イメージアーカイブを検査中…",
+      "empty_dir": "ディレクトリは空です。",
+      "select_file": "通常ファイルを選択すると内容をプレビューできます（機密情報はマスクされます）。",
+      "truncated": "切り詰め済み (256 KiB)",
+      "binary_notice": "バイナリデータのためテキストプレビューを省略しました。",
+      "symlink_blocked": "読み取り専用プレビューではシンボリックリンク先 ({path}) を直接開きません。"
+    }
   },
   "activity": {
     "title": "アクティビティ",
@@ -1806,5 +1840,32 @@
     "delete_confirm_title": "サンドボックスを削除",
     "delete_confirm_msg": "サンドボックス {id} と隔離ワークスペースを完全に削除しますか？",
     "removed_toast": "サンドボックス {id} を削除しました"
+  },
+  "k8s": {
+    "routes": {
+      "unavailable_hint": "OpenShift Route API (route.openshift.io) はこのクラスタにインストールされていません。"
+    },
+    "migrate": {
+      "action": "移行 / クリーン YAML 出力",
+      "short_btn": "移行 / YAML",
+      "title": "ワークロード移行 / クリーン YAML 出力",
+      "target_ctx": "移行先コンテキスト",
+      "current_ctx": "現在のコンテキスト",
+      "target_ns": "移行先 Namespace",
+      "target_name": "ワークロード名",
+      "strip_affinity": "nodeName / nodeSelector / affinity を除去",
+      "refresh_yaml": "クリーン YAML を再生成",
+      "warnings_heading": "手動確認が必要な参照リソース",
+      "stripped_label": "除去済みの一時フィールド:",
+      "dry_result": "Dry-run 出力:",
+      "apply_result": "適用結果:",
+      "copy_yaml": "YAML をコピー",
+      "dry_run_btn": "Dry-Run 適用",
+      "applying": "適用中…",
+      "apply_btn": "ワークロードを移行",
+      "dry_ok": "Dry-run チェックが成功しました",
+      "applied_ok": "{name} を {ns} へ移行しました",
+      "copied": "クリーン YAML をクリップボードにコピーしました"
+    }
   }
 }
