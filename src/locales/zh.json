@@ -107,6 +107,36 @@
     "privacy_title": "隐私与遥测",
     "updates_title": "更新",
     "about_title": "关于 ColimaUI",
+    "extensions": {
+      "title": "声明式安全扩展",
+      "desc": "通过 GraphProtocol 执行经过 Schema 校验的 YAML/JSON 扩展包，零任意脚本或 WASM 执行。",
+      "refresh": "刷新",
+      "hide_installer": "隐藏安装器",
+      "install_btn": "安装声明式清单 (YAML / JSON)",
+      "manifest_label": "清单源码 (YAML 或 JSON)",
+      "validating": "正在校验…",
+      "validate_btn": "校验",
+      "installing": "正在安装…",
+      "confirm_install_btn": "安装",
+      "val_passed": "清单已安全通过校验",
+      "val_failed": "清单被拒绝",
+      "confirm_heading": "确认扩展操作",
+      "confirm_prompt": "确认执行变更操作 '{label}' ({op})？",
+      "confirm_run": "确认",
+      "empty": "未注册任何扩展包。",
+      "builtin_badge": "内置",
+      "user_badge": "用户",
+      "disable_btn": "禁用",
+      "enable_btn": "启用",
+      "remove_btn": "移除",
+      "collapse": "收起",
+      "expand": "展开",
+      "enabled_toast": "已启用扩展 '{name}'",
+      "disabled_toast": "已禁用扩展 '{name}'",
+      "removed_toast": "已移除扩展 '{name}'",
+      "ran_toast": "已执行 {op} ({action})",
+      "installed_toast": "已安装扩展 '{name}'"
+    },
     "cli": {
       "title": "终端 CLI (cui)",
       "desc": "将应用内置 `cui` 二进制文件链接至 PATH，使 AI 代理、MCP 客户端和终端工具与当前应用版本保持一致。",
@@ -198,6 +228,7 @@
   },
   "common": {
     "close": "关闭",
+    "cancel": "取消",
     "loading": "加载中…",
     "saving": "保存中…",
     "revert": "撤销",
@@ -376,7 +407,24 @@
     "shortcut_refresh": "Refresh data",
     "shortcut_pages": "Jump to Dashboard through Activity",
     "shortcut_escape": "Leave the input, then close the panel",
-    "shortcuts": "Keyboard shortcuts"
+    "shortcuts": "Keyboard shortcuts",
+    "tabs": {
+      "aria": "帮助视图",
+      "articles": "文档文章",
+      "labs": "交互式实验"
+    },
+    "labs": {
+      "reset_toast": "已重置实验进度",
+      "copied_cli": "已复制 CLI 提示命令",
+      "completed_label": "已完成",
+      "reset_btn": "重置进度",
+      "passed_badge": "通过",
+      "open_page": "打开页面",
+      "verifying": "正在验证…",
+      "verify_btn": "验证步骤",
+      "copy_cli": "复制 CLI",
+      "empty": "暂无可用的交互式实验。"
+    }
   },
   "colima_config": {
     "title": "Colima 配置",

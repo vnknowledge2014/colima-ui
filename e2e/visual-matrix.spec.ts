@@ -34,15 +34,74 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
   kindList: "No kind clusters found.",
   limaList: [],
   selfHealConfig: { enabled: false, rules: [] },
+  extensionsList: [
+    {
+      id: "gap-audit-pack",
+      name: "GraphProtocol Audit Pack",
+      version: "1.0.0",
+      description: "Inspect GAP v1.3.0 supergraph health and receipts.",
+      author: "ColimaUI",
+      category: "security",
+      actions: [
+        {
+          id: "gateway-status",
+          label: "Gateway Status",
+          description: "Inspect gateway",
+          kind: "query",
+          gapOp: "gapStatus",
+          defaultInput: {},
+          requireConfirm: false,
+        },
+      ],
+      widgets: [],
+      builtIn: true,
+      enabled: true,
+      source: "builtin",
+      installedAt: "bundled",
+    },
+  ],
+  labsList: [
+    {
+      id: "lab-gap-pqc",
+      title: "GraphProtocol v1.3.0 & PQC Receipt Verification",
+      summary: "Inspect the 8-branch supergraph and hybrid keys.",
+      difficulty: "advanced",
+      estimatedMinutes: 10,
+      category: "graphprotocol",
+      completedSteps: 0,
+      totalSteps: 1,
+      steps: [
+        {
+          id: "check-gap-supergraph",
+          title: "Verify Embedded Supergraph Health",
+          instruction: "Confirm 8 branches and >= 300 ops compose cleanly.",
+          cliHint: "cui gap metagraph",
+          uiPage: "settings",
+          verifierId: "check-gap-supergraph",
+          completed: false,
+          lastMessage: null,
+          verifiedAt: null,
+        },
+      ],
+    },
+  ],
+  labVerifyStep: {
+    labId: "lab-gap-pqc",
+    stepId: "check-gap-supergraph",
+    passed: true,
+    message: "Embedded 8-branch GAP v1.3.0 supergraph healthy.",
+    observedSummary: "protocol=1.3.0, branches=8, ops=303",
+    verifiedAt: "2026-12-14T00:00:00Z",
+  },
   gapStatus: {
     protocolVersion: "1.3.0",
     issuer: "did:web:localhost:colima-ui",
     snapshotGeneration: 1,
     branchSetHash: "bhash-visual-matrix",
     branchCount: 8,
-    operationCount: 293,
-    readOnlyCount: 154,
-    mutatingCount: 139,
+    operationCount: 303,
+    readOnlyCount: 158,
+    mutatingCount: 145,
     policyVersionHex: "0xdeadbeef01",
     policyVersionU64: 1,
     ed25519KeyId: "colimaui-ed25519-1",
@@ -355,7 +414,7 @@ async function installMatrixRoutes(page: Page) {
           data: {
             __metaGraph: {
               generation: 1,
-              groupCount: 293,
+              groupCount: 303,
               tokensEstimate: 100,
               branches: [],
             },
@@ -492,7 +551,19 @@ test.describe("Playwright Visual Matrix QA", () => {
       }
       await expect(page.getByText("Registry Login (Keychain)")).toBeVisible();
       await expect(page.locator("option", { hasText: "Docker Hub (docker.io)" })).toHaveCount(1);
+      await expect(page.getByText("Declarative Extensions")).toBeVisible();
+      await expect(page.getByText("GraphProtocol Audit Pack")).toBeVisible();
       await assertNoHorizontalOverflow(page, `${vp.name}:settings`);
+
+      // 6. Help -> Interactive Labs -> Verify Step
+      await page.getByRole("button", { name: "Help", exact: true }).click();
+      await page.getByRole("tab", { name: "Interactive Labs" }).click();
+      await expect(
+        page.getByRole("heading", { name: "GraphProtocol v1.3.0 & PQC Receipt Verification" }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Verify Step" }).first().click();
+      await expect(page.getByText("PASSED")).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:help-labs`);
 
       expect(pageErrors, `Uncaught page errors at ${vp.name}`).toEqual([]);
       expect(consoleErrors, `Console errors at ${vp.name}`).toEqual([]);

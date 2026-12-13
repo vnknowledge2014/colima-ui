@@ -756,8 +756,8 @@ async fn start_instance_deserializes_integer_start_config_through_protobuf_wire(
 }
 
 #[tokio::test]
-async fn metagraph_reports_all_8_branches_and_293_operations() {
-    let dir = TestDir::new("metagraph-293");
+async fn metagraph_reports_all_8_branches_and_303_operations() {
+    let dir = TestDir::new("metagraph-303");
     let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
 
     let res = gw
@@ -785,14 +785,14 @@ async fn metagraph_reports_all_8_branches_and_293_operations() {
         .map(|b| b["operationCount"].as_u64().expect("operationCount"))
         .sum();
     assert_eq!(
-        total_ops, 293,
-        "sum of branch operationCounts must equal 293 (status={:?})",
+        total_ops, 303,
+        "sum of branch operationCounts must equal 303 (status={:?})",
         gw.status_summary()
     );
     let summary = gw.status_summary();
     assert_eq!(summary.operation_count as u64, total_ops);
-    assert_eq!(summary.read_only_count, 154, "read_only_count={summary:?}");
-    assert_eq!(summary.mutating_count, 139, "mutating_count={summary:?}");
+    assert_eq!(summary.read_only_count, 158, "read_only_count={summary:?}");
+    assert_eq!(summary.mutating_count, 145, "mutating_count={summary:?}");
 }
 
 #[tokio::test]
@@ -1091,7 +1091,7 @@ async fn snapshot_cache_warm_hit_and_tamper_fail_closed() {
         "tampered SnapshotCache must fail-closed and trigger cold rebuild"
     );
     assert_eq!(summary3.branch_count, 8);
-    assert_eq!(summary3.operation_count, 293);
+    assert_eq!(summary3.operation_count, 303);
 }
 
 #[tokio::test]
@@ -1832,4 +1832,142 @@ async fn k8s_workload_migrate_and_routes_validation_over_graphql() {
         })
         .await;
     assert!(!bad_ns.errors.is_empty(), "invalid namespace in k8sRoutes must be rejected");
+}
+
+#[tokio::test]
+async fn declarative_extensions_and_interactive_labs_over_graphql() {
+    let dir = TestDir::new("ext-labs-http");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let app = build_router_with_gateway(Arc::clone(&gw)).await;
+
+    // 1. Query extensionsList (3 curated built-in packs).
+    let (st_list, body_list) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({ "query": "{ extensionsList { ok data } }" }),
+    )
+    .await;
+    assert_eq!(st_list, StatusCode::OK);
+    let list = body_list["data"]["extensionsList"]["data"]
+        .as_array()
+        .expect("extensionsList array");
+    assert_eq!(list.len(), 3, "expected 3 built-in packs: {body_list}");
+
+    // 2. extensionValidate rejects privileged denylist & GraphQL injection manifests cleanly.
+    let (st_val_bad, body_val_bad) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({
+            "query": "query ($input: JSON) { extensionValidate(input: $input) { ok data } }",
+            "variables": {
+                "input": {
+                    "manifest": "id: evil-pack\nname: Evil\nactions:\n  - id: exec\n    label: Exec\n    kind: query\n    gapOp: sandboxExecute\n"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(st_val_bad, StatusCode::OK);
+    assert_eq!(body_val_bad["data"]["extensionValidate"]["data"]["valid"], false);
+
+    let (st_val_inj, body_val_inj) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({
+            "query": "query ($input: JSON) { extensionValidate(input: $input) { ok data } }",
+            "variables": {
+                "input": {
+                    "manifest": "id: inj-pack\nname: Inj\nactions:\n  - id: bad\n    label: Bad\n    kind: query\n    gapOp: \"containers { ok }\"\n"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(st_val_inj, StatusCode::OK);
+    assert_eq!(body_val_inj["data"]["extensionValidate"]["data"]["valid"], false);
+
+    // 3. extensionRunAction executes safe query gap-audit-pack / gateway-status with receipt.
+    let (st_run, body_run) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({
+            "query": "mutation ($input: JSON) { extensionRunAction(input: $input) { ok data } }",
+            "variables": {
+                "input": {
+                    "id": "gap-audit-pack",
+                    "actionId": "gateway-status"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(st_run, StatusCode::OK);
+    let run_res = &body_run["data"]["extensionRunAction"]["data"];
+    assert_eq!(run_res["ok"], true, "extensionRunAction failed: {body_run}");
+    assert_eq!(run_res["data"]["protocolVersion"], "1.3.0");
+    assert_eq!(
+        run_res["data"]["operationCount"]
+            .as_u64()
+            .or_else(|| run_res["data"]["operationCount"].as_f64().map(|f| f as u64)),
+        Some(303)
+    );
+    assert!(
+        run_res["receiptId"].as_str().is_some_and(|s| !s.is_empty()),
+        "expected execution receipt id on extensionRunAction: {body_run}"
+    );
+
+    // 4. Interactive Labs: labsList (5 labs), verify lab-gap-pqc / check-gap-supergraph, then reset.
+    let (st_labs, body_labs) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({ "query": "{ labsList { ok data } }" }),
+    )
+    .await;
+    assert_eq!(st_labs, StatusCode::OK);
+    let labs = body_labs["data"]["labsList"]["data"]
+        .as_array()
+        .expect("labsList array");
+    assert_eq!(labs.len(), 5, "expected 5 interactive labs: {body_labs}");
+
+    let (st_ver, body_ver) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({
+            "query": "mutation ($input: JSON) { labVerifyStep(input: $input) { ok data } }",
+            "variables": {
+                "input": {
+                    "labId": "lab-gap-pqc",
+                    "stepId": "check-gap-supergraph"
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(st_ver, StatusCode::OK);
+    assert_eq!(
+        body_ver["data"]["labVerifyStep"]["data"]["passed"], true,
+        "expected check-gap-supergraph to pass: {body_ver}"
+    );
+
+    let (st_rst, body_rst) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({
+            "query": "mutation ($input: JSON) { labReset(input: $input) { ok data } }",
+            "variables": { "input": { "labId": "lab-gap-pqc" } }
+        }),
+    )
+    .await;
+    assert_eq!(st_rst, StatusCode::OK);
+    assert_eq!(
+        body_rst["data"]["labReset"]["data"]["completedSteps"]
+            .as_u64()
+            .or_else(|| {
+                body_rst["data"]["labReset"]["data"]["completedSteps"]
+                    .as_f64()
+                    .map(|f| f as u64)
+            }),
+        Some(0),
+        "expected labReset to clear completedSteps: {body_rst}"
+    );
 }

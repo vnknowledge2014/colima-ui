@@ -59,6 +59,12 @@ pub const KNOWN_TOP_SUBCOMMANDS: &[&str] = &[
     "sandbox",
     "sandboxes",
     "buildx",
+    "ext",
+    "extension",
+    "extensions",
+    "labs",
+    "lab",
+    "tui",
     "system",
     "sys",
     "status",
@@ -69,7 +75,7 @@ pub const KNOWN_TOP_SUBCOMMANDS: &[&str] = &[
 #[command(
     name = "cui",
     version,
-    about = "ColimaUI v0.3.0 — CLI-First DevOps, Security, Knowledge & Headless AI Engine",
+    about = "ColimaUI v0.4.0 — CLI-First DevOps, Security, Knowledge, TUI & Headless AI Engine",
     propagate_version = true
 )]
 pub struct Cli {
@@ -287,6 +293,23 @@ pub enum Commands {
         #[command(subcommand)]
         action: BuildxCommand,
     },
+
+    /// Manage Declarative Safe Extensions (YAML/JSON packs)
+    #[command(visible_aliases = ["extension", "extensions"])]
+    Ext {
+        #[command(subcommand)]
+        action: ExtCommand,
+    },
+
+    /// Run offline Interactive Labs with deterministic state verification
+    #[command(visible_alias = "lab")]
+    Labs {
+        #[command(subcommand)]
+        action: LabsCommand,
+    },
+
+    /// Launch the interactive Ratatui Terminal UI dashboard
+    Tui(TuiArgs),
 
     /// Host & container runtime system utilities (`check`, `df`, `prune`, `specs`)
     #[command(alias = "sys")]
@@ -1688,4 +1711,80 @@ pub enum BuildxCommand {
     /// Remove a custom Docker Buildx builder
     #[command(visible_alias = "remove")]
     Rm { name: String },
+}
+
+// ============================================================================
+// 26. Declarative Extensions
+// ============================================================================
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum ExtCommand {
+    /// List bundled and user-installed declarative extension packs
+    #[command(visible_alias = "list")]
+    Ls,
+
+    /// Validate a YAML or JSON declarative extension manifest offline
+    Validate { file: String },
+
+    /// Validate and install a YAML or JSON declarative extension manifest
+    Install { file: String },
+
+    /// Enable an extension pack
+    Enable { id: String },
+
+    /// Disable an extension pack
+    Disable { id: String },
+
+    /// Remove a user-installed extension pack
+    #[command(visible_alias = "remove")]
+    Rm { id: String },
+
+    /// Run a declared extension action through GraphProtocol
+    Run {
+        id: String,
+        action: String,
+        #[arg(long)]
+        input: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+}
+
+// ============================================================================
+// 27. Interactive Labs
+// ============================================================================
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum LabsCommand {
+    /// List interactive offline labs and completion progress
+    #[command(visible_alias = "list")]
+    Ls,
+
+    /// Show full step instructions for one lab
+    Show { id: String },
+
+    /// Run closed-allowlist verification for one lab step
+    Verify { lab_id: String, step_id: String },
+
+    /// Reset stored completion progress for a lab
+    Reset { lab_id: String },
+}
+
+// ============================================================================
+// 28. Ratatui Terminal UI
+// ============================================================================
+
+#[derive(Debug, clap::Args, PartialEq, Eq)]
+pub struct TuiArgs {
+    /// Initial view tab (`overview`, `containers`, `images`, `k8s`, `sandboxes`, `gap`)
+    #[arg(long, default_value = "overview")]
+    pub tab: String,
+
+    /// Background refresh interval in milliseconds (500..=30000)
+    #[arg(long = "refresh-ms", default_value_t = 2500)]
+    pub refresh_ms: u64,
+
+    /// Render a single snapshot frame to stdout cleanly without entering alternate screen
+    #[arg(long)]
+    pub once: bool,
 }

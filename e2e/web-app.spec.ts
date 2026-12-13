@@ -6,7 +6,7 @@ const E2E_TOKEN = "e2e-web-token-colimaui";
 const METAGRAPH_PAYLOAD = {
   generation: 1,
   branchSetHash: "bhash-e2e-123456",
-  groupCount: 293,
+  groupCount: 303,
   tokensEstimate: 100,
   branches: [
     {
@@ -41,9 +41,9 @@ const METAGRAPH_PAYLOAD = {
       synopsis: "System info, settings, TLS roots & GAP status",
       nodeCategories: ["Setting"],
       edgePredicates: ["CONFIGURES"],
-      operationCount: 59,
-      readOnlyCount: 40,
-      mutatingCount: 19,
+      operationCount: 65,
+      readOnlyCount: 42,
+      mutatingCount: 23,
     },
     {
       id: "kb",
@@ -53,8 +53,8 @@ const METAGRAPH_PAYLOAD = {
       synopsis: "Knowledge bank, memory & AI chat",
       nodeCategories: ["Article"],
       edgePredicates: ["SOLVES"],
-      operationCount: 45,
-      readOnlyCount: 20,
+      operationCount: 49,
+      readOnlyCount: 24,
       mutatingCount: 25,
     },
     {
@@ -114,9 +114,9 @@ const GAP_STATUS_PAYLOAD = {
   snapshotGeneration: 1,
   branchSetHash: "bhash-e2e-123456",
   branchCount: 8,
-  operationCount: 293,
-  readOnlyCount: 154,
-  mutatingCount: 139,
+  operationCount: 303,
+  readOnlyCount: 158,
+  mutatingCount: 145,
   policyVersionHex: "0xdeadbeef12345678",
   policyVersionU64: 1,
   ed25519KeyId: "colima-ed-1",
@@ -334,6 +334,8 @@ async function installWebBackendRoutes(page: Page) {
         },
       ],
       registryList: [],
+      extensionsList: [],
+      labsList: [],
       registryProxyGet: {
         mode: "inherited",
         httpProxy: "",
@@ -539,9 +541,9 @@ test.describe("ColimaUI Web Mode E2E", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByText(/Gen #1 · 8 branches · 293 ops · ~100 tokens/i),
+      dialog.getByText(/Gen #1 · 8 branches · 303 ops · ~100 tokens/i),
     ).toBeVisible();
-    await expect(dialog.getByText(/293 branches/i)).toHaveCount(0);
+    await expect(dialog.getByText(/303 branches/i)).toHaveCount(0);
 
     await dialog.getByRole("button", { name: /^Explain$/i }).click();
     await expect(dialog.getByTestId("gap-explain-report")).toBeVisible();

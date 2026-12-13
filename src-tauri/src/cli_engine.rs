@@ -15,12 +15,15 @@
 pub mod args;
 pub mod client;
 pub(crate) mod handlers_buildx;
+pub(crate) mod handlers_ext;
 pub(crate) mod handlers_gap;
 pub(crate) mod handlers_infra;
 pub(crate) mod handlers_kiri;
+pub(crate) mod handlers_labs;
 pub(crate) mod handlers_ops;
 pub(crate) mod handlers_sandbox;
 pub mod output;
+pub(crate) mod tui;
 
 use std::path::Path;
 use std::sync::Once;
@@ -629,6 +632,11 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
         Commands::Buildx { action } => {
             handlers_buildx::handle_buildx(action, client_ref, use_json).await
         }
+        Commands::Ext { action } => handlers_ext::handle_ext(action, client_ref, use_json).await,
+        Commands::Labs { action } => {
+            handlers_labs::handle_labs(action, client_ref, use_json).await
+        }
+        Commands::Tui(args) => tui::handle_tui(args, client_ref, use_json).await,
         Commands::System { action } => {
             handlers_infra::handle_system(action, client_ref, use_json).await
         }
@@ -884,6 +892,13 @@ mod tests {
             &["sandbox", "mcp", "--sandbox", "sb-abc12345"],
             &["buildx", "ls"],
             &["buildx", "create", "multiarch", "--driver", "docker-container", "--platform", "linux/arm64,linux/amd64", "--use"],
+            &["ext", "ls"],
+            &["ext", "validate", "foo.yaml"],
+            &["ext", "run", "gap-audit-pack", "gateway-status"],
+            &["labs", "ls"],
+            &["labs", "verify", "lab-gap-pqc", "check-gap-supergraph"],
+            &["tui"],
+            &["tui", "--tab", "gap", "--once"],
             &["system", "check"],
             &["status"],
         ];

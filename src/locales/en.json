@@ -107,6 +107,36 @@
     "privacy_title": "Privacy & Telemetry",
     "updates_title": "Updates",
     "about_title": "About ColimaUI",
+    "extensions": {
+      "title": "Declarative Extensions",
+      "desc": "Schema-validated YAML/JSON packs executed strictly through GraphProtocol with zero arbitrary script or WASM execution.",
+      "refresh": "Refresh",
+      "hide_installer": "Hide Installer",
+      "install_btn": "Install Declarative Manifest (YAML / JSON)",
+      "manifest_label": "Manifest Source (YAML or JSON)",
+      "validating": "Validating…",
+      "validate_btn": "Validate",
+      "installing": "Installing…",
+      "confirm_install_btn": "Install",
+      "val_passed": "Manifest validated safely",
+      "val_failed": "Manifest rejected",
+      "confirm_heading": "Confirm extension action",
+      "confirm_prompt": "Confirm running mutation '{label}' ({op})?",
+      "confirm_run": "Confirm",
+      "empty": "No extension packs registered.",
+      "builtin_badge": "built-in",
+      "user_badge": "user",
+      "disable_btn": "Disable",
+      "enable_btn": "Enable",
+      "remove_btn": "Remove",
+      "collapse": "Collapse",
+      "expand": "Expand",
+      "enabled_toast": "Enabled extension '{name}'",
+      "disabled_toast": "Disabled extension '{name}'",
+      "removed_toast": "Removed extension '{name}'",
+      "ran_toast": "Executed {op} ({action})",
+      "installed_toast": "Installed extension '{name}'"
+    },
     "cli": {
       "title": "Terminal CLI (cui)",
       "desc": "Link the bundled `cui` binary into your PATH so AI agents, MCP clients, and terminal workflows stay synced with this app version.",
@@ -198,6 +228,7 @@
   },
   "common": {
     "close": "Close",
+    "cancel": "Cancel",
     "loading": "Loading…",
     "saving": "Saving…",
     "revert": "Revert",
@@ -376,7 +407,24 @@
     "shortcut_refresh": "Refresh data",
     "shortcut_pages": "Jump to Dashboard through Activity",
     "shortcut_escape": "Leave the input, then close the panel",
-    "shortcuts": "Keyboard shortcuts"
+    "shortcuts": "Keyboard shortcuts",
+    "tabs": {
+      "aria": "Help views",
+      "articles": "Articles",
+      "labs": "Interactive Labs"
+    },
+    "labs": {
+      "reset_toast": "Lab progress reset",
+      "copied_cli": "Copied CLI hint to clipboard",
+      "completed_label": "completed",
+      "reset_btn": "Reset Progress",
+      "passed_badge": "PASSED",
+      "open_page": "Open Page",
+      "verifying": "Verifying…",
+      "verify_btn": "Verify Step",
+      "copy_cli": "Copy CLI",
+      "empty": "No interactive labs available."
+    }
   },
   "colima_config": {
     "title": "Colima Configuration",

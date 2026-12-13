@@ -6,6 +6,7 @@
   import { uiState } from "../store.svelte";
   import { normalizeError, errorMessage } from "../lib/errors";
   import BundlePreview from "../components/diagnostics/BundlePreview.svelte";
+  import InteractiveLabsPanel from "../components/help/InteractiveLabsPanel.svelte";
 
   /**
    * Offline Help. Every article is compiled into the binary and seeded into
@@ -21,6 +22,7 @@
    * solve it, which makes it the right place to offer a bug report.
    */
   let reporting = $state(false);
+  let activeTab = $state<"articles" | "labs">("articles");
 
   let index = $state<ArticleSummary[]>([]);
   let results = $state<ArticleSummary[] | null>(null);
@@ -147,6 +149,26 @@
     </div>
   </div>
   <div class="content-header-actions">
+    <div class="help-tabs" role="tablist" aria-label={t("help.tabs.aria", { default: "Help views" })}>
+      <button
+        type="button"
+        role="tab"
+        class="tab-btn {activeTab === 'articles' ? 'active' : ''}"
+        aria-selected={activeTab === "articles"}
+        onclick={() => (activeTab = "articles")}
+      >
+        {t("help.tabs.articles", { default: "Articles" })}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="tab-btn {activeTab === 'labs' ? 'active' : ''}"
+        aria-selected={activeTab === "labs"}
+        onclick={() => (activeTab = "labs")}
+      >
+        {t("help.tabs.labs", { default: "Interactive Labs" })}
+      </button>
+    </div>
     <button class="btn btn-ghost" onclick={() => (reporting = true)}>
       {t("diagnostics.title", { default: "Report a problem" })}
     </button>
@@ -158,7 +180,9 @@
 {/if}
 
 <div class="content-body">
-  {#if loading}
+  {#if activeTab === "labs"}
+    <InteractiveLabsPanel />
+  {:else if loading}
     <p class="help-muted">{t("common.loading", { default: "Loading…" })}</p>
   {:else}
     <div class="help-layout">
@@ -228,6 +252,30 @@
 </div>
 
 <style>
+  .help-tabs {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-right: 4px;
+  }
+  .tab-btn {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-sm);
+    font-weight: 500;
+    padding: 6px 2px;
+    margin-bottom: -1px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab-btn.active {
+    color: var(--accent-blue);
+    border-bottom-color: var(--accent-blue);
+  }
   .help-layout {
     display: grid;
     grid-template-columns: minmax(200px, 260px) 1fr;

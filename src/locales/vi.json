@@ -107,6 +107,36 @@
     "privacy_title": "Quyền riêng tư & Dữ liệu",
     "updates_title": "Cập nhật",
     "about_title": "Giới thiệu ColimaUI",
+    "extensions": {
+      "title": "Tiện ích Khai báo An toàn",
+      "desc": "Các gói YAML/JSON kiểm tra schema chặt chẽ, thực thi qua GraphProtocol — không chạy script hay WASM tuỳ ý.",
+      "refresh": "Làm mới",
+      "hide_installer": "Ẩn trình cài đặt",
+      "install_btn": "Cài Manifest Khai báo (YAML / JSON)",
+      "manifest_label": "Nội dung Manifest (YAML hoặc JSON)",
+      "validating": "Đang kiểm tra…",
+      "validate_btn": "Kiểm tra",
+      "installing": "Đang cài…",
+      "confirm_install_btn": "Cài đặt",
+      "val_passed": "Manifest hợp lệ và an toàn",
+      "val_failed": "Manifest bị từ chối",
+      "confirm_heading": "Xác nhận thao tác tiện ích",
+      "confirm_prompt": "Xác nhận chạy mutation '{label}' ({op})?",
+      "confirm_run": "Xác nhận",
+      "empty": "Chưa có gói tiện ích nào.",
+      "builtin_badge": "tích hợp",
+      "user_badge": "người dùng",
+      "disable_btn": "Tắt",
+      "enable_btn": "Bật",
+      "remove_btn": "Xoá",
+      "collapse": "Thu gọn",
+      "expand": "Mở rộng",
+      "enabled_toast": "Đã bật tiện ích '{name}'",
+      "disabled_toast": "Đã tắt tiện ích '{name}'",
+      "removed_toast": "Đã xoá tiện ích '{name}'",
+      "ran_toast": "Đã thực thi {op} ({action})",
+      "installed_toast": "Đã cài đặt tiện ích '{name}'"
+    },
     "cli": {
       "title": "CLI Terminal (cui)",
       "desc": "Liên kết file nhị phân `cui` đi kèm vào PATH để AI agent, MCP và quy trình dòng lệnh luôn đồng bộ phiên bản với ứng dụng.",
@@ -198,6 +228,7 @@
   },
   "common": {
     "close": "Đóng",
+    "cancel": "Huỷ",
     "loading": "Đang tải…",
     "saving": "Đang lưu…",
     "revert": "Hoàn tác",
@@ -376,7 +407,24 @@
     "shortcut_refresh": "Refresh data",
     "shortcut_pages": "Jump to Dashboard through Activity",
     "shortcut_escape": "Leave the input, then close the panel",
-    "shortcuts": "Keyboard shortcuts"
+    "shortcuts": "Keyboard shortcuts",
+    "tabs": {
+      "aria": "Chế độ xem Trợ giúp",
+      "articles": "Bài viết",
+      "labs": "Thực hành Tương tác"
+    },
+    "labs": {
+      "reset_toast": "Đã đặt lại tiến độ bài thực hành",
+      "copied_cli": "Đã sao chép lệnh CLI gợi ý",
+      "completed_label": "hoàn thành",
+      "reset_btn": "Đặt lại tiến độ",
+      "passed_badge": "ĐẠT",
+      "open_page": "Mở trang",
+      "verifying": "Đang kiểm tra…",
+      "verify_btn": "Kiểm tra bước",
+      "copy_cli": "Sao chép CLI",
+      "empty": "Chưa có bài thực hành tương tác nào."
+    }
   },
   "colima_config": {
     "title": "Cấu hình Colima",

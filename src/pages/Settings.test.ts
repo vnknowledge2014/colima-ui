@@ -74,7 +74,7 @@ describe("Settings.svelte", () => {
           },
         ];
       }
-      if (op === "registryList") {
+      if (op === "registryList" || op === "extensionsList") {
         return [];
       }
       if (op === "registryProxyGet") {
@@ -102,9 +102,9 @@ describe("Settings.svelte", () => {
           snapshotGeneration: 1,
           branchSetHash: "abc",
           branchCount: 8,
-          operationCount: 293,
-          readOnlyCount: 154,
-          mutatingCount: 139,
+          operationCount: 303,
+          readOnlyCount: 158,
+          mutatingCount: 145,
           policyVersionHex: "0x1",
           policyVersionU64: 1,
           ed25519KeyId: "k1",

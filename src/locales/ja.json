@@ -107,6 +107,36 @@
     "privacy_title": "プライバシーとテレメトリ",
     "updates_title": "アップデート",
     "about_title": "ColimaUI について",
+    "extensions": {
+      "title": "宣言的拡張パック",
+      "desc": "スキーマ検証済みの YAML/JSON パックを GraphProtocol 経由で安全に実行します（任意のスクリプト/WASM は実行しません）。",
+      "refresh": "更新",
+      "hide_installer": "インストーラーを閉じる",
+      "install_btn": "宣言的マニフェストをインストール (YAML / JSON)",
+      "manifest_label": "マニフェストソース (YAML または JSON)",
+      "validating": "検証中…",
+      "validate_btn": "検証",
+      "installing": "インストール中…",
+      "confirm_install_btn": "インストール",
+      "val_passed": "マニフェストは安全に検証されました",
+      "val_failed": "マニフェストが拒否されました",
+      "confirm_heading": "拡張アクションの確認",
+      "confirm_prompt": "ミューテーション '{label}' ({op}) を実行しますか？",
+      "confirm_run": "確認して実行",
+      "empty": "登録された拡張パックはありません。",
+      "builtin_badge": "組み込み",
+      "user_badge": "ユーザー",
+      "disable_btn": "無効化",
+      "enable_btn": "有効化",
+      "remove_btn": "削除",
+      "collapse": "折りたたむ",
+      "expand": "展開",
+      "enabled_toast": "拡張 '{name}' を有効にしました",
+      "disabled_toast": "拡張 '{name}' を無効にしました",
+      "removed_toast": "拡張 '{name}' を削除しました",
+      "ran_toast": "{op} ({action}) を実行しました",
+      "installed_toast": "拡張 '{name}' をインストールしました"
+    },
     "cli": {
       "title": "ターミナル CLI (cui)",
       "desc": "同梱の `cui` バイナリを PATH にリンクし、AI エージェントや MCP クライアントとアプリバージョンを同期します。",
@@ -198,6 +228,7 @@
   },
   "common": {
     "close": "閉じる",
+    "cancel": "キャンセル",
     "loading": "読み込み中…",
     "saving": "保存中…",
     "revert": "元に戻す",
@@ -376,7 +407,24 @@
     "shortcut_refresh": "Refresh data",
     "shortcut_pages": "Jump to Dashboard through Activity",
     "shortcut_escape": "Leave the input, then close the panel",
-    "shortcuts": "Keyboard shortcuts"
+    "shortcuts": "Keyboard shortcuts",
+    "tabs": {
+      "aria": "ヘルプ表示",
+      "articles": "記事",
+      "labs": "インタラクティブラボ"
+    },
+    "labs": {
+      "reset_toast": "ラボの進捗をリセットしました",
+      "copied_cli": "CLI ヒントをクリップボードにコピーしました",
+      "completed_label": "完了",
+      "reset_btn": "進捗をリセット",
+      "passed_badge": "合格",
+      "open_page": "ページを開く",
+      "verifying": "検証中…",
+      "verify_btn": "ステップを検証",
+      "copy_cli": "CLI をコピー",
+      "empty": "利用可能なラボはありません。"
+    }
   },
   "colima_config": {
     "title": "Colima の設定",

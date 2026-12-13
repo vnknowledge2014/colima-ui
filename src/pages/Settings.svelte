@@ -8,6 +8,7 @@
   import { dashboardState, uiState } from "../store.svelte";
   import AIPanelSettings from "../components/settings/AIPanelSettings.svelte";
   import CliInstallerSection from "../components/settings/CliInstallerSection.svelte";
+  import ExtensionsSettings from "../components/settings/ExtensionsSettings.svelte";
   import GraphProtocolSection from "../components/settings/GraphProtocolSection.svelte";
   import PrivacySettings from "../components/settings/PrivacySettings.svelte";
   import RegistrySettings from "../components/settings/RegistrySettings.svelte";
@@ -110,6 +111,11 @@
       id: "graphprotocol",
       title: t("gap.section_title", { default: "GraphProtocol (GAP v1.3.0)" }),
       keywords: ["graphprotocol", "gap", "mcp", "a2a", "ag-ui", "pqc", "ml-dsa-65", "uds", "hub.sock", "lan", "qr", "responsecache", "snapshotcache"],
+    },
+    {
+      id: "extensions",
+      title: t("settings.extensions.title", { default: "Declarative Extensions" }),
+      keywords: ["extension", "extensions", "plugin", "manifest", "declarative", "pack", "tiện ích"],
     },
     {
       id: "tls-trust",
@@ -290,6 +296,9 @@
   </div>
   <div id="settings-graphprotocol" class:settings-highlight={highlightedSection === "graphprotocol"}>
     <GraphProtocolSection />
+  </div>
+  <div id="settings-extensions" class:settings-highlight={highlightedSection === "extensions"}>
+    <ExtensionsSettings />
   </div>
   <div id="settings-tls-trust" class:settings-highlight={highlightedSection === "tls-trust"}>
   <SettingsSection title={t('settings.tls_trust_title', { default: 'TLS Trust Store' })}>

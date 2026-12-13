@@ -22,7 +22,7 @@ use crate::commands::{
     agent_loop::{self, HeadlessChatRequest},
     ai_chat::{self, AiChatHistoryMessage, AiChatRequest},
     alerts::{self, AlertRule},
-    kb_articles, knowledge_bank, metrics_collector, metrics_store, searxng, self_heal,
+    kb_articles, knowledge_bank, labs, metrics_collector, metrics_store, searxng, self_heal,
     shell_sandbox,
 };
 use crate::helpers::run_blocking;
@@ -61,6 +61,8 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("aiSearch", "KbPayload!", "Search public documentation via configured SearXNG instances."),
     BranchOpSpec::query("aiFetchPage", "KbPayload!", "Fetch and sanitize a web page into Markdown for diagnostics."),
     BranchOpSpec::query("sandboxClassify", "KbPayload!", "Classify a shell command into safe/confirm/blocked without running it."),
+    BranchOpSpec::query("labsList", "KbPayload!", "List built-in offline Interactive Labs and completion progress."),
+    BranchOpSpec::query("labGet", "KbPayload!", "Fetch full step details and verification status for one lab."),
     // Mutations
     BranchOpSpec::mutation("activityExport", SideEffectHint::SeNone, "KbPayload!", "Export merged activity feed to JSON or CSV."),
     BranchOpSpec::mutation("metricsSetInterval", SideEffectHint::SeNone, "KbPayload!", "Adjust live metrics sampling interval in milliseconds."),
@@ -85,6 +87,8 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("aiHeadlessChat", SideEffectHint::SeNone, "KbPayload!", "Run ColimaUI headless multi-step AI agent loop."),
     BranchOpSpec::mutation("sandboxExecute", SideEffectHint::SeNone, "KbPayload!", "Classify and execute a safe diagnostic shell command."),
     BranchOpSpec::mutation("sandboxExecuteApproved", SideEffectHint::SeNone, "KbPayload!", "Execute an explicitly user-approved shell command."),
+    BranchOpSpec::mutation("labVerifyStep", SideEffectHint::SeNone, "KbPayload!", "Run closed-allowlist verification for one Interactive Lab step."),
+    BranchOpSpec::mutation("labReset", SideEffectHint::SeNone, "KbPayload!", "Reset recorded completion progress for one Interactive Lab."),
     // Subscription
     BranchOpSpec::subscription("metricsAndAlerts", "(topics: [String!])", "KbEvent!", "Stream live container metrics samples and threshold alert events."),
 ];
@@ -266,6 +270,19 @@ impl Connector for KbConnector {
                         .map_err(to_ngc_err)?,
                 )
                 .map_err(to_ngc_err)?
+            }
+            "labsList" => serde_json::to_value(
+                run_blocking(|| Ok(labs::labs_list()))
+                    .await
+                    .map_err(to_ngc_err)?,
+            )
+            .map_err(to_ngc_err)?,
+            "labGet" => {
+                let id = arg_req_str(&raw, &["id", "labId", "lab_id"], "id")?;
+                let lab = run_blocking(move || labs::lab_get(&id))
+                    .await
+                    .map_err(to_ngc_err)?;
+                serde_json::to_value(lab).map_err(to_ngc_err)?
             }
             other => {
                 return Err(NgcErrorInfo::new(
@@ -491,6 +508,21 @@ impl Connector for KbConnector {
                                 .map_err(to_ngc_err)?,
                         )
                         .map_err(to_ngc_err)?
+                    }
+                    "labVerifyStep" => {
+                        let lab_id = arg_req_str(&raw, &["labId", "lab_id", "id"], "labId")?;
+                        let step_id = arg_req_str(&raw, &["stepId", "step_id"], "stepId")?;
+                        let res = labs::lab_verify_step(&lab_id, &step_id)
+                            .await
+                            .map_err(to_ngc_err)?;
+                        serde_json::to_value(res).map_err(to_ngc_err)?
+                    }
+                    "labReset" => {
+                        let lab_id = arg_req_str(&raw, &["labId", "lab_id", "id"], "labId")?;
+                        let res = run_blocking(move || labs::lab_reset(&lab_id))
+                            .await
+                            .map_err(to_ngc_err)?;
+                        serde_json::to_value(res).map_err(to_ngc_err)?
                     }
                     other => {
                         return Err(NgcErrorInfo::new(

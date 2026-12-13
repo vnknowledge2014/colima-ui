@@ -61,6 +61,8 @@ blake3 = "1.8"
 portable-pty = "0.9"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
+crossterm = "0.29"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2.8"
 ring = "0.17"
