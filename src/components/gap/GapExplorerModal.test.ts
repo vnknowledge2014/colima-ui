@@ -19,6 +19,16 @@ const {
   mockDecideApproval,
   mockExportPubkeys,
   mockExportProvO,
+  mockGetTransportStatus,
+  mockSetTransportModes,
+  mockSetPeerInbound,
+  mockSetResponseCache,
+  mockGetLanIdentity,
+  mockListLanPeers,
+  mockIssueLanQr,
+  mockAcceptLanQr,
+  mockPromoteLanPeer,
+  mockRevokeLanPeer,
   mockGlobalToast,
   mockClipboardWrite,
 } = vi.hoisted(() => ({
@@ -33,6 +43,16 @@ const {
   mockDecideApproval: vi.fn(),
   mockExportPubkeys: vi.fn(),
   mockExportProvO: vi.fn(),
+  mockGetTransportStatus: vi.fn(),
+  mockSetTransportModes: vi.fn(),
+  mockSetPeerInbound: vi.fn(),
+  mockSetResponseCache: vi.fn(),
+  mockGetLanIdentity: vi.fn(),
+  mockListLanPeers: vi.fn(),
+  mockIssueLanQr: vi.fn(),
+  mockAcceptLanQr: vi.fn(),
+  mockPromoteLanPeer: vi.fn(),
+  mockRevokeLanPeer: vi.fn(),
   mockGlobalToast: vi.fn(),
   mockClipboardWrite: vi.fn(),
 }));
@@ -50,6 +70,16 @@ vi.mock("../../lib/api/gap", () => ({
     decideApproval: mockDecideApproval,
     exportPubkeys: mockExportPubkeys,
     exportProvO: mockExportProvO,
+    getTransportStatus: mockGetTransportStatus,
+    setTransportModes: mockSetTransportModes,
+    setPeerInbound: mockSetPeerInbound,
+    setResponseCache: mockSetResponseCache,
+    getLanIdentity: mockGetLanIdentity,
+    listLanPeers: mockListLanPeers,
+    issueLanQr: mockIssueLanQr,
+    acceptLanQr: mockAcceptLanQr,
+    promoteLanPeer: mockPromoteLanPeer,
+    revokeLanPeer: mockRevokeLanPeer,
   },
 }));
 
@@ -67,7 +97,7 @@ import type {
 } from "../../lib/api/gap";
 
 const SAMPLE_STATUS: GapStatusSummary = {
-  protocolVersion: "1.2.6",
+  protocolVersion: "1.3.0",
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 3,
   branchSetHash: "bhash-0123456789abcd",
@@ -82,6 +112,34 @@ const SAMPLE_STATUS: GapStatusSummary = {
   pendingApprovals: 1,
   receiptCount: 4,
   peerInbound: false,
+  snapshotCacheHit: true,
+  responseCacheEnabled: false,
+  ipcSocketPath: "/tmp/colima-hub.sock",
+  transportModes: {
+    local_ipc: {
+      mode: "local_ipc",
+      enabled: true,
+      bound_endpoint: "unix:///tmp/colima-hub.sock",
+      auxiliary_endpoint: null,
+      active_connections: 0,
+    },
+    offline_lan: {
+      mode: "offline_lan",
+      enabled: false,
+      bound_endpoint: null,
+      auxiliary_endpoint: null,
+      active_connections: 0,
+    },
+    http_server: {
+      mode: "http_server",
+      enabled: true,
+      bound_endpoint: "http://127.0.0.1:11420",
+      auxiliary_endpoint: null,
+      active_connections: 0,
+    },
+    active_mode_count: 2,
+    paired_peers: 1,
+  },
   warnings: [],
   endpoints: {
     graphql: "http://127.0.0.1:11420/graphql",
@@ -196,6 +254,15 @@ beforeEach(() => {
   mockGetMetaGraph.mockResolvedValue(SAMPLE_METAGRAPH);
   mockListApprovals.mockResolvedValue(SAMPLE_APPROVALS);
   mockListReceipts.mockResolvedValue(SAMPLE_RECEIPTS);
+  mockGetTransportStatus.mockResolvedValue(SAMPLE_STATUS.transportModes);
+  mockGetLanIdentity.mockResolvedValue({
+    nodeId: "node-colima-test",
+    publicKey: "test-pub-b64",
+    fingerprint: "gapfp:v1:deadbeef",
+    pairedPeers: 1,
+    offlineLanEndpoint: null,
+  });
+  mockListLanPeers.mockResolvedValue([]);
   mockClipboardWrite.mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -505,7 +572,7 @@ describe("GapExplorerModal", () => {
     );
   });
 
-  it("displays real branch count (not groupCount) and supports GAP v1.2.6 cost & executionReceipt", async () => {
+  it("displays real branch count (not groupCount) and supports GAP v1.3.0 cost & executionReceipt", async () => {
     mockGetMetaGraph.mockResolvedValue({
       ...SAMPLE_METAGRAPH,
       groupCount: 255, // Legacy server field; must not be shown as branch count
@@ -550,5 +617,47 @@ describe("GapExplorerModal", () => {
       name: /offline pqc receipt verifier/i,
     }) as HTMLTextAreaElement;
     expect(verifierBox.value).toContain("urn:uuid:rcpt-v126-1");
+  });
+
+  it("supports Mesh & LAN transport toggles and peer promote/revoke lifecycle", async () => {
+    mockListLanPeers.mockResolvedValue([
+      {
+        peerId: "peer-qr-1",
+        endpoint: "lan+pqc://127.0.0.1:4443",
+        pinnedIp: "127.0.0.1",
+        publicKey: "pk-1",
+        fingerprint: "gapfp:v1:123456",
+        trustTier: "T2",
+        status: "ACTIVE",
+        pairedAt: "2026-12-13T00:00:00Z",
+        promotedAt: null,
+        lastVerifiedAt: null,
+        driftDetectedAt: null,
+      },
+    ]);
+    mockPromoteLanPeer.mockResolvedValue({ peerId: "peer-qr-1", trustTier: "T1" });
+    mockRevokeLanPeer.mockResolvedValue({
+      revoked: true,
+      peerId: "peer-qr-1",
+      endpoint: "lan+pqc://127.0.0.1:4443",
+      purgedFingerprint: "gapfp:v1:123456",
+    });
+
+    render(GapExplorerModal, {
+      props: { open: true, initialTab: "mesh", onClose: () => {} },
+    });
+
+    expect(await screen.findByText("node-colima-test")).toBeInTheDocument();
+    expect(await screen.findByTestId("lan-peer-peer-qr-1")).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole("button", { name: /promote to t1/i }));
+    await waitFor(() =>
+      expect(mockPromoteLanPeer).toHaveBeenCalledWith("peer-qr-1"),
+    );
+
+    await fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
+    await waitFor(() =>
+      expect(mockRevokeLanPeer).toHaveBeenCalledWith("peer-qr-1"),
+    );
   });
 });

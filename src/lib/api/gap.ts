@@ -22,7 +22,7 @@ export type {
   GapExecuteResponse,
 } from "./gapClient";
 
-/** Discovery endpoints exposed by the native `GraphProtocol v1.2.6` gateway. */
+/** Discovery endpoints exposed by the native `GraphProtocol v1.3.0` gateway. */
 export interface GapEndpoints {
   graphql: string;
   graphqlStream: string;
@@ -32,6 +32,65 @@ export interface GapEndpoints {
   agUiCapabilities: string;
   agentCard: string;
   jwks: string;
+}
+
+/** Single GAP v1.3.0 transport door status (`local_ipc`, `offline_lan`, `http_server`). */
+export interface GapTransportModeStatus {
+  mode: string;
+  enabled: boolean;
+  bound_endpoint: string | null;
+  auxiliary_endpoint: string | null;
+  active_connections: number;
+}
+
+/** Combined transport mode snapshot emitted by `system.gapTransportStatus`. */
+export interface GapTransportModesStatus {
+  local_ipc: GapTransportModeStatus;
+  offline_lan: GapTransportModeStatus;
+  http_server: GapTransportModeStatus;
+  active_mode_count: number;
+  paired_peers: number;
+}
+
+/** RFC 10073 hybrid PQC node identity returned by `system.gapLanIdentity`. */
+export interface GapLanIdentity {
+  nodeId: string;
+  publicKey: string;
+  fingerprint: string;
+  pairedPeers: number;
+  offlineLanEndpoint: string | null;
+}
+
+/** Persisted TOFU LAN peer record returned by `system.gapLanPeers`. */
+export interface GapLanPeerRecord {
+  peerId: string;
+  endpoint: string;
+  pinnedIp: string | null;
+  publicKey: string;
+  fingerprint: string;
+  trustTier: "T0" | "T1" | "T2" | string;
+  status: string;
+  pairedAt: string;
+  promotedAt: string | null;
+  lastVerifiedAt: string | null;
+  driftDetectedAt: string | null;
+}
+
+/** Signed short-lived `gap-pair://v1/...` QR pairing URI response. */
+export interface GapLanQrToken {
+  qrUri: string;
+  peerId: string;
+  endpoint: string;
+  expiresAtUnixMs: number;
+}
+
+/** Input payload for `gapApi.setTransportModes`. */
+export interface GapSetTransportModesInput {
+  localIpcEnabled?: boolean;
+  localIpcSocket?: string;
+  offlineLanEnabled?: boolean;
+  offlineLanListen?: string;
+  offlineLanCidrs?: string[];
 }
 
 /** Gateway status summary returned by `system.gapStatus`. */
@@ -51,6 +110,10 @@ export interface GapStatusSummary {
   pendingApprovals: number;
   receiptCount: number;
   peerInbound: boolean;
+  snapshotCacheHit?: boolean;
+  responseCacheEnabled?: boolean;
+  ipcSocketPath?: string | null;
+  transportModes?: GapTransportModesStatus;
   warnings: string[];
   endpoints: GapEndpoints;
 }
@@ -314,12 +377,34 @@ function mapApprovalTaskNode(raw: unknown): PendingApprovalItem | null {
   };
 }
 
-/** Native GraphProtocol (`GAP v1.2.6`) client spanning Tauri IPC (`gap_execute`/`gap_decide`) and `/graphql`. */
+function defaultTransportMode(mode: string): GapTransportModeStatus {
+  return {
+    mode,
+    enabled: false,
+    bound_endpoint: null,
+    auxiliary_endpoint: null,
+    active_connections: 0,
+  };
+}
+
+function normalizeTransportModes(
+  raw?: Partial<GapTransportModesStatus> | null,
+): GapTransportModesStatus {
+  return {
+    local_ipc: raw?.local_ipc ?? defaultTransportMode("local_ipc"),
+    offline_lan: raw?.offline_lan ?? defaultTransportMode("offline_lan"),
+    http_server: raw?.http_server ?? defaultTransportMode("http_server"),
+    active_mode_count: raw?.active_mode_count ?? 0,
+    paired_peers: raw?.paired_peers ?? 0,
+  };
+}
+
+/** Native GraphProtocol (`GAP v1.3.0`) client spanning Tauri IPC (`gap_execute`/`gap_decide`) and `/graphql`. */
 export const gapApi = {
   getStatus: async (): Promise<GapStatusSummary> => {
     const raw = await gapOp<Partial<GapStatusSummary>>("query", "gapStatus");
     return {
-      protocolVersion: raw?.protocolVersion ?? "1.2.6",
+      protocolVersion: raw?.protocolVersion ?? "1.3.0",
       issuer: raw?.issuer ?? "",
       snapshotGeneration: raw?.snapshotGeneration ?? 0,
       branchSetHash: raw?.branchSetHash ?? "",
@@ -334,6 +419,10 @@ export const gapApi = {
       pendingApprovals: raw?.pendingApprovals ?? 0,
       receiptCount: raw?.receiptCount ?? 0,
       peerInbound: raw?.peerInbound ?? false,
+      snapshotCacheHit: Boolean(raw?.snapshotCacheHit),
+      responseCacheEnabled: Boolean(raw?.responseCacheEnabled),
+      ipcSocketPath: raw?.ipcSocketPath ?? null,
+      transportModes: normalizeTransportModes(raw?.transportModes),
       warnings: Array.isArray(raw?.warnings) ? raw.warnings : [],
       endpoints: {
         graphql: raw?.endpoints?.graphql ?? "/graphql",
@@ -589,4 +678,55 @@ export const gapApi = {
 
   reloadBranch: (branch = "k8s") =>
     gapOp<Record<string, unknown>>("mutation", "gapReloadBranch", { branch }),
+
+  getTransportStatus: () =>
+    gapOp<GapTransportModesStatus>("query", "gapTransportStatus"),
+
+  setTransportModes: (input: GapSetTransportModesInput) =>
+    gapOp<GapTransportModesStatus>("mutation", "gapSetTransportModes", { ...input }),
+
+  setPeerInbound: (enabled: boolean) =>
+    gapOp<{ peerInbound: boolean; restartRequired: boolean }>(
+      "mutation",
+      "gapSetPeerInbound",
+      { enabled },
+    ),
+
+  setResponseCache: (enabled: boolean) =>
+    gapOp<{ responseCacheEnabled: boolean; restartRequired: boolean }>(
+      "mutation",
+      "gapSetResponseCache",
+      { enabled },
+    ),
+
+  getLanIdentity: () => gapOp<GapLanIdentity>("query", "gapLanIdentity"),
+
+  listLanPeers: async (): Promise<GapLanPeerRecord[]> => {
+    const raw = await gapOp<GapLanPeerRecord[]>("query", "gapLanPeers");
+    return Array.isArray(raw) ? raw : [];
+  },
+
+  issueLanQr: (endpoint: string, targetPublicKey: string, ttlMs?: number) =>
+    gapOp<GapLanQrToken>("mutation", "gapLanIssueQr", {
+      endpoint,
+      targetPublicKey,
+      ...(ttlMs !== undefined ? { ttlMs } : {}),
+    }),
+
+  acceptLanQr: (qrUri: string, pinnedIp?: string) =>
+    gapOp<GapLanPeerRecord>("mutation", "gapLanAcceptQr", {
+      qrUri,
+      ...(pinnedIp ? { pinnedIp } : {}),
+    }),
+
+  promoteLanPeer: (peerId: string) =>
+    gapOp<GapLanPeerRecord>("mutation", "gapLanPromotePeer", { peerId }),
+
+  revokeLanPeer: (peerId: string) =>
+    gapOp<{
+      revoked: boolean;
+      peerId: string;
+      endpoint: string;
+      purgedFingerprint: string;
+    }>("mutation", "gapLanRevokePeer", { peerId }),
 };

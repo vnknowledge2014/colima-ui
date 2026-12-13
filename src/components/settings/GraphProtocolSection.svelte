@@ -4,13 +4,15 @@
   import { globalToast } from "../../lib/globalToast";
   import { t } from "../../lib/i18n.svelte";
   import Icon from "../Icon.svelte";
-  import GapExplorerModal from "../gap/GapExplorerModal.svelte";
+  import GapExplorerModal, { type GapExplorerTab } from "../gap/GapExplorerModal.svelte";
   import SettingsSection from "./SettingsSection.svelte";
 
   let status = $state<GapStatusSummary | null>(null);
   let loading = $state(false);
+  let togglingSetting = $state<string | null>(null);
   let errorMsg = $state<string | null>(null);
   let explorerOpen = $state(false);
+  let explorerTab = $state<GapExplorerTab>("playground");
 
   const quickEndpoints = $derived([
     {
@@ -75,13 +77,86 @@
     }
   }
 
+  function openExplorer(tab: GapExplorerTab = "playground") {
+    explorerTab = tab;
+    explorerOpen = true;
+  }
+
+  async function handleToggleLocalIpc() {
+    if (!status) return;
+    togglingSetting = "local_ipc";
+    try {
+      const nextEnabled = !(status.transportModes?.local_ipc?.enabled ?? false);
+      const updatedModes = await gapApi.setTransportModes({
+        localIpcEnabled: nextEnabled,
+      });
+      status = { ...status, transportModes: updatedModes };
+      globalToast(
+        "success",
+        t("gap.local_ipc_updated_toast", {
+          default: "Local IPC transport updated",
+        }),
+      );
+    } catch (e) {
+      globalToast("error", String(e));
+    } finally {
+      togglingSetting = null;
+    }
+  }
+
+  async function handleToggleResponseCache() {
+    if (!status) return;
+    togglingSetting = "response_cache";
+    try {
+      const nextEnabled = !(status.responseCacheEnabled ?? false);
+      const res = await gapApi.setResponseCache(nextEnabled);
+      status = { ...status, responseCacheEnabled: res.responseCacheEnabled };
+      globalToast(
+        "success",
+        t("gap.restart_required_toast", {
+          default: "{setting} saved — restart ColimaUI to apply",
+          setting: t("gap.toggle_response_cache", {
+            default: "ResponseCache (15s)",
+          }),
+        }),
+      );
+    } catch (e) {
+      globalToast("error", String(e));
+    } finally {
+      togglingSetting = null;
+    }
+  }
+
+  async function handleTogglePeerInbound() {
+    if (!status) return;
+    togglingSetting = "peer_inbound";
+    try {
+      const nextEnabled = !status.peerInbound;
+      const res = await gapApi.setPeerInbound(nextEnabled);
+      status = { ...status, peerInbound: res.peerInbound };
+      globalToast(
+        "success",
+        t("gap.restart_required_toast", {
+          default: "{setting} saved — restart ColimaUI to apply",
+          setting: t("gap.toggle_peer_inbound", {
+            default: "Subgraph Federation",
+          }),
+        }),
+      );
+    } catch (e) {
+      globalToast("error", String(e));
+    } finally {
+      togglingSetting = null;
+    }
+  }
+
   onMount(() => {
     void loadStatus();
   });
 </script>
 
 <SettingsSection
-  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.2.6)" })}
+  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.3.0)" })}
   icon="Network"
   description={t("gap.section_desc", {
     default:
@@ -105,6 +180,20 @@
             <span class="gap-key-id">{status.ed25519KeyId}</span>
           {/if}
         </span>
+        {#if status}
+          <span class="badge gap-badge-cache">
+            <Icon name="Bolt" size={12} />
+            {status.snapshotCacheHit
+              ? t("gap.snapshot_cache_warm", { default: "SnapshotCache: Warm" })
+              : t("gap.snapshot_cache_cold", { default: "SnapshotCache: Cold" })}
+          </span>
+          {#if status.transportModes?.local_ipc?.enabled}
+            <span class="badge gap-badge-ipc">
+              <Icon name="Terminal" size={12} />
+              {t("gap.local_ipc_badge", { default: "UDS IPC Active" })}
+            </span>
+          {/if}
+        {/if}
       </div>
 
       <div class="gap-top-actions">
@@ -119,8 +208,16 @@
         </button>
         <button
           type="button"
+          class="btn btn-ghost"
+          onclick={() => openExplorer("mesh")}
+        >
+          <Icon name="Network" size={14} />
+          {t("gap.open_mesh_tab", { default: "Mesh & LAN" })}
+        </button>
+        <button
+          type="button"
           class="btn btn-primary"
-          onclick={() => (explorerOpen = true)}
+          onclick={() => openExplorer("playground")}
         >
           <Icon name="Topology" size={14} />
           {t("gap.open_explorer", { default: "Open GAP Explorer" })}
@@ -199,6 +296,84 @@
       </div>
     {/if}
 
+    {#if status}
+      <div class="gap-controls-strip" aria-label={t("gap.controls_label", { default: "Transport & Caching Controls" })}>
+        <div class="gap-control-row">
+          <div class="gap-control-copy">
+            <span class="gap-control-title">
+              {t("gap.toggle_local_ipc", { default: "Local IPC (hub.sock)" })}
+            </span>
+            <span class="gap-control-desc">
+              {status.transportModes?.local_ipc?.bound_endpoint ||
+                status.ipcSocketPath ||
+                t("gap.toggle_local_ipc_desc", {
+                  default: "Fast zero-HTTP Unix domain socket for local CLI & agent workflows",
+                })}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="btn gap-toggle-btn {status.transportModes?.local_ipc?.enabled ? 'btn-primary' : 'btn-ghost'}"
+            aria-pressed={Boolean(status.transportModes?.local_ipc?.enabled)}
+            disabled={togglingSetting !== null}
+            onclick={() => void handleToggleLocalIpc()}
+          >
+            {status.transportModes?.local_ipc?.enabled
+              ? t("gap.state_on", { default: "On" })
+              : t("gap.state_off", { default: "Off" })}
+          </button>
+        </div>
+
+        <div class="gap-control-row">
+          <div class="gap-control-copy">
+            <span class="gap-control-title">
+              {t("gap.toggle_response_cache", { default: "ResponseCache (15s)" })}
+            </span>
+            <span class="gap-control-desc">
+              {t("gap.toggle_response_cache_desc", {
+                default: "Cedar-scoped read query cache with automatic branch mutation invalidation",
+              })}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="btn gap-toggle-btn {status.responseCacheEnabled ? 'btn-primary' : 'btn-ghost'}"
+            aria-pressed={Boolean(status.responseCacheEnabled)}
+            disabled={togglingSetting !== null}
+            onclick={() => void handleToggleResponseCache()}
+          >
+            {status.responseCacheEnabled
+              ? t("gap.state_on", { default: "On" })
+              : t("gap.state_off", { default: "Off" })}
+          </button>
+        </div>
+
+        <div class="gap-control-row">
+          <div class="gap-control-copy">
+            <span class="gap-control-title">
+              {t("gap.toggle_peer_inbound", { default: "Subgraph Federation" })}
+            </span>
+            <span class="gap-control-desc">
+              {t("gap.toggle_peer_inbound_desc", {
+                default: "Expose /gap/ngc/v1/* for upstream supergraph gateways",
+              })}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="btn gap-toggle-btn {status.peerInbound ? 'btn-primary' : 'btn-ghost'}"
+            aria-pressed={status.peerInbound}
+            disabled={togglingSetting !== null}
+            onclick={() => void handleTogglePeerInbound()}
+          >
+            {status.peerInbound
+              ? t("gap.state_on", { default: "On" })
+              : t("gap.state_off", { default: "Off" })}
+          </button>
+        </div>
+      </div>
+    {/if}
+
     <div class="gap-endpoints-bar">
       <span class="gap-endpoints-label">
         {t("gap.endpoints_label", { default: "Quick Copy Endpoints" })}
@@ -226,6 +401,7 @@
 
 <GapExplorerModal
   open={explorerOpen}
+  initialTab={explorerTab}
   onClose={() => {
     explorerOpen = false;
     void loadStatus();
@@ -266,6 +442,64 @@
     color: var(--accent-green);
     border: 1px solid var(--accent-green);
     text-transform: none;
+  }
+
+  .gap-badge-cache {
+    background: var(--bg-secondary);
+    color: var(--accent-blue);
+    border: 1px solid var(--border-accent);
+    text-transform: none;
+  }
+
+  .gap-badge-ipc {
+    background: var(--bg-secondary);
+    color: var(--accent-green);
+    border: 1px solid var(--border-primary);
+    text-transform: none;
+  }
+
+  .gap-controls-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+  }
+
+  .gap-control-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .gap-control-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .gap-control-title {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .gap-control-desc {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gap-toggle-btn {
+    padding: 4px 12px;
+    font-size: var(--text-xs);
+    flex-shrink: 0;
   }
 
   .gap-key-id {

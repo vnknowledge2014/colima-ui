@@ -14,9 +14,9 @@ use gap_proto::ngc::v1::{
 use serde_json::{Value, json};
 
 use super::{
-    BranchOpSpec, MutationCache, arg_bool, arg_opt_str, arg_req_str, arg_str, arg_u64, arg_usize,
-    arg_vec_str, build_describe_response, deserialize_input, extract_raw_map, normalize_branch_op,
-    payload_map, query_one, resolve_topics, subscribe_sse_topics, to_ngc_err,
+    BranchOpSpec, MutationCache, arg_bool, arg_opt_bool, arg_opt_str, arg_req_str, arg_str,
+    arg_u64, arg_usize, arg_vec_str, build_describe_response, deserialize_input, extract_raw_map,
+    normalize_branch_op, payload_map, query_one, resolve_topics, subscribe_sse_topics, to_ngc_err,
 };
 use crate::commands::{
     announcements, autostart, colima, diagnostics, knowledge_bank, resolution, runtime, system,
@@ -73,6 +73,9 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("gapPubkey", "SystemPayload!", "Export Ed25519 & ML-DSA-65 public keys and JWK Set."),
     BranchOpSpec::query("gapProvo", "SystemPayload!", "Export recent audit entries as W3C PROV-O JSON-LD."),
     BranchOpSpec::query("gapVerifyReceipt", "SystemPayload!", "Verify a W3C VC v2.0 receipt offline (Ed25519, ML-DSA-65, Merkle Anchor V2)."),
+    BranchOpSpec::query("gapTransportStatus", "SystemPayload!", "Inspect active multi-mode transport listeners (local_ipc UDS, offline_lan PQC, http_server)."),
+    BranchOpSpec::query("gapLanIdentity", "SystemPayload!", "Return this gateway's RFC 10073 hybrid ML-DSA-65 + Ed25519 LAN identity and fingerprint."),
+    BranchOpSpec::query("gapLanPeers", "SystemPayload!", "List TOFU-paired offline LAN peers and trust tiers."),
     // Mutations
     BranchOpSpec::mutation("setSetting", SideEffectHint::SeNone, "SystemPayload!", "Persist an application setting key/value."),
     BranchOpSpec::mutation("savePreset", SideEffectHint::SeNone, "SystemPayload!", "Create or update a named VM preset."),
@@ -85,6 +88,13 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("telemetryTrack", SideEffectHint::SeNone, "SystemPayload!", "Record closed-vocabulary local telemetry event when consented."),
     BranchOpSpec::mutation("uiNavigate", SideEffectHint::SeNone, "SystemPayload!", "Navigate live ColimaUI window/browser UI to a target page."),
     BranchOpSpec::mutation("gapReloadBranch", SideEffectHint::SeNone, "SystemPayload!", "Hot-reload Kubernetes NGC branch without dropping pinned snapshots (INV-01)."),
+    BranchOpSpec::mutation("gapSetTransportModes", SideEffectHint::SeNone, "SystemPayload!", "Hot-toggle local_ipc UDS and offline_lan PQC transport modes without dropping active calls."),
+    BranchOpSpec::mutation("gapSetPeerInbound", SideEffectHint::SeNone, "SystemPayload!", "Persist opt-in /gap/ngc/v1/* subgraph federation setting."),
+    BranchOpSpec::mutation("gapSetResponseCache", SideEffectHint::SeNone, "SystemPayload!", "Persist opt-in Cedar-scoped Moka ResponseCache setting."),
+    BranchOpSpec::mutation("gapLanIssueQr", SideEffectHint::SeNone, "SystemPayload!", "Issue a signed gap-pair://v1/... QR pairing URI targeting a peer hybrid public key."),
+    BranchOpSpec::mutation("gapLanAcceptQr", SideEffectHint::SeNone, "SystemPayload!", "Verify and accept a signed gap-pair://v1/... QR pairing URI (defaults peer to T2)."),
+    BranchOpSpec::mutation("gapLanPromotePeer", SideEffectHint::SeReversible, "SystemPayload!", "Promote a paired TOFU LAN peer from T2 quarantine to T1."),
+    BranchOpSpec::mutation("gapLanRevokePeer", SideEffectHint::SeReversible, "SystemPayload!", "Revoke a paired LAN peer and purge its pinned hybrid fingerprint."),
     // Subscription
     BranchOpSpec::subscription("uiEvents", "(topics: [String!])", "SystemEvent!", "Stream UI remote navigation and agent turn events."),
 ];
@@ -355,6 +365,18 @@ impl Connector for SystemConnector {
                 ))
                 .map_err(to_ngc_err)?
             }
+            "gapTransportStatus" => {
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                serde_json::to_value(gw.transport_modes_status()).map_err(to_ngc_err)?
+            }
+            "gapLanIdentity" => {
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                gw.lan_identity_summary().map_err(to_ngc_err)?
+            }
+            "gapLanPeers" => {
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                gw.lan_list_peers()
+            }
             other => {
                 let _ = arg_vec_str(&raw, &["_"]);
                 return Err(NgcErrorInfo::new(
@@ -479,6 +501,84 @@ impl Connector for SystemConnector {
                         let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
                         let generation = gw.hot_reload_k8s_branch().await.map_err(to_ngc_err)?;
                         json!({ "reloaded": "k8s", "snapshotGeneration": generation })
+                    }
+                    "gapSetTransportModes" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let local_ipc_enabled = arg_opt_bool(&raw, &["localIpcEnabled", "local_ipc_enabled"]);
+                        let local_ipc_socket = arg_opt_str(&raw, &["localIpcSocket", "local_ipc_socket"]).map(str::to_owned);
+                        let offline_lan_enabled = arg_opt_bool(&raw, &["offlineLanEnabled", "offline_lan_enabled"]);
+                        let offline_lan_listen = arg_opt_str(&raw, &["offlineLanListen", "offline_lan_listen"]).map(str::to_owned);
+                        let cidrs_raw = arg_vec_str(&raw, &["offlineLanCidrs", "offline_lan_cidrs", "lanAllowCidrs", "lan_allow_cidrs"]);
+                        let offline_lan_cidrs = if cidrs_raw.is_empty()
+                            && raw.get("offlineLanCidrs").is_none()
+                            && raw.get("offline_lan_cidrs").is_none()
+                            && raw.get("input").and_then(|i| i.get("offlineLanCidrs")).is_none()
+                        {
+                            None
+                        } else {
+                            Some(cidrs_raw)
+                        };
+                        if let Some(ipc_on) = local_ipc_enabled {
+                            let _ = knowledge_bank::set_setting(
+                                "gap_local_ipc".to_owned(),
+                                if ipc_on { "true" } else { "false" }.to_owned(),
+                            )
+                            .await;
+                        }
+                        let snapshot = gw
+                            .set_transport_modes(
+                                local_ipc_enabled,
+                                local_ipc_socket,
+                                offline_lan_enabled,
+                                offline_lan_listen,
+                                offline_lan_cidrs,
+                            )
+                            .await
+                            .map_err(to_ngc_err)?;
+                        serde_json::to_value(snapshot).map_err(to_ngc_err)?
+                    }
+                    "gapSetPeerInbound" => {
+                        let enabled = arg_bool(&raw, &["enabled"], false);
+                        let _ = knowledge_bank::set_setting(
+                            "gap_peer_inbound".to_owned(),
+                            if enabled { "true" } else { "false" }.to_owned(),
+                        )
+                        .await
+                        .map_err(to_ngc_err)?;
+                        json!({ "peerInbound": enabled, "restartRequired": true })
+                    }
+                    "gapSetResponseCache" => {
+                        let enabled = arg_bool(&raw, &["enabled"], false);
+                        let _ = knowledge_bank::set_setting(
+                            "gap_response_cache".to_owned(),
+                            if enabled { "true" } else { "false" }.to_owned(),
+                        )
+                        .await
+                        .map_err(to_ngc_err)?;
+                        json!({ "responseCacheEnabled": enabled, "restartRequired": true })
+                    }
+                    "gapLanIssueQr" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let endpoint = arg_req_str(&raw, &["endpoint"], "endpoint")?;
+                        let target_pk = arg_req_str(&raw, &["targetPublicKey", "target_public_key"], "targetPublicKey")?;
+                        let ttl_ms = arg_u64(&raw, &["ttlMs", "ttl_ms"]).unwrap_or(300_000) as i64;
+                        gw.lan_issue_qr(&endpoint, &target_pk, ttl_ms).map_err(to_ngc_err)?
+                    }
+                    "gapLanAcceptQr" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let qr_uri = arg_req_str(&raw, &["qrUri", "qr_uri"], "qrUri")?;
+                        let pinned_ip = arg_opt_str(&raw, &["pinnedIp", "pinned_ip"]);
+                        gw.lan_accept_qr(&qr_uri, pinned_ip).map_err(to_ngc_err)?
+                    }
+                    "gapLanPromotePeer" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let peer_id = arg_req_str(&raw, &["peerId", "peer_id"], "peerId")?;
+                        gw.lan_promote_peer(&peer_id).map_err(to_ngc_err)?
+                    }
+                    "gapLanRevokePeer" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let peer_id = arg_req_str(&raw, &["peerId", "peer_id"], "peerId")?;
+                        gw.lan_revoke_peer(&peer_id).map_err(to_ngc_err)?
                     }
                     other => {
                         return Err(NgcErrorInfo::new(

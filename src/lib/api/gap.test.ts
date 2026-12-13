@@ -20,14 +20,14 @@ describe("gapApi", () => {
 
   it("calls system.gapStatus via gapOp and normalizes endpoints", async () => {
     const status = {
-      protocolVersion: "1.2.6",
+      protocolVersion: "1.3.0",
       issuer: "did:web:localhost:colima-ui",
       snapshotGeneration: 2,
       branchSetHash: "hash-branches-2",
       branchCount: 7,
-      operationCount: 255,
-      readOnlyCount: 112,
-      mutatingCount: 138,
+      operationCount: 265,
+      readOnlyCount: 115,
+      mutatingCount: 150,
       policyVersionHex: "0x1234567890abcdef",
       policyVersionU64: 42,
       ed25519KeyId: "colimaui-ed25519-aaa",
@@ -35,6 +35,9 @@ describe("gapApi", () => {
       pendingApprovals: 1,
       receiptCount: 3,
       peerInbound: false,
+      snapshotCacheHit: true,
+      responseCacheEnabled: true,
+      ipcSocketPath: "/Users/test/.colima-ui/gap/hub.sock",
       warnings: [],
       endpoints: {
         graphql: "/graphql",
@@ -52,7 +55,11 @@ describe("gapApi", () => {
     const res = await gapApi.getStatus();
 
     expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapStatus");
-    expect(res.protocolVersion).toBe("1.2.6");
+    expect(res.protocolVersion).toBe("1.3.0");
+    expect(res.snapshotCacheHit).toBe(true);
+    expect(res.responseCacheEnabled).toBe(true);
+    expect(res.ipcSocketPath).toBe("/Users/test/.colima-ui/gap/hub.sock");
+    expect(res.transportModes?.local_ipc.mode).toBe("local_ipc");
     expect(res.branchCount).toBe(7);
     expect(res.endpoints.mcp).toBe("/mcp");
     expect(res.endpoints.graphqlStream).toBe("/graphql/stream");
@@ -248,6 +255,74 @@ describe("gapApi", () => {
     expect(builtinExplain.decision).toBe("ALLOW");
     expect(builtinExplain.branchesTouched).toEqual(["__gateway (built-in)"]);
     expect(builtinExplain.operations).toEqual(["__metaGraph"]);
+  });
+
+  it("supports v1.3.0 transport mode toggles, caching settings, and LAN QR pairing ops", async () => {
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
+      local_ipc: { mode: "local_ipc", enabled: true, bound_endpoint: "unix:///tmp/hub.sock", auxiliary_endpoint: null, active_connections: 0 },
+      offline_lan: { mode: "offline_lan", enabled: false, bound_endpoint: null, auxiliary_endpoint: null, active_connections: 0 },
+      http_server: { mode: "http_server", enabled: false, bound_endpoint: null, auxiliary_endpoint: null, active_connections: 0 },
+      active_mode_count: 1,
+      paired_peers: 0,
+    });
+    const modes = await gapApi.setTransportModes({ localIpcEnabled: true });
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapSetTransportModes", {
+      localIpcEnabled: true,
+    });
+    expect(modes.active_mode_count).toBe(1);
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({ peerInbound: true, restartRequired: true });
+    const pi = await gapApi.setPeerInbound(true);
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapSetPeerInbound", { enabled: true });
+    expect(pi.peerInbound).toBe(true);
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({ responseCacheEnabled: true, restartRequired: true });
+    const rc = await gapApi.setResponseCache(true);
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapSetResponseCache", { enabled: true });
+    expect(rc.responseCacheEnabled).toBe(true);
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
+      nodeId: "colima-node-1",
+      publicKey: "pub-b64",
+      fingerprint: "gapfp:v1:abc",
+      pairedPeers: 1,
+      offlineLanEndpoint: "lan+pqc://127.0.0.1:4443",
+    });
+    const id = await gapApi.getLanIdentity();
+    expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapLanIdentity");
+    expect(id.nodeId).toBe("colima-node-1");
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce([{ peerId: "peer-1", trustTier: "T2" }]);
+    const peers = await gapApi.listLanPeers();
+    expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapLanPeers");
+    expect(peers).toHaveLength(1);
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({ qrUri: "gap-pair://v1/abc", peerId: "peer-1", endpoint: "lan+pqc://127.0.0.1:4443", expiresAtUnixMs: 123 });
+    await gapApi.issueLanQr("lan+pqc://127.0.0.1:4443", "target-pk", 120000);
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapLanIssueQr", {
+      endpoint: "lan+pqc://127.0.0.1:4443",
+      targetPublicKey: "target-pk",
+      ttlMs: 120000,
+    });
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({ peerId: "peer-1", trustTier: "T2" });
+    await gapApi.acceptLanQr("gap-pair://v1/abc", "127.0.0.1");
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapLanAcceptQr", {
+      qrUri: "gap-pair://v1/abc",
+      pinnedIp: "127.0.0.1",
+    });
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({ peerId: "peer-1", trustTier: "T1" });
+    await gapApi.promoteLanPeer("peer-1");
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapLanPromotePeer", {
+      peerId: "peer-1",
+    });
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({ revoked: true, peerId: "peer-1", endpoint: "lan+pqc://127.0.0.1:4443", purgedFingerprint: "gapfp:v1:abc" });
+    await gapApi.revokeLanPeer("peer-1");
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapLanRevokePeer", {
+      peerId: "peer-1",
+    });
   });
 });
 

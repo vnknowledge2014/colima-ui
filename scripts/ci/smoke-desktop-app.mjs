@@ -3,7 +3,7 @@
  * Live Desktop App & CLI Smoke Suite (`npm run test:e2e:app`).
  *
  * Verifies the running ColimaUI desktop app HTTP/GAP gateway (`127.0.0.1:11420..11429`),
- * loop-back Ollama model discovery, GraphQL v1.2.6 receipts & MetaGraph, protobuf integer
+ * loop-back Ollama model discovery, GraphQL v1.3.0 receipts & MetaGraph, protobuf integer
  * deserialization on `startInstance`, and the installed `cui` binary.
  */
 
@@ -75,8 +75,8 @@ async function main() {
   const { base, health } = await resolveLiveBase();
   assert(health.ok === true, `/api/health ok flag (${JSON.stringify(health)})`);
   assert(
-    health.protocol === "gap-v1.2.6",
-    `/api/health protocol expected gap-v1.2.6, got ${health.protocol}`,
+    health.protocol === "gap-v1.3.0",
+    `/api/health protocol expected gap-v1.3.0, got ${health.protocol}`,
   );
   console.log(`✅ /api/health (${base}): ${JSON.stringify(health)}`);
 
@@ -110,7 +110,7 @@ async function main() {
   const branches = mg.body?.data?.__metaGraph?.branches ?? [];
   const totalOps = branches.reduce((acc, b) => acc + (b.operationCount || 0), 0);
   assert(branches.length === 7, `expected 7 branches, got ${branches.length}`);
-  assert(totalOps === 255, `expected 255 operations, got ${totalOps}`);
+  assert(totalOps === 265, `expected 265 operations, got ${totalOps}`);
   console.log(`✅ __metaGraph OK: ${branches.length} branches, ${totalOps} ops`);
 
   // gapStatus + signed executionReceipt + extensions.gap.cost
@@ -120,7 +120,7 @@ async function main() {
   });
   assert(st.status === 200, `gapStatus HTTP ${st.status}`);
   assert(
-    st.body?.data?.gapStatus?.data?.protocolVersion === "1.2.6",
+    st.body?.data?.gapStatus?.data?.protocolVersion === "1.3.0",
     `gapStatus protocolVersion mismatch: ${JSON.stringify(st.body)}`,
   );
   assert(
@@ -133,7 +133,7 @@ async function main() {
     Boolean(receiptExt && (receiptExt.id || receiptExt.receiptId)),
     `missing execution receipt extension: ${JSON.stringify(st.body?.extensions)}`,
   );
-  console.log("✅ gapStatus + v1.2.6 cost extension + W3C VC receipt OK");
+  console.log("✅ gapStatus + v1.3.0 cost extension + W3C VC receipt OK");
 
   // Protobuf int normalization on startInstance
   const startTest = await postGraphql(base, token, {

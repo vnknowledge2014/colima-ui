@@ -5,11 +5,15 @@
     type GapApprovalDecisionResponse,
     type GapExecuteResponse,
     type GapExplainReport,
+    type GapLanIdentity,
+    type GapLanPeerRecord,
+    type GapLanQrToken,
     type GapMetaBranch,
     type GapMetaGraph,
     type GapSearchHit,
     type GapSearchResult,
     type GapStatusSummary,
+    type GapTransportModesStatus,
     type PendingApprovalItem,
     type ReceiptVerifyReport,
     type StoredReceiptSummary,
@@ -18,7 +22,12 @@
   import { t } from "../../lib/i18n.svelte";
   import Icon from "../Icon.svelte";
 
-  export type GapExplorerTab = "playground" | "approvals" | "receipts" | "clients";
+  export type GapExplorerTab =
+    | "playground"
+    | "approvals"
+    | "receipts"
+    | "mesh"
+    | "clients";
 
   interface Props {
     open?: boolean;
@@ -142,6 +151,20 @@
   let exporting = $state(false);
   let exportPreviewTitle = $state("");
   let exportPreviewJson = $state("");
+
+  // Tab 4: Mesh & LAN
+  let transportModes = $state<GapTransportModesStatus | null>(null);
+  let lanIdentity = $state<GapLanIdentity | null>(null);
+  let lanPeers = $state<GapLanPeerRecord[]>([]);
+  let loadingMesh = $state(false);
+  let meshBusy = $state(false);
+  let meshError = $state("");
+  let lanListenInput = $state("127.0.0.1:4443");
+  let acceptQrInput = $state("");
+  let acceptPinnedIp = $state("");
+  let issueEndpointInput = $state("lan+pqc://127.0.0.1:4443");
+  let issueTargetPkInput = $state("");
+  let issuedQr = $state<GapLanQrToken | null>(null);
 
   const pendingCount = $derived(
     approvals.filter((a) => (a.status || "").toUpperCase() === "PENDING").length ||
@@ -341,6 +364,22 @@
       }),
       snippet: `cui gap query 'query { instances { ok data } }' --receipt --json`,
     },
+    {
+      id: "uds-ipc",
+      title: t("gap.clients.uds_ipc_title", {
+        default: "Local UDS IPC (hub.sock · GAP v1.3.0)",
+      }),
+      desc: t("gap.clients.uds_ipc_desc", {
+        default:
+          "Length-prefixed NDJSON over Unix domain socket via cui CLI and local processes.",
+      }),
+      snippet: [
+        `# Socket: ${status?.ipcSocketPath ?? "~/.colima-ui/gap/hub.sock"}`,
+        `cui gap status`,
+        `cui gap modes --ipc on`,
+        `cui gap peers`,
+      ].join("\n"),
+    },
   ]);
 
   let wasOpen = false;
@@ -377,6 +416,9 @@
 
     if (statusRes.status === "fulfilled") {
       status = statusRes.value;
+      if (statusRes.value.transportModes) {
+        transportModes = statusRes.value.transportModes;
+      }
     } else {
       modalError = String(statusRes.reason);
     }
@@ -393,7 +435,177 @@
       receipts = receiptsRes.value;
     }
 
+    if (activeTab === "mesh") {
+      await refreshMesh();
+    }
+
     loadingOverview = false;
+  }
+
+  function openMeshTab() {
+    activeTab = "mesh";
+    void refreshMesh();
+  }
+
+  async function refreshMesh() {
+    loadingMesh = true;
+    meshError = "";
+    try {
+      const tasks: [
+        Promise<GapTransportModesStatus> | null,
+        Promise<GapLanIdentity> | null,
+        Promise<GapLanPeerRecord[]> | null,
+      ] = [
+        typeof gapApi.getTransportStatus === "function"
+          ? gapApi.getTransportStatus()
+          : null,
+        typeof gapApi.getLanIdentity === "function" ? gapApi.getLanIdentity() : null,
+        typeof gapApi.listLanPeers === "function" ? gapApi.listLanPeers() : null,
+      ];
+      const [modesRes, idRes, peersRes] = await Promise.allSettled(
+        tasks.map((p) => (p ?? Promise.resolve(null))),
+      );
+      if (modesRes.status === "fulfilled" && modesRes.value) {
+        transportModes = modesRes.value as GapTransportModesStatus;
+      }
+      if (idRes.status === "fulfilled" && idRes.value) {
+        const identity = idRes.value as GapLanIdentity;
+        lanIdentity = identity;
+        if (identity.offlineLanEndpoint) {
+          issueEndpointInput = identity.offlineLanEndpoint;
+        }
+      } else if (idRes.status === "rejected") {
+        meshError = String(idRes.reason);
+      }
+      if (peersRes.status === "fulfilled" && Array.isArray(peersRes.value)) {
+        lanPeers = peersRes.value as GapLanPeerRecord[];
+      }
+    } catch (e) {
+      meshError = String(e);
+    } finally {
+      loadingMesh = false;
+    }
+  }
+
+  async function handleToggleTransport(
+    mode: "local_ipc" | "offline_lan",
+    enabled: boolean,
+  ) {
+    meshBusy = true;
+    meshError = "";
+    try {
+      const payload =
+        mode === "local_ipc"
+          ? { localIpcEnabled: enabled }
+          : {
+              offlineLanEnabled: enabled,
+              ...(enabled && lanListenInput.trim()
+                ? { offlineLanListen: lanListenInput.trim() }
+                : {}),
+            };
+      transportModes = await gapApi.setTransportModes(payload);
+      if (status) {
+        status = { ...status, transportModes };
+      }
+      globalToast(
+        "success",
+        t("gap.mesh.lan_toggled_toast", {
+          default: "Updated GAP transport modes",
+        }),
+      );
+      await refreshMesh();
+    } catch (e) {
+      meshError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      meshBusy = false;
+    }
+  }
+
+  async function handleAcceptQr() {
+    const uri = acceptQrInput.trim();
+    if (!uri) return;
+    meshBusy = true;
+    meshError = "";
+    try {
+      const peer = await gapApi.acceptLanQr(
+        uri,
+        acceptPinnedIp.trim() || undefined,
+      );
+      acceptQrInput = "";
+      acceptPinnedIp = "";
+      globalToast(
+        "success",
+        t("gap.mesh.qr_accepted_toast", {
+          default: "Paired LAN peer {id} (T2 quarantine)",
+          id: peer.peerId,
+        }),
+      );
+      await refreshMesh();
+    } catch (e) {
+      meshError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      meshBusy = false;
+    }
+  }
+
+  async function handleIssueQr() {
+    const endpoint = issueEndpointInput.trim();
+    const targetPk = issueTargetPkInput.trim();
+    if (!endpoint || !targetPk) return;
+    meshBusy = true;
+    meshError = "";
+    try {
+      issuedQr = await gapApi.issueLanQr(endpoint, targetPk);
+    } catch (e) {
+      meshError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      meshBusy = false;
+    }
+  }
+
+  async function handlePromotePeer(peerId: string) {
+    meshBusy = true;
+    meshError = "";
+    try {
+      await gapApi.promoteLanPeer(peerId);
+      globalToast(
+        "success",
+        t("gap.mesh.peer_promoted_toast", {
+          default: "Promoted peer {id} to T1",
+          id: peerId,
+        }),
+      );
+      await refreshMesh();
+    } catch (e) {
+      meshError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      meshBusy = false;
+    }
+  }
+
+  async function handleRevokePeer(peerId: string) {
+    meshBusy = true;
+    meshError = "";
+    try {
+      await gapApi.revokeLanPeer(peerId);
+      globalToast(
+        "success",
+        t("gap.mesh.peer_revoked_toast", {
+          default: "Revoked peer {id} and purged pinned key",
+          id: peerId,
+        }),
+      );
+      await refreshMesh();
+    } catch (e) {
+      meshError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      meshBusy = false;
+    }
   }
 
   async function runSearch(overrideQuery?: string) {
@@ -734,7 +946,7 @@
               {t("gap.modal.title", { default: "GraphProtocol Explorer" })}
             </h2>
             <span class="badge gap-badge-blue">
-              GAP v{status?.protocolVersion ?? "1.2.6"}
+              GAP v{status?.protocolVersion ?? "1.3.0"}
             </span>
             {#if status}
               <span class="badge gap-badge-purple">
@@ -745,7 +957,7 @@
           <p class="gap-modal-subtitle">
             {t("gap.modal.subtitle", {
               default:
-                "GAP v1.2.6 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
+                "GAP v1.3.0 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
             })}
           </p>
         </div>
@@ -816,6 +1028,20 @@
           <Icon name="Shield" size={14} />
           <span>
             {t("gap.modal.tab_receipts", { default: "Receipts & Verifier" })}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "mesh"}
+          class="gap-tab"
+          class:active={activeTab === "mesh"}
+          onclick={openMeshTab}
+        >
+          <Icon name="Network" size={14} />
+          <span>
+            {t("gap.modal.tab_mesh", { default: "Mesh & LAN" })}
           </span>
         </button>
 
@@ -1629,6 +1855,345 @@
               </div>
             {/if}
           </div>
+        {:else if activeTab === "mesh"}
+          <div class="gap-section-stack">
+            <div class="gap-panel-header">
+              <div>
+                <h3 class="gap-subheading">
+                  {t("gap.mesh.title", {
+                    default: "Transport Modes & PQC Mesh",
+                  })}
+                </h3>
+                <p class="gap-muted-text">
+                  {t("gap.mesh.subtitle", {
+                    default:
+                      "Manage local UDS IPC, offline post-quantum LAN transport (lan+pqc://), and TOFU QR peer pairing.",
+                  })}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                disabled={loadingMesh || meshBusy}
+                onclick={() => void refreshMesh()}
+              >
+                <Icon name="Refresh" size={14} />
+                {t("gap.refresh", { default: "Refresh" })}
+              </button>
+            </div>
+
+            {#if meshError}
+              <div class="gap-alert gap-alert-error" role="alert">
+                <Icon name="Warning" size={14} />
+                <span>{meshError}</span>
+              </div>
+            {/if}
+
+            <!-- Transport Doors -->
+            <div class="gap-panel">
+              <div class="gap-panel-header">
+                <span class="gap-panel-title">
+                  {t("gap.mesh.transports_heading", {
+                    default: "Active Transport Doors",
+                  })}
+                </span>
+              </div>
+              <div class="gap-mesh-doors">
+                <div class="gap-mesh-door">
+                  <div class="gap-hit-meta">
+                    <div class="gap-hit-top">
+                      <span class="gap-panel-title">
+                        {t("gap.mesh.mode_local_ipc", {
+                          default: "Local IPC (Unix Socket)",
+                        })}
+                      </span>
+                      <span
+                        class="badge {transportModes?.local_ipc?.enabled
+                          ? 'gap-badge-green'
+                          : 'gap-badge-muted'}"
+                      >
+                        {transportModes?.local_ipc?.enabled
+                          ? t("gap.mesh.mode_enabled", { default: "Active" })
+                          : t("gap.mesh.mode_disabled", { default: "Inactive" })}
+                      </span>
+                    </div>
+                    <span class="gap-muted-text gap-mono">
+                      {transportModes?.local_ipc?.bound_endpoint ??
+                        status?.ipcSocketPath ??
+                        "~/.colima-ui/gap/hub.sock"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn gap-btn-sm {transportModes?.local_ipc?.enabled
+                      ? 'btn-ghost'
+                      : 'btn-primary'}"
+                    disabled={meshBusy}
+                    onclick={() =>
+                      void handleToggleTransport(
+                        "local_ipc",
+                        !(transportModes?.local_ipc?.enabled ?? false),
+                      )}
+                  >
+                    {transportModes?.local_ipc?.enabled
+                      ? t("gap.mesh.disable_btn", { default: "Disable" })
+                      : t("gap.mesh.enable_btn", { default: "Enable" })}
+                  </button>
+                </div>
+
+                <div class="gap-mesh-door">
+                  <div class="gap-hit-meta">
+                    <div class="gap-hit-top">
+                      <span class="gap-panel-title">
+                        {t("gap.mesh.mode_offline_lan", {
+                          default: "Offline LAN (PQC)",
+                        })}
+                      </span>
+                      <span
+                        class="badge {transportModes?.offline_lan?.enabled
+                          ? 'gap-badge-green'
+                          : 'gap-badge-muted'}"
+                      >
+                        {transportModes?.offline_lan?.enabled
+                          ? t("gap.mesh.mode_enabled", { default: "Active" })
+                          : t("gap.mesh.mode_disabled", { default: "Inactive" })}
+                      </span>
+                    </div>
+                    <div class="gap-mesh-inline-row">
+                      <input
+                        type="text"
+                        class="input gap-mesh-input"
+                        placeholder={t("gap.mesh.lan_listen_placeholder", {
+                          default: "127.0.0.1:4443",
+                        })}
+                        bind:value={lanListenInput}
+                      />
+                      {#if transportModes?.offline_lan?.bound_endpoint}
+                        <span class="gap-muted-text gap-mono">
+                          {transportModes.offline_lan.bound_endpoint}
+                        </span>
+                      {/if}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn gap-btn-sm {transportModes?.offline_lan?.enabled
+                      ? 'btn-ghost'
+                      : 'btn-primary'}"
+                    disabled={meshBusy}
+                    onclick={() =>
+                      void handleToggleTransport(
+                        "offline_lan",
+                        !(transportModes?.offline_lan?.enabled ?? false),
+                      )}
+                  >
+                    {transportModes?.offline_lan?.enabled
+                      ? t("gap.mesh.disable_btn", { default: "Disable" })
+                      : t("gap.mesh.enable_btn", { default: "Enable" })}
+                  </button>
+                </div>
+
+                <div class="gap-mesh-door">
+                  <div class="gap-hit-meta">
+                    <div class="gap-hit-top">
+                      <span class="gap-panel-title">
+                        {t("gap.mesh.mode_http_server", {
+                          default: "HTTP Loopback",
+                        })}
+                      </span>
+                      <span class="badge gap-badge-green">
+                        {t("gap.mesh.mode_enabled", { default: "Active" })}
+                      </span>
+                    </div>
+                    <span class="gap-muted-text gap-mono">
+                      {resolvedEndpoints.graphql}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Node Hybrid PQC LAN Identity -->
+            {#if lanIdentity}
+              <div class="gap-panel">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {t("gap.mesh.identity_heading", {
+                      default: "Local Hybrid PQC Identity",
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn-ghost gap-btn-sm"
+                    onclick={() =>
+                      void copyText(
+                        lanIdentity?.publicKey ?? "",
+                        t("gap.mesh.public_key_label", {
+                          default: "Hybrid Public Key",
+                        }),
+                      )}
+                  >
+                    {t("gap.clients.copy_btn", { default: "Copy" })}
+                  </button>
+                </div>
+                <div class="gap-meta-grid">
+                  <span>
+                    {t("gap.mesh.node_id_label", { default: "Node ID" })}:
+                    <code class="gap-mono">{lanIdentity.nodeId}</code>
+                  </span>
+                  <span>
+                    {t("gap.mesh.fingerprint_label", {
+                      default: "Fingerprint",
+                    })}:
+                    <code class="gap-mono">{shortHash(lanIdentity.fingerprint, 22)}</code>
+                  </span>
+                  <span>
+                    {t("gap.mesh.lan_endpoint_label", {
+                      default: "LAN Endpoint",
+                    })}:
+                    <code class="gap-mono">{lanIdentity.offlineLanEndpoint ?? "—"}</code>
+                  </span>
+                </div>
+              </div>
+            {/if}
+
+            <!-- QR Code Pairing -->
+            <div class="gap-receipts-split">
+              <div class="gap-panel">
+                <span class="gap-panel-title">
+                  {t("gap.mesh.accept_title", { default: "Accept Peer QR URI" })}
+                </span>
+                <input
+                  type="text"
+                  class="input"
+                  placeholder={t("gap.mesh.accept_qr_placeholder", {
+                    default: "Paste gap-pair://v1/... URI from peer node",
+                  })}
+                  bind:value={acceptQrInput}
+                />
+                <input
+                  type="text"
+                  class="input"
+                  placeholder={t("gap.mesh.pinned_ip_placeholder", {
+                    default: "Optional pinned IP (e.g. 192.168.1.42)",
+                  })}
+                  bind:value={acceptPinnedIp}
+                />
+                <button
+                  type="button"
+                  class="btn btn-primary gap-btn-sm"
+                  disabled={meshBusy || !acceptQrInput.trim()}
+                  onclick={() => void handleAcceptQr()}
+                >
+                  {t("gap.mesh.accept_btn", { default: "Pair Peer" })}
+                </button>
+              </div>
+
+              <div class="gap-panel">
+                <span class="gap-panel-title">
+                  {t("gap.mesh.issue_title", {
+                    default: "Issue QR Pairing URI",
+                  })}
+                </span>
+                <input
+                  type="text"
+                  class="input"
+                  placeholder={t("gap.mesh.issue_endpoint_placeholder", {
+                    default: "lan+pqc://127.0.0.1:4443",
+                  })}
+                  bind:value={issueEndpointInput}
+                />
+                <input
+                  type="text"
+                  class="input"
+                  placeholder={t("gap.mesh.issue_pubkey_placeholder", {
+                    default: "Target node Hybrid Public Key (base64url)",
+                  })}
+                  bind:value={issueTargetPkInput}
+                />
+                <button
+                  type="button"
+                  class="btn btn-primary gap-btn-sm"
+                  disabled={meshBusy || !issueEndpointInput.trim() || !issueTargetPkInput.trim()}
+                  onclick={() => void handleIssueQr()}
+                >
+                  {t("gap.mesh.issue_btn", { default: "Issue QR URI" })}
+                </button>
+                {#if issuedQr}
+                  <div class="gap-panel-header">
+                    <code class="gap-mono">{shortHash(issuedQr.qrUri, 36)}</code>
+                    <button
+                      type="button"
+                      class="btn btn-ghost gap-btn-sm"
+                      onclick={() => void copyText(issuedQr?.qrUri ?? "", "QR URI")}
+                    >
+                      {t("gap.clients.copy_btn", { default: "Copy" })}
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            </div>
+
+            <!-- Paired LAN Peers -->
+            <div class="gap-panel">
+              <div class="gap-panel-header">
+                <span class="gap-panel-title">
+                  {t("gap.mesh.peers_heading", { default: "Paired LAN Peers" })}
+                </span>
+                <span class="gap-muted-text gap-mono">{lanPeers.length}</span>
+              </div>
+              {#if lanPeers.length === 0}
+                <div class="gap-empty">
+                  {t("gap.mesh.peers_empty", {
+                    default: "No LAN peers paired yet. Pair via QR URI above.",
+                  })}
+                </div>
+              {:else}
+                <div class="gap-cards-list">
+                  {#each lanPeers as peer (peer.peerId)}
+                    <div class="gap-hit-row" data-testid={`lan-peer-${peer.peerId}`}>
+                      <div class="gap-hit-meta">
+                        <div class="gap-hit-top">
+                          <code class="gap-mono">{peer.peerId}</code>
+                          <span
+                            class="badge {peer.trustTier === 'T2'
+                              ? 'gap-badge-yellow'
+                              : 'gap-badge-green'}"
+                          >
+                            {peer.trustTier}
+                          </span>
+                          <span class="badge gap-badge-blue">{peer.endpoint}</span>
+                        </div>
+                        <span class="gap-muted-text gap-mono">
+                          {shortHash(peer.fingerprint, 28)}
+                        </span>
+                      </div>
+                      <div class="gap-header-actions">
+                        {#if peer.trustTier === "T2"}
+                          <button
+                            type="button"
+                            class="btn btn-primary gap-btn-sm"
+                            disabled={meshBusy}
+                            onclick={() => void handlePromotePeer(peer.peerId)}
+                          >
+                            {t("gap.mesh.promote_btn", { default: "Promote to T1" })}
+                          </button>
+                        {/if}
+                        <button
+                          type="button"
+                          class="btn btn-danger gap-btn-sm"
+                          disabled={meshBusy}
+                          onclick={() => void handleRevokePeer(peer.peerId)}
+                        >
+                          {t("gap.mesh.revoke_btn", { default: "Revoke" })}
+                        </button>
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          </div>
         {:else}
           <div class="gap-section-stack">
             <div>
@@ -2136,5 +2701,33 @@
     background: var(--bg-secondary);
     color: var(--text-secondary);
     border: 1px solid var(--border-primary);
+  }
+
+  .gap-mesh-doors {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .gap-mesh-door {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .gap-mesh-inline-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .gap-mesh-input {
+    max-width: 220px;
   }
 </style>

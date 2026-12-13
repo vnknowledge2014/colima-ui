@@ -1,4 +1,4 @@
-//! Native GraphProtocol (`GAP v1.2.6`) CLI handlers (`cui gap ...`).
+//! Native GraphProtocol (`GAP v1.3.0`) CLI handlers (`cui gap ...`).
 //!
 //! All operations execute exclusively through GraphQL (`/graphql`) when ColimaUI Desktop is
 //! running, or fall back to the embedded in-process `ColimaGapGateway`.
@@ -73,7 +73,7 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
         let proto = val
             .get("protocolVersion")
             .and_then(Value::as_str)
-            .unwrap_or("1.2.6");
+            .unwrap_or("1.3.0");
         let issuer = val
             .get("issuer")
             .and_then(Value::as_str)
@@ -108,11 +108,39 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
             .and_then(Value::as_str)
             .unwrap_or("-");
         let receipts = val.get("receiptCount").and_then(Value::as_u64).unwrap_or(0);
+        let cache_state = if val.get("snapshotCacheHit").and_then(Value::as_bool) == Some(true) {
+            "warm"
+        } else {
+            "cold"
+        };
+        let resp_cache = if val.get("responseCacheEnabled").and_then(Value::as_bool) == Some(true)
+        {
+            "enabled"
+        } else {
+            "off"
+        };
+        let ipc_on = val
+            .pointer("/transportModes/local_ipc/enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let lan_on = val
+            .pointer("/transportModes/offline_lan/enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let peers = val
+            .pointer("/transportModes/paired_peers")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
 
         println!("GraphProtocol (GAP v{proto}) — Issuer: {issuer}");
-        println!("  Snapshot Gen : {gen}");
+        println!("  Snapshot Gen : {gen} (SnapshotCache: {cache_state} | ResponseCache: {resp_cache})");
         println!(
             "  Branches/Ops : {branches} branches, {ops} ops ({ro} read-only, {mut_cnt} mutating)"
+        );
+        println!(
+            "  Transports   : local_ipc={} | offline_lan={} | paired_peers={peers}",
+            if ipc_on { "on" } else { "off" },
+            if lan_on { "on" } else { "off" }
         );
         println!("  Cedar Policy : {policy}");
         println!("  Signing Keys : Ed25519={ed_kid} | ML-DSA-65={pqc_kid}");
@@ -634,6 +662,186 @@ pub async fn handle_gap_provo(
         print_json_ok(&val);
     } else {
         print_human_value(&val);
+    }
+    Ok(())
+}
+
+fn parse_toggle_flag(raw: Option<&str>, flag: &str) -> Result<Option<bool>, String> {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    match val.to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "yes" => Ok(Some(true)),
+        "off" | "false" | "0" | "no" => Ok(Some(false)),
+        other => Err(format!(
+            "Invalid value `{other}` for {flag}: expected `on` or `off`"
+        )),
+    }
+}
+
+/// Handle `cui gap modes [--ipc on|off] [--lan on|off] [--lan-listen ADDR] [--lan-cidr CIDR]`.
+pub async fn handle_gap_modes(
+    ipc: Option<String>,
+    lan: Option<String>,
+    lan_listen: Option<String>,
+    lan_cidrs: Vec<String>,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let ipc_bool = parse_toggle_flag(ipc.as_deref(), "--ipc")?;
+    let lan_bool = parse_toggle_flag(lan.as_deref(), "--lan")?;
+
+    let val = if ipc_bool.is_some()
+        || lan_bool.is_some()
+        || lan_listen.is_some()
+        || !lan_cidrs.is_empty()
+    {
+        let mut input = serde_json::Map::new();
+        if let Some(b) = ipc_bool {
+            input.insert("localIpcEnabled".to_owned(), Value::Bool(b));
+        }
+        if let Some(b) = lan_bool {
+            input.insert("offlineLanEnabled".to_owned(), Value::Bool(b));
+        }
+        if let Some(addr) = lan_listen.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+            input.insert("offlineLanListen".to_owned(), Value::String(addr));
+        }
+        if !lan_cidrs.is_empty() {
+            input.insert(
+                "offlineLanCidrs".to_owned(),
+                Value::Array(lan_cidrs.into_iter().map(Value::String).collect()),
+            );
+        }
+        gap_call(
+            client,
+            "mutation",
+            "gapSetTransportModes",
+            Value::Object(input),
+            Duration::from_secs(15),
+        )
+        .await?
+    } else {
+        gap_call(
+            client,
+            "query",
+            "gapTransportStatus",
+            json!({}),
+            Duration::from_secs(10),
+        )
+        .await?
+    };
+
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        let active = val
+            .get("active_mode_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let ipc_ep = val
+            .pointer("/local_ipc/bound_endpoint")
+            .and_then(Value::as_str)
+            .unwrap_or("disabled");
+        let lan_ep = val
+            .pointer("/offline_lan/bound_endpoint")
+            .and_then(Value::as_str)
+            .unwrap_or("disabled");
+        let http_ep = val
+            .pointer("/http_server/bound_endpoint")
+            .and_then(Value::as_str)
+            .unwrap_or("desktop-managed");
+        println!("GAP v1.3.0 Transport Modes ({active} controller doors active)");
+        println!("  local_ipc   : {ipc_ep}");
+        println!("  offline_lan : {lan_ep}");
+        println!("  http_server : {http_ep}");
+    }
+    Ok(())
+}
+
+/// Handle `cui gap lan-id`.
+pub async fn handle_gap_lan_id(client: Option<&DesktopClient>, use_json: bool) -> Result<(), String> {
+    let val = gap_call(
+        client,
+        "query",
+        "gapLanIdentity",
+        json!({}),
+        Duration::from_secs(10),
+    )
+    .await?;
+
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        println!(
+            "LAN Node ID : {}",
+            val.get("nodeId").and_then(Value::as_str).unwrap_or("-")
+        );
+        println!(
+            "Fingerprint : {}",
+            val.get("fingerprint").and_then(Value::as_str).unwrap_or("-")
+        );
+        println!(
+            "Public Key  : {}",
+            val.get("publicKey").and_then(Value::as_str).unwrap_or("-")
+        );
+    }
+    Ok(())
+}
+
+/// Handle `cui gap peers`.
+pub async fn handle_gap_peers(client: Option<&DesktopClient>, use_json: bool) -> Result<(), String> {
+    let val = gap_call(
+        client,
+        "query",
+        "gapLanPeers",
+        json!({}),
+        Duration::from_secs(10),
+    )
+    .await?;
+
+    if use_json {
+        print_json_ok(&val);
+    } else if let Some(arr) = val.as_array() {
+        if arr.is_empty() {
+            println!("No TOFU-paired offline LAN peers.");
+        } else {
+            println!("{:<20} {:<6} {:<12} ENDPOINT", "PEER ID", "TRUST", "STATUS");
+            for p in arr {
+                println!(
+                    "{:<20} {:<6} {:<12} {}",
+                    truncate(p.get("peerId").and_then(Value::as_str).unwrap_or("-"), 19),
+                    p.get("trustTier").and_then(Value::as_str).unwrap_or("-"),
+                    p.get("status").and_then(Value::as_str).unwrap_or("-"),
+                    p.get("endpoint").and_then(Value::as_str).unwrap_or("-"),
+                );
+            }
+        }
+    } else {
+        print_human_value(&val);
+    }
+    Ok(())
+}
+
+/// Handle `cui gap unpair <peer-id>`.
+pub async fn handle_gap_unpair(
+    peer_id: String,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let val = gap_call(
+        client,
+        "mutation",
+        "gapLanRevokePeer",
+        json!({ "peerId": peer_id }),
+        Duration::from_secs(10),
+    )
+    .await?;
+
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        let id = val.get("peerId").and_then(Value::as_str).unwrap_or("-");
+        println!("Revoked offline LAN peer `{id}`.");
     }
     Ok(())
 }

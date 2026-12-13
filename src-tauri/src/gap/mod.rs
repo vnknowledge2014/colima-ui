@@ -1,9 +1,11 @@
-//! ColimaUI Native GraphProtocol (`GAP v1.2.6` / `M15`) Supergraph Gateway.
+//! ColimaUI Native GraphProtocol (`GAP v1.3.0` / `M16`) Supergraph Gateway.
 //!
 //! Powered directly by `gap_server::EmbeddedGatewayBuilder` with 7 in-process NGC branches
-//! (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`), Dual-Mode A2A text agent
-//! handling, non-generative System-1 decision evaluation (`Query.gap.decide`), Cedar four-eyes
-//! authorization, and hybrid Ed25519 + ML-DSA-65 W3C VC v2.0 execution receipts.
+//! (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`), multi-mode transport switching
+//! (`local_ipc` UDS, `offline_lan` PQC `lan+pqc://`, HTTP loopback), warm BLAKE3 `SnapshotCache`,
+//! opt-in Cedar-scoped `ResponseCache`, Dual-Mode A2A text agent, non-generative System-1 decision
+//! evaluation (`Query.gap.decide`), Cedar four-eyes authorization, and hybrid Ed25519 + ML-DSA-65
+//! W3C VC v2.0 execution receipts.
 
 pub mod a2a_agent;
 pub mod branches;
@@ -16,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 
+use gap_core::clock::Timestamp;
 use gap_core::config::GapConfig;
 use gap_core::context::{
     Budget, Principal, PrincipalKind, RequestContext, TraceCtx,
@@ -24,10 +27,14 @@ use gap_core::decision::{DecideBatchRequest, DecisionBatchView};
 use gap_core::ids::{IdempotencyKey, TenantId};
 use gap_core::snapshot::{OpKind, TrustTier};
 use gap_core::traits::{GraphqlEngine, GraphqlRequest, GraphqlResponse};
+use gap_core::transport_mode::{LocalIpcModeConfig, OfflineLanModeConfig, TransportModesConfig};
 use gap_sec::audit::{ReceiptDecision, TaintSummary};
 use gap_sec::authn::crypto::hash::{blake3_hash, hex_encode};
 use gap_sec::authz::DEFAULT_CEDAR_SCHEMA;
-use gap_server::{EmbeddedGateway, EmbeddedGatewayBuilder};
+use gap_sec::pairing::{HybridPeerPublicKey, PairedPeerRecord};
+use gap_server::{
+    EmbeddedGateway, EmbeddedGatewayBuilder, LanPqcServerMaterial, TransportModesStatusSnapshot,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
@@ -47,7 +54,7 @@ const GATEWAY_DEADLINE_SECS: u64 = 300;
 const GATEWAY_BUDGET_UNITS: u32 = 50_000;
 const DESKTOP_HUMAN_ID: &str = "colima-desktop-human";
 
-/// Canonical v1.2.6 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
+/// Canonical v1.3.0 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GapEndpointsSummary {
@@ -94,6 +101,10 @@ pub struct GapStatusSummary {
     pub mldsa65_key_id: String,
     pub receipt_count: u64,
     pub peer_inbound: bool,
+    pub snapshot_cache_hit: bool,
+    pub response_cache_enabled: bool,
+    pub ipc_socket_path: Option<String>,
+    pub transport_modes: TransportModesStatusSnapshot,
     pub warnings: Vec<String>,
     pub endpoints: GapEndpointsSummary,
 }
@@ -144,11 +155,13 @@ pub struct GapExecuteResponse {
     pub extensions: Option<Value>,
 }
 
-/// ColimaUI's embedded `GraphProtocol v1.2.6` supergraph runtime.
+/// ColimaUI's embedded `GraphProtocol v1.3.0` supergraph runtime.
 pub struct ColimaGapGateway {
     gateway: EmbeddedGateway,
     pub receipts: Arc<GapReceiptStore>,
+    base_dir: PathBuf,
     peer_inbound: bool,
+    response_cache_enabled: bool,
     tenant: TenantId,
     policy_version_hex: String,
 }
@@ -156,7 +169,9 @@ pub struct ColimaGapGateway {
 impl std::fmt::Debug for ColimaGapGateway {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ColimaGapGateway")
+            .field("base_dir", &self.base_dir)
             .field("peer_inbound", &self.peer_inbound)
+            .field("response_cache_enabled", &self.response_cache_enabled)
             .field("tenant", &self.tenant.as_str())
             .field("policy_version_hex", &self.policy_version_hex)
             .finish_non_exhaustive()
@@ -266,8 +281,52 @@ permit (
 "#
 }
 
-fn build_gap_toml(api_tokens: &[(&str, &str)]) -> String {
-    let mut toml = String::from(
+fn colima_cedar_schema() -> String {
+    DEFAULT_CEDAR_SCHEMA.replacen(
+        "scopes: Set<String>",
+        "scopes: Set<String>,\n    transport_origin?: String,\n    transport_uid?: Long,\n    transport_fingerprint?: String",
+        1,
+    )
+}
+
+fn now_timestamp() -> Timestamp {
+    Timestamp::try_from(std::time::SystemTime::now()).unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
+fn paired_peer_to_json(rec: &PairedPeerRecord) -> Value {
+    json!({
+        "peerId": rec.peer_id,
+        "endpoint": rec.endpoint.as_str(),
+        "pinnedIp": rec.pinned_ip.map(|ip| ip.to_string()),
+        "publicKey": rec.public_key.to_base64url(),
+        "fingerprint": rec.fingerprint.to_prefixed_string(),
+        "trustTier": match rec.trust_tier {
+            TrustTier::T0 => "T0",
+            TrustTier::T1 => "T1",
+            TrustTier::T2 => "T2",
+        },
+        "status": rec.status,
+        "pairedAt": rec.paired_at.to_string(),
+        "promotedAt": rec.promoted_at.map(|t| t.to_string()),
+        "lastVerifiedAt": rec.last_verified_at.map(|t| t.to_string()),
+        "driftDetectedAt": rec.drift_detected_at.map(|t| t.to_string()),
+    })
+}
+
+fn build_gap_toml(api_tokens: &[(&str, &str)], response_cache_enabled: bool) -> String {
+    let cache_block = if response_cache_enabled {
+        r#"
+[gateway.response_cache]
+enabled = true
+max_entries = 2048
+ttl_secs = 15
+max_entry_bytes = 262144
+"#
+    } else {
+        ""
+    };
+
+    let mut toml = format!(
         r#"
 profile = "dev"
 
@@ -276,7 +335,7 @@ allow_anonymous = false
 
 [gateway]
 graphql_field_suggestions = false
-
+{cache_block}
 [security]
 policy_dir = "policies"
 four_eyes_approval = true
@@ -287,7 +346,7 @@ max_response_body_bytes = 16777216
 
 [audit]
 issuer = "urn:colima-ui:gap"
-"#,
+"#
     );
 
     for (id, raw_secret) in api_tokens {
@@ -318,7 +377,7 @@ fn write_policy_files(base_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(&state_dir)
         .map_err(|e| format!("failed to create {}: {e}", state_dir.display()))?;
 
-    fs::write(policies_dir.join("schema.cedarschema"), DEFAULT_CEDAR_SCHEMA)
+    fs::write(policies_dir.join("schema.cedarschema"), colima_cedar_schema())
         .map_err(|e| format!("failed to write schema.cedarschema: {e}"))?;
     fs::write(
         policies_dir.join("auto-approve.cedar"),
@@ -337,16 +396,35 @@ impl ColimaGapGateway {
         peer_inbound: bool,
         a2a_base_url: Option<&str>,
     ) -> Result<Self, String> {
+        Self::build_with_options_and_cache(
+            base_dir,
+            api_tokens,
+            peer_inbound,
+            false,
+            a2a_base_url,
+        )
+        .await
+    }
+
+    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` configuration (`GAP v1.3.0`).
+    pub async fn build_with_options_and_cache(
+        base_dir: &Path,
+        api_tokens: &[(&str, &str)],
+        peer_inbound: bool,
+        response_cache_enabled: bool,
+        a2a_base_url: Option<&str>,
+    ) -> Result<Self, String> {
         fs::create_dir_all(base_dir)
             .map_err(|e| format!("failed to prepare GAP base dir {}: {e}", base_dir.display()))?;
         write_policy_files(base_dir)?;
 
         let receipts = Arc::new(GapReceiptStore::new_in_dir(base_dir)?);
-        let toml = build_gap_toml(api_tokens);
+        let toml = build_gap_toml(api_tokens, response_cache_enabled);
         let cfg = GapConfig::from_toml_str(&toml)
             .map_err(|e| format!("invalid GAP configuration: {e}"))?;
 
         let policies_src = colima_cedar_policies();
+        let cedar_schema = colima_cedar_schema();
         let policy_version_hex = hex_encode(&blake3_hash(policies_src.as_bytes()));
         let base_url = a2a_base_url.map_or_else(default_a2a_base_url, str::to_owned);
 
@@ -372,7 +450,7 @@ impl ColimaGapGateway {
             .with_a2a_base_url(base_url)
             .with_peer_inbound(peer_inbound)
             .with_peer_inbound_require_mtls(false)
-            .with_cedar_policy(policies_src)
+            .with_cedar_policy_with_schema(&cedar_schema, policies_src)
             .map_err(|e| format!("failed to compile Cedar policy set: {e}"))?;
 
         let gateway = builder
@@ -383,7 +461,9 @@ impl ColimaGapGateway {
         Ok(Self {
             gateway,
             receipts,
+            base_dir: base_dir.to_path_buf(),
             peer_inbound,
+            response_cache_enabled,
             tenant: TenantId::default_tenant(),
             policy_version_hex,
         })
@@ -417,8 +497,12 @@ impl ColimaGapGateway {
             .map(|w| format!("{w:?}"))
             .collect();
 
+        let snap_cache_hit = self.gateway.snapshot_cache_status().from_cache;
+        let ipc_sock = cfg!(unix).then(|| self.ipc_socket_path().to_string_lossy().into_owned());
+        let transport_modes = self.gateway.transport_controller().status();
+
         GapStatusSummary {
-            protocol_version: "1.2.6".to_owned(),
+            protocol_version: "1.3.0".to_owned(),
             issuer: self.receipts.issuer().to_owned(),
             snapshot_generation: snap.generation,
             branch_set_hash: hex_encode(&snap.branch_set_hash),
@@ -432,9 +516,234 @@ impl ColimaGapGateway {
             mldsa65_key_id: self.receipts.mldsa65_key_id().to_owned(),
             receipt_count: self.receipts.receipt_count(),
             peer_inbound: self.peer_inbound,
+            snapshot_cache_hit: snap_cache_hit,
+            response_cache_enabled: self.response_cache_enabled,
+            ipc_socket_path: ipc_sock,
+            transport_modes,
             warnings,
             endpoints: GapEndpointsSummary::default(),
         }
+    }
+
+    /// Returns the Unix domain socket path used by `local_ipc` (`hub.sock`).
+    pub fn ipc_socket_path(&self) -> PathBuf {
+        self.base_dir.join("hub.sock")
+    }
+
+    /// Returns live status across all 3 `GraphProtocol v1.3.0` transport modes (`OPS-050`).
+    pub fn transport_modes_status(&self) -> TransportModesStatusSnapshot {
+        self.gateway.transport_controller().status()
+    }
+
+    /// Hot-toggles `local_ipc` (Unix domain socket) without interrupting other modes (`OPS-050`).
+    pub async fn enable_local_ipc(
+        &self,
+        enabled: bool,
+        custom_socket: Option<String>,
+    ) -> Result<TransportModesStatusSnapshot, String> {
+        let mut next = self.gateway.transport_controller().active_modes();
+        let sock = if enabled {
+            Some(
+                custom_socket
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| self.ipc_socket_path().to_string_lossy().into_owned()),
+            )
+        } else {
+            None
+        };
+        next.local_ipc = LocalIpcModeConfig {
+            enabled,
+            unix_socket: sock,
+            ..next.local_ipc
+        };
+        self.gateway
+            .set_transport_modes(next)
+            .await
+            .map_err(|e| format!("failed to toggle local_ipc transport: {e}"))
+    }
+
+    /// Hot-toggles `offline_lan` (`lan+pqc://`) with local P-256 TLS material (`FED-023`, `OPS-050`).
+    pub async fn enable_offline_lan(
+        &self,
+        enabled: bool,
+        listen: Option<String>,
+        allow_cidrs: Option<Vec<String>>,
+    ) -> Result<TransportModesStatusSnapshot, String> {
+        let mut modes = self.gateway.transport_controller().active_modes();
+        if enabled {
+            let ca = crate::commands::local_tls::init_or_load_ca_at(&self.base_dir.join("lan_tls"))?;
+            let leaf =
+                crate::commands::local_tls::mint_leaf_cert(&ca, "gap-lan.colima.localhost")?;
+            self.gateway
+                .transport_controller()
+                .set_lan_tls_material(LanPqcServerMaterial {
+                    cert_chain_der: vec![leaf.cert_der, ca.cert_der],
+                    private_key_der: leaf.key_pkcs8_der,
+                });
+        }
+        modes.offline_lan = OfflineLanModeConfig {
+            enabled,
+            listen: listen
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(modes.offline_lan.listen),
+            lan_allow_cidrs: allow_cidrs.unwrap_or(modes.offline_lan.lan_allow_cidrs),
+            ..modes.offline_lan
+        };
+        self.gateway
+            .set_transport_modes(modes)
+            .await
+            .map_err(|e| format!("failed to toggle offline_lan transport: {e}"))
+    }
+
+    /// Atomically updates enabled transport modes (`local_ipc` and/or `offline_lan`).
+    pub async fn set_transport_modes(
+        &self,
+        local_ipc_enabled: Option<bool>,
+        local_ipc_socket: Option<String>,
+        offline_lan_enabled: Option<bool>,
+        offline_lan_listen: Option<String>,
+        offline_lan_cidrs: Option<Vec<String>>,
+    ) -> Result<TransportModesStatusSnapshot, String> {
+        let mut next: TransportModesConfig = self.gateway.transport_controller().active_modes();
+        if let Some(ipc_on) = local_ipc_enabled {
+            let sock = if ipc_on {
+                Some(
+                    local_ipc_socket
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| self.ipc_socket_path().to_string_lossy().into_owned()),
+                )
+            } else {
+                None
+            };
+            next.local_ipc = LocalIpcModeConfig {
+                enabled: ipc_on,
+                unix_socket: sock,
+                ..next.local_ipc
+            };
+        }
+        if let Some(lan_on) = offline_lan_enabled {
+            if lan_on {
+                let ca = crate::commands::local_tls::init_or_load_ca_at(
+                    &self.base_dir.join("lan_tls"),
+                )?;
+                let leaf =
+                    crate::commands::local_tls::mint_leaf_cert(&ca, "gap-lan.colima.localhost")?;
+                self.gateway
+                    .transport_controller()
+                    .set_lan_tls_material(LanPqcServerMaterial {
+                        cert_chain_der: vec![leaf.cert_der, ca.cert_der],
+                        private_key_der: leaf.key_pkcs8_der,
+                    });
+            }
+            next.offline_lan = OfflineLanModeConfig {
+                enabled: lan_on,
+                listen: offline_lan_listen
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(next.offline_lan.listen),
+                lan_allow_cidrs: offline_lan_cidrs.unwrap_or(next.offline_lan.lan_allow_cidrs),
+                ..next.offline_lan
+            };
+        }
+        self.gateway
+            .set_transport_modes(next)
+            .await
+            .map_err(|e| format!("failed to update transport modes: {e}"))
+    }
+
+    /// Returns this node's RFC 10073 hybrid PQC LAN identity (`nodeId`, `publicKey`, `fingerprint`).
+    pub fn lan_identity_summary(&self) -> Result<Value, String> {
+        let ctrl = self.gateway.transport_controller();
+        let pk = ctrl
+            .lan_identity()
+            .public_key()
+            .map_err(|e| format!("failed reading LAN public key: {e}"))?;
+        let status = ctrl.status();
+        Ok(json!({
+            "nodeId": ctrl.lan_node_id(),
+            "publicKey": pk.to_base64url(),
+            "fingerprint": pk.fingerprint().to_prefixed_string(),
+            "pairedPeers": status.paired_peers,
+            "offlineLanEndpoint": status.offline_lan.bound_endpoint,
+        }))
+    }
+
+    /// Lists all persisted TOFU LAN peer records (`FED-024`, `FED-025`).
+    pub fn lan_list_peers(&self) -> Value {
+        let records = self.gateway.transport_controller().trust_store().list();
+        Value::Array(records.iter().map(paired_peer_to_json).collect())
+    }
+
+    /// Issues a signed short-lived `gap-pair://v1/...` QR pairing URI for a target peer public key.
+    pub fn lan_issue_qr(
+        &self,
+        endpoint: &str,
+        target_public_key_b64: &str,
+        ttl_ms: i64,
+    ) -> Result<Value, String> {
+        let ctrl = self.gateway.transport_controller();
+        let target_pk = HybridPeerPublicKey::from_base64url(target_public_key_b64.trim())
+            .map_err(|e| format!("invalid target public key: {e}"))?;
+        let now_ms = now_timestamp().unix_millis();
+        let clamped_ttl = ttl_ms.clamp(60_000, 86_400_000);
+        let token = ctrl
+            .issue_qr_pairing_token(endpoint, &target_pk, now_ms, clamped_ttl)
+            .map_err(|e| format!("failed issuing QR pairing token: {e}"))?;
+        let qr_uri = token
+            .to_qr_uri()
+            .map_err(|e| format!("failed encoding QR pairing URI: {e}"))?;
+        Ok(json!({
+            "qrUri": qr_uri,
+            "peerId": token.peer_id,
+            "endpoint": token.endpoint.as_str(),
+            "expiresAtUnixMs": token.expires_at_unix_ms,
+        }))
+    }
+
+    /// Verifies and stores a peer from a signed `gap-pair://v1/...` QR URI (defaults to `T2` quarantine).
+    pub fn lan_accept_qr(&self, qr_uri: &str, pinned_ip: Option<&str>) -> Result<Value, String> {
+        let ip = match pinned_ip.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => Some(
+                raw.parse::<std::net::IpAddr>()
+                    .map_err(|e| format!("invalid pinnedIp `{raw}`: {e}"))?,
+            ),
+            None => None,
+        };
+        let rec = self
+            .gateway
+            .transport_controller()
+            .accept_qr_pairing(qr_uri.trim(), ip, now_timestamp())
+            .map_err(|e| format!("failed accepting QR pairing: {e}"))?;
+        Ok(paired_peer_to_json(&rec))
+    }
+
+    /// Promotes a paired LAN peer from `T2` quarantine to `T1` (`FED-025`).
+    pub fn lan_promote_peer(&self, peer_id: &str) -> Result<Value, String> {
+        let rec = self
+            .gateway
+            .transport_controller()
+            .trust_store()
+            .promote(peer_id.trim(), now_timestamp())
+            .map_err(|e| format!("failed promoting peer `{peer_id}`: {e}"))?;
+        Ok(paired_peer_to_json(&rec))
+    }
+
+    /// Revokes a paired LAN peer immediately and purges its pinned identity (`FED-027`).
+    pub fn lan_revoke_peer(&self, peer_id: &str) -> Result<Value, String> {
+        let info = self
+            .gateway
+            .transport_controller()
+            .revoke_lan_peer(peer_id.trim())
+            .map_err(|e| format!("failed revoking peer `{peer_id}`: {e}"))?;
+        Ok(json!({
+            "revoked": true,
+            "peerId": info.peer_id,
+            "endpoint": info.endpoint.as_str(),
+            "purgedFingerprint": info.purged_fingerprint.to_prefixed_string(),
+        }))
     }
 
     fn build_desktop_context(
@@ -716,13 +1025,33 @@ pub async fn global_gateway() -> Result<Arc<ColimaGapGateway>, String> {
                 .ok()
                 .flatten()
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
-            let gw = ColimaGapGateway::build_with_options(
+            let response_cache_enabled =
+                crate::commands::knowledge_bank::get_setting("gap_response_cache".to_owned())
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+            #[cfg(unix)]
+            let local_ipc_enabled =
+                crate::commands::knowledge_bank::get_setting("gap_local_ipc".to_owned())
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_none_or(|v| !v.trim().eq_ignore_ascii_case("false"));
+            let gw = ColimaGapGateway::build_with_options_and_cache(
                 &base_dir,
                 &[("colima-api-client", token.as_str())],
                 peer_inbound,
+                response_cache_enabled,
                 None,
             )
             .await?;
+            #[cfg(unix)]
+            if local_ipc_enabled && !crate::path_util::is_test_environment() {
+                if let Err(err) = gw.enable_local_ipc(true, None).await {
+                    eprintln!("[colima-ui] warning: failed to bind local_ipc hub.sock: {err}");
+                }
+            }
             Ok(Arc::new(gw))
         })
         .await
@@ -747,11 +1076,22 @@ pub async fn build_gateway_for_test(
     api_tokens: &[(&str, &str)],
     peer_inbound: bool,
 ) -> Result<Arc<ColimaGapGateway>, String> {
+    build_gateway_for_test_with_cache(dir, api_tokens, peer_inbound, false).await
+}
+
+/// Builds an isolated [`ColimaGapGateway`] rooted at `dir` with configurable `ResponseCache`.
+pub async fn build_gateway_for_test_with_cache(
+    dir: &Path,
+    api_tokens: &[(&str, &str)],
+    peer_inbound: bool,
+    response_cache_enabled: bool,
+) -> Result<Arc<ColimaGapGateway>, String> {
     let gw = Arc::new(
-        ColimaGapGateway::build_with_options(
+        ColimaGapGateway::build_with_options_and_cache(
             dir,
             api_tokens,
             peer_inbound,
+            response_cache_enabled,
             Some("http://127.0.0.1:11420"),
         )
         .await?,

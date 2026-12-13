@@ -261,12 +261,12 @@ pub enum Commands {
 
     /// Start the native Model Context Protocol (MCP) server over stdio
     Mcp {
-        /// Serve the progressive-discovery GraphProtocol (`GAP v1.2.4`) 5-meta-tool MCP gateway
+        /// Serve the progressive-discovery GraphProtocol (`GAP v1.3.0`) 5-meta-tool MCP gateway
         #[arg(long)]
         gap: bool,
     },
 
-    /// Native GraphProtocol (`GAP v1.2.4`) supergraph, PQC receipts & four-eyes approval CLI
+    /// Native GraphProtocol (`GAP v1.3.0`) supergraph, PQC receipts & four-eyes approval CLI
     Gap {
         #[command(subcommand)]
         action: GapCommand,
@@ -1466,7 +1466,7 @@ pub enum SystemCommand {
 }
 
 // ============================================================================
-// GraphProtocol (`GAP v1.2.4`)
+// GraphProtocol (`GAP v1.3.0`)
 // ============================================================================
 
 #[derive(Debug, Subcommand)]
@@ -1516,6 +1516,32 @@ pub enum GapCommand {
         #[arg(long, default_value_t = 25)]
         limit: usize,
     },
+
+    /// Inspect or hot-toggle GAP v1.3.0 transport modes (local_ipc UDS and offline_lan PQC)
+    Modes {
+        /// Toggle local Unix socket IPC (`on` or `off`)
+        #[arg(long)]
+        ipc: Option<String>,
+        /// Toggle offline PQC LAN mesh (`on` or `off`)
+        #[arg(long)]
+        lan: Option<String>,
+        /// Optional bind address for offline PQC LAN listener (`<ip>:<port>`)
+        #[arg(long = "lan-listen")]
+        lan_listen: Option<String>,
+        /// Allowed private LAN CIDRs (`192.168.10.0/24`)
+        #[arg(long = "lan-cidr")]
+        lan_cidrs: Vec<String>,
+    },
+
+    /// Print this gateway's RFC 10073 hybrid PQC LAN identity and BLAKE3 fingerprint
+    #[command(name = "lan-id")]
+    LanId,
+
+    /// List TOFU-paired offline LAN peers and trust tiers (`T2`/`T1`)
+    Peers,
+
+    /// Revoke a paired LAN peer immediately and purge its pinned fingerprint
+    Unpair { peer_id: String },
 }
 
 #[derive(Debug, Subcommand)]

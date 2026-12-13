@@ -1,4 +1,4 @@
-//! In-process zero-spawn GraphProtocol NGC (`gap.ngc.v1.Connector`) branches for ColimaUI (`v1.2.6`).
+//! In-process zero-spawn GraphProtocol NGC (`gap.ngc.v1.Connector`) branches for ColimaUI (`v1.3.0`).
 //!
 //! All 7 domain branches (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`) share this
 //! module's schema generator, prost<->JSON converters, bounded idempotency replay cache (`FED-010`),
@@ -364,7 +364,7 @@ pub fn arg_req_str(val: &Value, keys: &[&str], field_label: &str) -> NgcResult<S
         })
 }
 
-pub fn arg_bool(val: &Value, keys: &[&str], default: bool) -> bool {
+pub fn arg_opt_bool(val: &Value, keys: &[&str]) -> Option<bool> {
     let find_in = |obj: &Map<String, Value>| -> Option<bool> {
         for k in keys {
             if let Some(v) = obj.get(*k) {
@@ -378,17 +378,12 @@ pub fn arg_bool(val: &Value, keys: &[&str], default: bool) -> bool {
         }
         None
     };
-    if let Some(obj) = val.as_object() {
-        if let Some(b) = find_in(obj) {
-            return b;
-        }
-        if let Some(inner) = obj.get("input").and_then(Value::as_object) {
-            if let Some(b) = find_in(inner) {
-                return b;
-            }
-        }
-    }
-    default
+    let obj = val.as_object()?;
+    find_in(obj).or_else(|| obj.get("input").and_then(Value::as_object).and_then(find_in))
+}
+
+pub fn arg_bool(val: &Value, keys: &[&str], default: bool) -> bool {
+    arg_opt_bool(val, keys).unwrap_or(default)
 }
 
 pub fn arg_u64(val: &Value, keys: &[&str]) -> Option<u64> {

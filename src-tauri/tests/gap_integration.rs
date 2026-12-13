@@ -1,4 +1,4 @@
-//! Integration tests for native `GraphProtocol v1.2.6` (`gap_server::EmbeddedGateway` v2)
+//! Integration tests for native `GraphProtocol v1.3.0` (`gap_server::EmbeddedGateway` v2)
 //! wired into `ColimaGapGateway` and `api_server::build_router_with_gateway`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -10,7 +10,9 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
 use axum::Router;
 use colima_ui_lib::build_router_with_gateway;
-use colima_ui_lib::gap::{build_gateway_for_test, ColimaGapGateway, GapExecuteRequest};
+use colima_ui_lib::gap::{
+    build_gateway_for_test, build_gateway_for_test_with_cache, ColimaGapGateway, GapExecuteRequest,
+};
 use gap_core::decision::{
     DecideBatchRequest, DecisionCriterionInput, DecisionQuestionInput, DecisionQuestionKind,
 };
@@ -117,11 +119,11 @@ async fn supergraph_composes_all_7_branches_with_zero_warnings() {
     );
 
     let summary = gw.status_summary();
-    assert_eq!(summary.protocol_version, "1.2.6");
+    assert_eq!(summary.protocol_version, "1.3.0");
     assert_eq!(summary.branch_count, 7, "expected 7 NGC branches: {summary:?}");
     assert!(
-        summary.operation_count >= 250,
-        "expected >= 250 supergraph operations, got {}",
+        summary.operation_count >= 260,
+        "expected >= 260 supergraph operations, got {}",
         summary.operation_count
     );
 
@@ -198,7 +200,7 @@ async fn http_auth_matrix_and_legacy_cutover_404() {
     assert_eq!(health_status, StatusCode::OK);
     let health_json: Value = serde_json::from_slice(&health_raw).expect("health json");
     assert_eq!(health_json["ok"], true);
-    assert_eq!(health_json["protocol"], "gap-v1.2.6");
+    assert_eq!(health_json["protocol"], "gap-v1.3.0");
 
     let (jwks_status, _, jwks_raw) =
         send_http(&app, Method::GET, "/.well-known/gap-jwks.json", None, &[], None).await;
@@ -754,8 +756,8 @@ async fn start_instance_deserializes_integer_start_config_through_protobuf_wire(
 }
 
 #[tokio::test]
-async fn metagraph_reports_all_7_branches_and_255_operations() {
-    let dir = TestDir::new("metagraph-255");
+async fn metagraph_reports_all_7_branches_and_265_operations() {
+    let dir = TestDir::new("metagraph-265");
     let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
 
     let res = gw
@@ -783,8 +785,8 @@ async fn metagraph_reports_all_7_branches_and_255_operations() {
         .map(|b| b["operationCount"].as_u64().expect("operationCount"))
         .sum();
     assert_eq!(
-        total_ops, 255,
-        "sum of branch operationCounts must equal 255 (status={:?})",
+        total_ops, 265,
+        "sum of branch operationCounts must equal 265 (status={:?})",
         gw.status_summary()
     );
     assert_eq!(gw.status_summary().operation_count as u64, total_ops);
@@ -941,4 +943,272 @@ async fn http_web_graphql_contract_routes_queries_across_branches() {
             "expected extensions.gap.cost.actual for {op_name}: {resp}"
         );
     }
+}
+
+#[cfg(unix)]
+struct ShortIpcDir(PathBuf);
+
+#[cfg(unix)]
+impl ShortIpcDir {
+    fn new() -> Self {
+        let short_id = &uuid::Uuid::now_v7().simple().to_string()[..8];
+        let dir = PathBuf::from("/tmp").join(format!("cui-ipc-{short_id}"));
+        std::fs::create_dir_all(&dir).expect("create short ipc test dir");
+        Self(dir)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ShortIpcDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_ipc_uds_roundtrip_and_teardown() {
+    let dir = ShortIpcDir::new();
+    let gw = build_gateway_for_test(&dir.0, &[("agent", "agent-tok")], false)
+        .await
+        .expect("build isolated ColimaGapGateway for UDS");
+
+    let enabled_modes = gw
+        .enable_local_ipc(true, None)
+        .await
+        .expect("enable local_ipc UDS listener");
+    assert!(
+        enabled_modes.local_ipc.enabled,
+        "local_ipc must be active: {enabled_modes:?}"
+    );
+
+    let sock = gw.ipc_socket_path();
+    assert!(
+        sock.exists(),
+        "expected UDS socket file at {}",
+        sock.display()
+    );
+
+    let mut client = gap_server::local_ipc::LocalIpcClient::connect_unix(&sock)
+        .await
+        .expect("connect LocalIpcClient over Unix socket");
+    let frame = serde_json::to_string(&json!({
+        "query": "query { gapStatus { ok data } }",
+        "authorization": "Bearer agent-tok"
+    }))
+    .expect("serialize UDS request frame");
+    let resp = client
+        .execute_raw_json(&frame)
+        .await
+        .expect("execute GraphQL over UDS IPC");
+
+    assert!(resp.errors.is_empty(), "UDS errors: {:?}", resp.errors);
+    let data = resp.data.expect("UDS data payload");
+    assert_eq!(data["gapStatus"]["ok"], true);
+    assert_eq!(
+        data["gapStatus"]["data"]["protocolVersion"], "1.3.0",
+        "unexpected UDS gapStatus: {data}"
+    );
+
+    drop(client);
+    let disabled_modes = gw
+        .enable_local_ipc(false, None)
+        .await
+        .expect("disable local_ipc UDS listener");
+    assert!(!disabled_modes.local_ipc.enabled);
+    assert!(
+        !sock.exists(),
+        "socket file {} should be unlinked after disable",
+        sock.display()
+    );
+}
+
+#[tokio::test]
+async fn snapshot_cache_warm_hit_and_tamper_fail_closed() {
+    let dir = TestDir::new("snapcache");
+
+    let (first_hash, entry_path) = {
+        let gw1 = ColimaGapGateway::build_with_options_and_cache(
+            &dir.0,
+            &[("agent", "agent-tok")],
+            false,
+            false,
+            Some("http://127.0.0.1:11420"),
+        )
+        .await
+        .expect("build gw1");
+        let summary1 = gw1.status_summary();
+        assert!(
+            !summary1.snapshot_cache_hit,
+            "first boot should populate cold SnapshotCache"
+        );
+        (
+            summary1.branch_set_hash,
+            gw1.gateway().snapshot_cache_status().entry_path.clone(),
+        )
+    };
+
+    {
+        let gw2 = ColimaGapGateway::build_with_options_and_cache(
+            &dir.0,
+            &[("agent", "agent-tok")],
+            false,
+            false,
+            Some("http://127.0.0.1:11420"),
+        )
+        .await
+        .expect("build gw2");
+        let summary2 = gw2.status_summary();
+        assert!(
+            summary2.snapshot_cache_hit,
+            "second boot in same state dir should hit warm SnapshotCache"
+        );
+        assert_eq!(summary2.branch_set_hash, first_hash);
+    }
+
+    assert!(
+        entry_path.exists(),
+        "expected SnapshotCache file at {}",
+        entry_path.display()
+    );
+    std::fs::write(&entry_path, b"corrupted-snapshot-cache").expect("tamper cache file");
+
+    let gw3 = ColimaGapGateway::build_with_options_and_cache(
+        &dir.0,
+        &[("agent", "agent-tok")],
+        false,
+        false,
+        Some("http://127.0.0.1:11420"),
+    )
+    .await
+    .expect("gw3 must rebuild cleanly after cache tamper");
+    let summary3 = gw3.status_summary();
+    assert!(
+        !summary3.snapshot_cache_hit,
+        "tampered SnapshotCache must fail-closed and trigger cold rebuild"
+    );
+    assert_eq!(summary3.branch_count, 7);
+    assert_eq!(summary3.operation_count, 265);
+}
+
+#[tokio::test]
+async fn response_cache_http_hit_and_mutation_invalidation() {
+    let dir = TestDir::new("respcache");
+    let gw = build_gateway_for_test_with_cache(&dir.0, &[("agent", "agent-tok")], false, true)
+        .await
+        .expect("build gateway with ResponseCache enabled");
+    assert!(gw.status_summary().response_cache_enabled);
+
+    let app = build_router_with_gateway(Arc::clone(&gw)).await;
+    let query_payload = json!({ "query": "query { gapStatus { ok data } }" });
+
+    let (st1, r1) = post_graphql_http(&app, "agent-tok", &query_payload).await;
+    assert_eq!(st1, StatusCode::OK);
+    assert!(r1["errors"].as_array().is_none_or(Vec::is_empty), "{r1}");
+    let stats1 = gw.gateway().assembled().response_cache.stats();
+    assert!(
+        stats1.misses >= 1,
+        "first HTTP query must record cache miss: {stats1:?}"
+    );
+
+    let (st2, r2) = post_graphql_http(&app, "agent-tok", &query_payload).await;
+    assert_eq!(st2, StatusCode::OK);
+    assert_eq!(r2["data"], r1["data"]);
+    let stats2 = gw.gateway().assembled().response_cache.stats();
+    assert!(
+        stats2.hits > stats1.hits,
+        "second identical HTTP query must hit ResponseCache (before={stats1:?}, after={stats2:?})"
+    );
+
+    // Executing a mutation against `system` branch must invalidate cached `system` entries.
+    let (mst, mresp) = post_graphql_http(
+        &app,
+        "agent-tok",
+        &json!({
+            "query": r#"mutation { setSetting(input: { key: "gap_rc_test", value: "1" }) { ok data } }"#
+        }),
+    )
+    .await;
+    assert_eq!(mst, StatusCode::OK);
+    assert_eq!(mresp["data"]["setSetting"]["ok"], true, "{mresp}");
+
+    let (st3, r3) = post_graphql_http(&app, "agent-tok", &query_payload).await;
+    assert_eq!(st3, StatusCode::OK);
+    assert_eq!(r3["data"]["gapStatus"]["ok"], true);
+    let stats3 = gw.gateway().assembled().response_cache.stats();
+    assert!(
+        stats3.misses > stats2.misses,
+        "query after branch mutation must miss invalidated ResponseCache (before={stats2:?}, after={stats3:?})"
+    );
+}
+
+#[tokio::test]
+async fn lan_qr_pairing_lifecycle_t2_promote_t1_and_revoke() {
+    let dir_a = TestDir::new("lan-a");
+    let dir_b = TestDir::new("lan-b");
+
+    let gw_a = ColimaGapGateway::build_with_options_and_cache(
+        &dir_a.0,
+        &[("agent", "agent-a")],
+        false,
+        false,
+        Some("http://127.0.0.1:11420"),
+    )
+    .await
+    .expect("build gw_a");
+    let gw_b = ColimaGapGateway::build_with_options_and_cache(
+        &dir_b.0,
+        &[("agent", "agent-b")],
+        false,
+        false,
+        Some("http://127.0.0.1:11421"),
+    )
+    .await
+    .expect("build gw_b");
+    let gw_b = Arc::new(gw_b);
+    colima_ui_lib::gap::set_active_gateway_for_test(&gw_b);
+
+    let id_a = gw_a.lan_identity_summary().expect("id_a");
+    let id_b = gw_b.lan_identity_summary().expect("id_b");
+    assert!(!id_a["nodeId"].as_str().unwrap_or_default().is_empty());
+    assert!(!id_a["fingerprint"].as_str().unwrap_or_default().is_empty());
+    let pk_b = id_b["publicKey"].as_str().expect("pk_b").to_owned();
+
+    let qr = gw_a
+        .lan_issue_qr("lan+pqc://127.0.0.1:4443", &pk_b, 300_000)
+        .expect("issue QR token");
+    let qr_uri = qr["qrUri"].as_str().expect("qrUri");
+    assert!(
+        qr_uri.starts_with("gap-pair://v1/"),
+        "unexpected qrUri: {qr_uri}"
+    );
+
+    let accepted = gw_b
+        .lan_accept_qr(qr_uri, Some("127.0.0.1"))
+        .expect("accept QR on gw_b");
+    let peer_id = accepted["peerId"].as_str().expect("peerId").to_owned();
+    assert_eq!(accepted["trustTier"], "T2", "{accepted}");
+    assert_eq!(gw_b.lan_list_peers().as_array().map(Vec::len), Some(1));
+
+    let promoted = gw_b.lan_promote_peer(&peer_id).expect("promote peer to T1");
+    assert_eq!(promoted["trustTier"], "T1", "{promoted}");
+
+    // Verify GraphQL `system` branch v1.3.0 ops work end-to-end.
+    for (op, q) in [
+        ("gapTransportStatus", "query { gapTransportStatus { ok data } }"),
+        ("gapLanIdentity", "query { gapLanIdentity { ok data } }"),
+    ] {
+        let res = gw_b
+            .execute_local(GapExecuteRequest {
+                query: q.to_owned(),
+                ..GapExecuteRequest::default()
+            })
+            .await;
+        assert!(res.errors.is_empty(), "{op} errors: {:?}", res.errors);
+        assert_eq!(res.data.unwrap()[op]["ok"], true);
+    }
+
+    let revoked = gw_b.lan_revoke_peer(&peer_id).expect("revoke peer");
+    assert_eq!(revoked["revoked"], true, "{revoked}");
+    assert_eq!(gw_b.lan_list_peers().as_array().map(Vec::len), Some(0));
 }

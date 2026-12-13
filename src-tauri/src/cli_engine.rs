@@ -600,6 +600,20 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
             GapCommand::Provo { limit } => {
                 handlers_gap::handle_gap_provo(limit, client_ref, use_json).await
             }
+            GapCommand::Modes {
+                ipc,
+                lan,
+                lan_listen,
+                lan_cidrs,
+            } => {
+                handlers_gap::handle_gap_modes(ipc, lan, lan_listen, lan_cidrs, client_ref, use_json)
+                    .await
+            }
+            GapCommand::LanId => handlers_gap::handle_gap_lan_id(client_ref, use_json).await,
+            GapCommand::Peers => handlers_gap::handle_gap_peers(client_ref, use_json).await,
+            GapCommand::Unpair { peer_id } => {
+                handlers_gap::handle_gap_unpair(peer_id, client_ref, use_json).await
+            }
         },
         Commands::System { action } => {
             handlers_infra::handle_system(action, client_ref, use_json).await

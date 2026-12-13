@@ -1434,7 +1434,7 @@ pub async fn handle_doctor(
             let card_ok = ep.get("agentCard").and_then(Value::as_bool).unwrap_or(false);
             let jwks_ok = ep.get("jwks").and_then(Value::as_bool).unwrap_or(false);
             println!(
-                "GAP v1.2.6 Endpoints  : /graphql={} /mcp={} agent-card={} jwks={}",
+                "GAP v1.3.0 Endpoints  : /graphql={} /mcp={} agent-card={} jwks={}",
                 if gql_ok { "ok" } else { "fail" },
                 if mcp_ok { "ok" } else { "fail" },
                 if card_ok { "ok" } else { "fail" },

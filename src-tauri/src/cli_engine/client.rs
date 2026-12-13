@@ -1,8 +1,7 @@
-//! HTTP + GraphProtocol client for `cui` CLI -> ColimaUI Desktop communication.
+//! HTTP + UDS + GraphProtocol client for `cui` CLI -> ColimaUI Desktop communication.
 //!
-//! Probes `~/.colima-ui/api_port` first (`/api/health` liveness check), falls back to
-//! `11420..=11429`, reads `~/.colima-ui/api_token`, and executes all control-plane
-//! operations natively against `POST /graphql` and `POST /graphql/stream` (`GAP v1.2.6`).
+//! Connects via local Unix domain socket (`~/.colima-ui/gap/hub.sock`) when active (`GAP v1.3.0`),
+//! or probes `~/.colima-ui/api_port` (`11420..=11429`) over HTTP with `POST /graphql` and `/graphql/stream`.
 //!
 //! Every `reqwest::Client` explicitly calls `.no_proxy()` so proxy environment variables
 //! never hijack localhost loopback calls.
@@ -49,6 +48,7 @@ pub struct DesktopClient {
     pub base_url: String,
     pub port: u16,
     token: String,
+    pub ipc_socket_path: Option<PathBuf>,
 }
 
 pub fn parse_recorded_port(raw: &str) -> Option<u16> {
@@ -142,40 +142,76 @@ pub async fn probe_active_port() -> Option<u16> {
 }
 
 impl DesktopClient {
-    /// Discover a live ColimaUI Desktop HTTP server and load `~/.colima-ui/api_token`.
+    /// Discover a live ColimaUI Desktop HTTP/UDS gateway and load `~/.colima-ui/api_token`.
     pub async fn discover() -> Option<Self> {
         let data_dir = crate::path_util::app_data_dir();
-        let token = fs::read_to_string(data_dir.join("api_token"))
+        let token_opt = fs::read_to_string(data_dir.join("api_token"))
             .ok()
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())?;
+            .filter(|s| !s.is_empty());
+
+        #[cfg(unix)]
+        let ipc_socket_path = {
+            let sock = data_dir.join("gap").join("hub.sock");
+            if sock.exists() {
+                Some(sock)
+            } else {
+                None
+            }
+        };
+        #[cfg(not(unix))]
+        let ipc_socket_path: Option<PathBuf> = None;
 
         let client = loopback_http_client();
         let recorded = fs::read_to_string(data_dir.join("api_port"))
             .ok()
             .and_then(|raw| parse_recorded_port(&raw));
 
-        if let Some(port) = recorded {
-            if probe_health(&client, port).await {
-                return Some(Self {
-                    client,
-                    base_url: format!("http://127.0.0.1:{port}"),
-                    port,
-                    token,
-                });
+        if let Some(ref token) = token_opt {
+            if let Some(port) = recorded {
+                if probe_health(&client, port).await {
+                    return Some(Self {
+                        client,
+                        base_url: format!("http://127.0.0.1:{port}"),
+                        port,
+                        token: token.clone(),
+                        ipc_socket_path,
+                    });
+                }
+            }
+
+            for port in PORT_RANGE {
+                if recorded == Some(port) {
+                    continue;
+                }
+                if probe_health(&client, port).await {
+                    return Some(Self {
+                        client,
+                        base_url: format!("http://127.0.0.1:{port}"),
+                        port,
+                        token: token.clone(),
+                        ipc_socket_path,
+                    });
+                }
             }
         }
 
-        for port in PORT_RANGE {
-            if recorded == Some(port) {
-                continue;
-            }
-            if probe_health(&client, port).await {
+        #[cfg(unix)]
+        if let Some(ref sock) = ipc_socket_path {
+            if tokio::time::timeout(
+                Duration::from_millis(250),
+                gap_server::local_ipc::LocalIpcClient::connect_unix(sock),
+            )
+            .await
+            .is_ok_and(|res| res.is_ok())
+            {
+                let port = recorded.unwrap_or(11420);
                 return Some(Self {
                     client,
                     base_url: format!("http://127.0.0.1:{port}"),
                     port,
-                    token,
+                    token: token_opt.unwrap_or_default(),
+                    ipc_socket_path,
                 });
             }
         }
@@ -183,8 +219,59 @@ impl DesktopClient {
         None
     }
 
-    /// Executes an arbitrary GraphQL document against `POST /graphql` and returns the
-    /// raw JSON envelope (`{ data, errors, extensions }`).
+    #[cfg(unix)]
+    async fn graphql_via_uds(
+        &self,
+        socket_path: &std::path::Path,
+        query: &str,
+        variables: Option<&Value>,
+        extensions: Option<&Value>,
+        timeout: Duration,
+    ) -> HttpOutcome {
+        let mut frame = serde_json::Map::new();
+        frame.insert("query".to_owned(), Value::String(query.to_owned()));
+        if let Some(v) = variables {
+            if !v.is_null() {
+                frame.insert("variables".to_owned(), v.clone());
+            }
+        }
+        if let Some(ext) = extensions {
+            if !ext.is_null() {
+                frame.insert("extensions".to_owned(), ext.clone());
+            }
+        }
+        if !self.token.is_empty() {
+            frame.insert(
+                "authorization".to_owned(),
+                Value::String(format!("Bearer {}", self.token)),
+            );
+        }
+
+        let json_line = match serde_json::to_string(&Value::Object(frame)) {
+            Ok(line) => line,
+            Err(err) => return HttpOutcome::ApiErr(format!("Invalid GraphQL payload: {err}")),
+        };
+
+        let fut = async {
+            let mut ipc = gap_server::local_ipc::LocalIpcClient::connect_unix(socket_path)
+                .await
+                .map_err(|e| format!("UDS connect failed: {e}"))?;
+            let resp = ipc
+                .execute_raw_json(&json_line)
+                .await
+                .map_err(|e| format!("UDS execute failed: {e}"))?;
+            serde_json::to_value(resp).map_err(|e| format!("UDS decode failed: {e}"))
+        };
+
+        match tokio::time::timeout(timeout, fut).await {
+            Ok(Ok(val)) => HttpOutcome::Ok(val),
+            Ok(Err(msg)) => HttpOutcome::Unavailable(msg),
+            Err(_) => HttpOutcome::Unavailable("UDS GraphQL request timed out".to_owned()),
+        }
+    }
+
+    /// Executes an arbitrary GraphQL document via local UDS IPC (when active) or `POST /graphql`,
+    /// returning the raw JSON envelope (`{ data, errors, extensions }`).
     pub async fn graphql(
         &self,
         query: &str,
@@ -192,6 +279,20 @@ impl DesktopClient {
         extensions: Option<Value>,
         timeout: Duration,
     ) -> HttpOutcome {
+        #[cfg(unix)]
+        if let Some(ref sock) = self.ipc_socket_path {
+            match self
+                .graphql_via_uds(sock, query, variables.as_ref(), extensions.as_ref(), timeout)
+                .await
+            {
+                HttpOutcome::Unavailable(_) => {}
+                other => return other,
+            }
+        }
+
+        if self.token.is_empty() {
+            return HttpOutcome::Unavailable("Missing API token".to_owned());
+        }
         let mut body = serde_json::Map::new();
         body.insert("query".to_owned(), Value::String(query.to_owned()));
         if let Some(v) = variables {

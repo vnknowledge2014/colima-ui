@@ -54,14 +54,14 @@ describe("Settings.svelte", () => {
       }
       if (op === "gapStatus") {
         return {
-          protocolVersion: "1.2.6",
+          protocolVersion: "1.3.0",
           issuer: "did:web:localhost:colima-ui",
           snapshotGeneration: 1,
           branchSetHash: "abc",
           branchCount: 7,
-          operationCount: 255,
-          readOnlyCount: 112,
-          mutatingCount: 143,
+          operationCount: 265,
+          readOnlyCount: 115,
+          mutatingCount: 150,
           policyVersionHex: "0x1",
           policyVersionU64: 1,
           ed25519KeyId: "k1",

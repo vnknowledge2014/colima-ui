@@ -1,6 +1,6 @@
 [package]
 name = "colima-ui"
-version = "0.3.13"
+version = "0.4.0"
 description = "A modern desktop & web GUI for Colima — manage Docker, Kubernetes, and Linux VMs"
 authors = ["vnknowledge2014"]
 license = "MIT"
@@ -44,14 +44,14 @@ tauri-plugin-http = "2.8.2"
 tauri-plugin-updater = "2"
 rand = "0.10"
 sha2 = "0.11.0"
-gap-core = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "333962d391acd82268426b543bbf747a69d57d15" }
-gap-sec = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "333962d391acd82268426b543bbf747a69d57d15" }
-gap-ql = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "333962d391acd82268426b543bbf747a69d57d15" }
-gap-agui = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "333962d391acd82268426b543bbf747a69d57d15" }
-gap-server = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "333962d391acd82268426b543bbf747a69d57d15", default-features = false, features = ["embed-minimal", "s1"] }
-gap-ngc-sdk = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "333962d391acd82268426b543bbf747a69d57d15" }
-gap-proto = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "333962d391acd82268426b543bbf747a69d57d15" }
-gap-transport = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "333962d391acd82268426b543bbf747a69d57d15", default-features = false }
+gap-core = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
+gap-sec = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
+gap-ql = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
+gap-agui = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
+gap-server = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534", default-features = false, features = ["embed-minimal", "embed-ipc", "s1"] }
+gap-ngc-sdk = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
+gap-proto = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
+gap-transport = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534", default-features = false, features = ["embed-ipc"] }
 prost-types = "0.14"
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v7", "v4"] }
