@@ -20,6 +20,7 @@ use crate::commands::container_fs::{
     preview_tar_file_entry,
 };
 use crate::commands::runtime;
+use crate::path_util;
 use crate::redact::redact;
 use crate::validation::is_valid_image_ref;
 
@@ -346,6 +347,10 @@ async fn read_bounded_export_stream(cid: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| "Timed out exporting image archive after 45s".to_owned())?
 }
 
+fn next_temp_inspect_container_name() -> String {
+    format!("colimaui-imgfs-{}", path_util::random_hex_u64())
+}
+
 /// Export an image's flattened rootfs TAR strictly via `docker create` (never started) + `docker export`,
 /// cached briefly in memory so directory traversal stays responsive without re-exporting.
 pub async fn export_image_tar_bounded(image_ref: &str) -> Result<Vec<u8>, String> {
@@ -360,8 +365,7 @@ pub async fn export_image_tar_bounded(image_ref: &str) -> Result<Vec<u8>, String
         }
     }
 
-    let suffix = &uuid::Uuid::now_v7().simple().to_string()[..8];
-    let temp_name = format!("colimaui-imgfs-{suffix}");
+    let temp_name = next_temp_inspect_container_name();
     let create_out = runtime::run(
         vec![
             "create".to_owned(),
@@ -466,5 +470,19 @@ mod tests {
         assert!(validate_image_identifier("").is_err());
         assert!(validate_image_identifier("../escape:latest").is_err());
         assert!(validate_image_identifier("nginx;id").is_err());
+    }
+
+    #[test]
+    fn temp_inspect_container_names_are_distinct_back_to_back() {
+        let mut seen = std::collections::HashSet::with_capacity(64);
+        for _ in 0..64 {
+            let name = next_temp_inspect_container_name();
+            assert!(
+                name.starts_with("colimaui-imgfs-"),
+                "unexpected prefix: {name}"
+            );
+            assert!(seen.insert(name), "temp container name collided within 64 calls");
+        }
+        assert_eq!(seen.len(), 64);
     }
 }

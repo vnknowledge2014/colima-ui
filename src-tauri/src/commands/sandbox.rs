@@ -151,6 +151,10 @@ pub fn sandbox_root_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+fn next_sandbox_id() -> String {
+    format!("sb-{}", path_util::random_hex_u64())
+}
+
 fn validate_sandbox_id(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if !is_valid_resource_name(trimmed) || !trimmed.starts_with("sb-") {
@@ -372,9 +376,17 @@ pub async fn sandbox_create(
     let base_commit = String::from_utf8_lossy(&rev_out.stdout).trim().to_owned();
 
     let root = sandbox_root_dir()?;
-    let short_hex = &uuid::Uuid::now_v7().simple().to_string()[..10];
-    let id = format!("sb-{short_hex}");
-    let (sb_dir, _) = sandbox_dir_and_meta_path(&root, &id)?;
+    let mut allocated = None;
+    for _ in 0..8 {
+        let candidate_id = next_sandbox_id();
+        let (candidate_dir, _) = sandbox_dir_and_meta_path(&root, &candidate_id)?;
+        if !candidate_dir.exists() {
+            allocated = Some((candidate_id, candidate_dir));
+            break;
+        }
+    }
+    let (id, sb_dir) = allocated
+        .ok_or_else(|| "Failed allocating a unique sandbox ID after 8 attempts".to_owned())?;
     let ws_dir = sb_dir.join("workspace");
     path_util::ensure_private_dir(&sb_dir)
         .and_then(|()| path_util::ensure_private_dir(&ws_dir))
@@ -1370,6 +1382,10 @@ mod tests {
         )
         .await
         .expect("create sb_b");
+        assert_ne!(
+            sb_a.id, sb_b.id,
+            "back-to-back sandboxes must receive distinct IDs"
+        );
 
         // Edit inside isolated workspace A only.
         std::fs::write(
@@ -1511,5 +1527,19 @@ mod tests {
 
         let _ = sandbox_remove(&sb.id).await;
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn next_sandbox_id_produces_distinct_valid_ids() {
+        let mut seen = std::collections::HashSet::with_capacity(64);
+        for _ in 0..64 {
+            let id = next_sandbox_id();
+            assert!(
+                validate_sandbox_id(&id).is_ok(),
+                "generated sandbox ID should pass validation: {id}"
+            );
+            assert!(seen.insert(id), "sandbox ID collided within 64 generations");
+        }
+        assert_eq!(seen.len(), 64);
     }
 }
