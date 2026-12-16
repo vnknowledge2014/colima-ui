@@ -393,4 +393,16 @@
     padding: 5px 8px;
     width: 180px;
   }
+
+  @container main-pane (inline-size < 760px) {
+    .graph-area {
+      flex-direction: column;
+    }
+
+    .search-input {
+      width: auto;
+      flex: 1 1 140px;
+      min-inline-size: 0;
+    }
+  }
 </style>

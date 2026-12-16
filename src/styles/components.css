@@ -100,8 +100,14 @@
   justify-content: center;
 }
 
-/* Icons.svelte glyphs carry a viewBox but not always width/height, and a bare
-   viewBox renders at the SVG default 300x150. Constrain them at the button. */
+/* Icons.svelte glyphs carry a viewBox and base dimensions, and constraining
+   them at the button ensures standard buttons and icon-only buttons align. */
+.btn > svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
 .btn-icon > svg {
   width: 16px;
   height: 16px;
@@ -614,6 +620,94 @@
    not clip the tooltip, which is positioned above the element. */
 .vtable-cell:has([data-tooltip]) {
   overflow: visible;
+}
+
+/* ===== 3-Tier Adaptive Virtual Tables ===== */
+
+.vtable-primary-stack {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  gap: 2px;
+}
+
+.vtable-primary-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vtable-compact-meta {
+  display: none;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container vtable (inline-size < 860px) {
+  .vtable-col-secondary {
+    display: none;
+  }
+
+  .vtable-compact-meta {
+    display: block;
+  }
+
+  .vtable-adaptive-images .vtable-header,
+  .vtable-adaptive-images .vtable-row:not(.vtable-expanded) {
+    grid-template-columns: 36px minmax(140px, 1.8fr) minmax(100px, 1fr) 84px minmax(144px, max-content);
+  }
+
+  .vtable-adaptive-containers .vtable-header,
+  .vtable-adaptive-containers .vtable-row:not(.vtable-expanded) {
+    grid-template-columns: 36px minmax(130px, 1.4fr) minmax(100px, 1fr) minmax(115px, 145px) minmax(144px, max-content);
+  }
+}
+
+@container vtable (inline-size < 600px) {
+  .vtable-adaptive-images .vtable-table,
+  .vtable-adaptive-containers .vtable-table {
+    min-inline-size: 0;
+  }
+
+  .vtable-adaptive-images .vtable-header,
+  .vtable-adaptive-containers .vtable-header {
+    display: none;
+  }
+
+  .vtable-adaptive-images .vtable-row:not(.vtable-expanded),
+  .vtable-adaptive-containers .vtable-row:not(.vtable-expanded) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 10px 12px;
+  }
+
+  .vtable-adaptive-images .vtable-row:not(.vtable-expanded) > .vtable-cell,
+  .vtable-adaptive-containers .vtable-row:not(.vtable-expanded) > .vtable-cell {
+    padding: 0;
+  }
+
+  .vtable-adaptive-images .vtable-cell-primary,
+  .vtable-adaptive-containers .vtable-cell-primary {
+    flex: 1 1 180px;
+    min-inline-size: 0;
+  }
+
+  .vtable-adaptive-images .vtable-cell-actions,
+  .vtable-adaptive-containers .vtable-cell-actions {
+    position: static;
+    inline-size: 100%;
+    justify-content: flex-end;
+    box-shadow: none;
+    background: transparent;
+    padding: 6px 0 0;
+    border-top: 1px solid var(--border-subtle);
+  }
 }
 
 /* ===== Context Menu ===== */

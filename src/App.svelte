@@ -43,6 +43,7 @@
   import ToastContainer from "./components/ToastContainer.svelte";
   import ErrorDetailPanel from "./components/ErrorDetailPanel.svelte";
   import { isRunningInTauri } from "./lib/env";
+  import { layoutState, observeShellLayout, recomputeShellLayout } from "./lib/layout.svelte";
 
   let isTauri = $state(isRunningInTauri());
 
@@ -89,6 +90,10 @@
   let terminalMounted = $state(false);
   $effect(() => {
     if (uiState.currentPage === "terminal") terminalMounted = true;
+  });
+
+  $effect(() => {
+    recomputeShellLayout(uiState.aiPanelOpen);
   });
 
   // Sync current tab to localStorage on every navigation so the store can
@@ -154,7 +159,12 @@
 <svelte:window onkeydown={handleGlobalKeydown} />
 
 <ErrorBoundary>
-<div class="app-layout {isTauri ? 'tauri-app' : ''}" use:windowDragRegion>
+<div
+  class="app-layout {isTauri ? 'tauri-app' : ''}"
+  data-shell-tier={layoutState.shellTier}
+  use:windowDragRegion
+  use:observeShellLayout
+>
   <Sidebar 
     systemInfo={dashboardState.systemInfo} 
     onStartTour={() => { showTour = true; setAppSetting("colimaui_tour_complete", "false"); }} 

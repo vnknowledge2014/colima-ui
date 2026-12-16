@@ -453,4 +453,13 @@
     white-space: pre-wrap;
     word-break: break-all;
   }
+
+  @container main-pane (inline-size < 760px) {
+    .node-detail {
+      width: 100%;
+      max-block-size: 46%;
+      border-left: none;
+      border-top: 1px solid var(--border-primary);
+    }
+  }
 </style>

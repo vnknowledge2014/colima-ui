@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 // Raw source, not the compiled component: the assertion is about how many times
 // the tag appears in the markup, which the compiled output no longer shows.
 import appSource from "./App.svelte?raw";
+import iconsSource from "./components/Icons.svelte?raw";
 import sidebarSource from "./components/Sidebar.svelte?raw";
 import settingsSource from "./pages/Settings.svelte?raw";
 
@@ -65,6 +66,16 @@ it("renders exactly one ToastContainer", () => {
   expect(appSource.match(/<ToastContainer \/>/g)).toHaveLength(1);
 });
 
+it("gives every exported SVG icon in Icons.svelte explicit width and height attributes", () => {
+  const exports = [...iconsSource.matchAll(/export const (\w+)\s*=\s*`([^`]+)`/g)];
+  expect(exports.length).toBeGreaterThan(20);
+  for (const [, name, svg] of exports) {
+    const openTag = svg.match(/<svg\b[^>]*>/)?.[0] ?? "";
+    expect(openTag, `${name} should define explicit width="..."`).toMatch(/\bwidth="\d+"/);
+    expect(openTag, `${name} should define explicit height="..."`).toMatch(/\bheight="\d+"/);
+  }
+});
+
 it("does not mount or import any Sign-in or Account surfaces", () => {
   expect(appSource).not.toMatch(/SignInPanel|account\.svelte/);
   expect(sidebarSource).not.toMatch(/UserBadge|account/);
@@ -103,6 +114,11 @@ describe("Sidebar and Settings runtime rendering without Sign-in / Account", () 
 
     expect(aside?.classList.contains("collapsed")).toBe(true);
     expect(screen.getByRole("button", { name: /expand sidebar/i })).toBeTruthy();
+    const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>(".nav-item"));
+    expect(navButtons.length).toBeGreaterThan(10);
+    for (const btn of navButtons) {
+      expect(btn.getAttribute("aria-label")?.trim().length ?? 0).toBeGreaterThan(0);
+    }
     expect(footer?.querySelector(".account-badge")).toBeNull();
     expect(screen.queryByRole("button", { name: /sign\s*in|sign\s*out|account/i })).toBeNull();
   });

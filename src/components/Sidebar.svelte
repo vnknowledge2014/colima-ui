@@ -2,7 +2,9 @@
   import { onMount } from "svelte";
   import * as Icons from "./Icons.svelte";
   import { uiState } from "../store.svelte";
-  import { setAppSetting, getAppSetting } from "../lib/settingsStore.svelte";
+  import { setAppSetting } from "../lib/settingsStore.svelte";
+  import { getAppSetting } from "../lib/settingsStore.svelte";
+  import { syncUserSidebarPreference, setUserSidebarCollapsed } from "../lib/layout.svelte";
   import { t, getLanguage } from "../lib/i18n.svelte";
   import { dashboardState } from "../store.svelte";
   import type { SystemInfo } from "../lib/api";
@@ -46,7 +48,7 @@
     currentTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
   onMount(() => {
-    uiState.sidebarCollapsed = getAppSetting("colimaui_sidebar_collapsed") === "true";
+    syncUserSidebarPreference(getAppSetting("colimaui_sidebar_collapsed") === "true");
     // Aligned to the top of the minute rather than ticking every 60s from
     // mount: a fixed interval started at :47 would flip the displayed minute
     // 13 seconds late, every minute.
@@ -210,6 +212,14 @@
   }
   :global(.sidebar.collapsed) .notif-button {
     margin-left: 0;
+    width: 26px;
+    height: 26px;
+    padding: 3px;
+    flex-shrink: 0;
+  }
+  :global(.sidebar.collapsed) .notif-button :global(svg) {
+    width: 15px;
+    height: 15px;
   }
   .notif-badge {
     position: absolute;
@@ -446,6 +456,11 @@
                   ? t("sidebar.ai_panel_close", { default: "Close the AI panel (⌘K)" })
                   : t("sidebar.ai_panel_open", { default: "Open the AI panel beside the page (⌘K)" }))
               : (uiState.sidebarCollapsed ? item.label : undefined)}
+            aria-label={isPanelToggle
+              ? (uiState.aiPanelOpen
+                  ? t("sidebar.ai_panel_close", { default: "Close the AI panel (⌘K)" })
+                  : t("sidebar.ai_panel_open", { default: "Open the AI panel beside the page (⌘K)" }))
+              : item.label}
             aria-pressed={isPanelToggle ? uiState.aiPanelOpen : undefined}
           >
             {@html item.icon}
@@ -519,8 +534,7 @@
         <button
           class="footer-icon-btn"
           onclick={() => {
-            uiState.sidebarCollapsed = !uiState.sidebarCollapsed;
-            setAppSetting("colimaui_sidebar_collapsed", uiState.sidebarCollapsed ? "true" : "false");
+            setUserSidebarCollapsed(!uiState.sidebarCollapsed);
           }}
           title={uiState.sidebarCollapsed
             ? t("sidebar.expand", { default: "Expand sidebar" })

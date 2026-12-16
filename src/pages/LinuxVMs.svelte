@@ -474,7 +474,7 @@
 
         <div style="padding: 20px; overflow-y: auto;">
           <div
-            style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px;"
+            style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px; margin-bottom: 16px;"
           >
             <div
               style="padding: 10px; background: var(--bg-secondary); border-radius: 8px; text-align: center;"
@@ -626,7 +626,7 @@
           </div>
 
           <div
-            style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;"
+            style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px;"
           >
             <div>
               <label

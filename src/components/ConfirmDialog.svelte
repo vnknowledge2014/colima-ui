@@ -51,7 +51,7 @@
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
       aria-describedby="confirm-dialog-message"
-      style="background: var(--bg-primary); border-radius: var(--radius-lg); border: 1px solid var(--border-primary); box-shadow: 0 20px 60px rgba(0,0,0,0.5); padding: 24px; min-width: 380px; max-width: 480px; animation: fadeInScale 0.15s ease-out;"
+      style="background: var(--bg-primary); border-radius: var(--radius-lg); border: 1px solid var(--border-primary); box-shadow: 0 20px 60px rgba(0,0,0,0.5); padding: 24px; width: min(92vw, 480px); max-height: 88dvh; overflow-y: auto; animation: fadeInScale 0.15s ease-out;"
     >
       <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 16px;">
         <span style="font-size: 20px; width: 36px; height: 36px; border-radius: var(--radius-md); background: {v.bg}; display: flex; align-items: center; justify-content: center; color: {v.color};">

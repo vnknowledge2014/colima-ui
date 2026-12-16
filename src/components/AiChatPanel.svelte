@@ -41,6 +41,7 @@
   import { aiApi } from "../lib/api";
   import { onError, globalToast } from "../lib/globalToast";
   import { appState, setAppSetting, getAppSetting } from "../lib/settingsStore.svelte";
+  import { layoutState, recomputeShellLayout } from "../lib/layout.svelte";
   import { parseAiTools } from "../lib/aiToolParser";
   import { newId } from "../lib/ids";
   import { runAgent, type AgentCallbacks } from "../lib/agentCore";
@@ -167,6 +168,14 @@
     }
   });
 
+  const effectivePanelWidth = $derived(
+    layoutState.windowWidth > 0 ? layoutState.effectiveAiWidth : panelWidth
+  );
+
+  $effect(() => {
+    recomputeShellLayout(uiState.aiPanelOpen, panelWidth);
+  });
+
   function handleMouseDown(e: MouseEvent) {
     isDragging = true;
     document.body.style.cursor = "ew-resize";
@@ -184,6 +193,7 @@
       document.body.style.cursor = "default";
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseup", handleMouseUp);
+      recomputeShellLayout(uiState.aiPanelOpen, panelWidth);
       void setAppSetting("ai_panel_width", panelWidth.toString());
     };
 
@@ -804,8 +814,23 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    if (uiState.aiPanelOpen && layoutState.aiPanelOverlay && e.key === "Escape") {
+      hidePanel();
+    }
+  }}
+/>
+
 {#if uiState.aiPanelOpen}
-  <div class="ai-panel" style="width: {panelWidth}px">
+  {#if layoutState.aiPanelOverlay}
+    <div class="ai-panel-backdrop" role="presentation" onclick={hidePanel}></div>
+  {/if}
+  <div
+    class="ai-panel"
+    class:overlay={layoutState.aiPanelOverlay}
+    style="width: {effectivePanelWidth}px"
+  >
     <div class="ai-panel-resizer" onmousedown={handleMouseDown} title="Drag to resize"></div>
     <div class="ai-panel-header">
       <div class="ai-panel-title">
@@ -1231,12 +1256,30 @@
   .ai-panel {
     position: relative;
     height: 100vh;
+    height: 100dvh;
     flex-shrink: 0;
     background: var(--bg-sidebar);
     border-left: 1px solid var(--border-primary);
     display: flex;
     flex-direction: column;
     min-width: 0;
+  }
+
+  .ai-panel.overlay {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 60;
+    max-inline-size: min(440px, 92vw);
+    box-shadow: var(--shadow-xl);
+  }
+
+  .ai-panel-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(7, 11, 20, 0.55);
+    backdrop-filter: blur(3px);
   }
 
   .ai-panel-resizer {
@@ -1274,6 +1317,10 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .ai-status-badge {

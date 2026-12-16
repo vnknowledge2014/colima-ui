@@ -26,7 +26,7 @@
 
 {#if open}
   <div style="position: fixed; inset: 0; z-index: 10001; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center;" role="presentation">
-    <div style="background: var(--bg-primary); border-radius: var(--radius-lg); border: 1px solid var(--border-primary); box-shadow: 0 20px 60px rgba(0,0,0,0.5); padding: 24px; min-width: 400px; max-width: 500px;">
+    <div style="background: var(--bg-primary); border-radius: var(--radius-lg); border: 1px solid var(--border-primary); box-shadow: 0 20px 60px rgba(0,0,0,0.5); padding: 24px; width: min(92vw, 500px); max-height: 88dvh; overflow-y: auto;">
       <div style="font-size: var(--text-lg); font-weight: 600; margin-bottom: 8px;">
         {t('telemetry.consent.title', { default: 'Help improve ColimaUI?' })}
       </div>

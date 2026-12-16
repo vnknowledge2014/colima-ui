@@ -613,6 +613,11 @@
       grid-template-columns: 1fr;
     }
   }
+  @container main-pane (inline-size < 760px) {
+    .overview {
+      grid-template-columns: 1fr;
+    }
+  }
   .not-yet {
     padding: 24px 16px;
     text-align: center;
@@ -629,6 +634,11 @@
     align-items: start;
   }
   @media (max-width: 900px) {
+    .layout {
+      grid-template-columns: 1fr;
+    }
+  }
+  @container main-pane (inline-size < 760px) {
     .layout {
       grid-template-columns: 1fr;
     }

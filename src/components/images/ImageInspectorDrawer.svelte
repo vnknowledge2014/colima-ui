@@ -413,6 +413,12 @@
     gap: 10px;
   }
 
+  @container main-pane (inline-size < 680px) {
+    .img-fs-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
   .img-fs-list,
   .img-fs-preview {
     border: 1px solid var(--border-subtle);
