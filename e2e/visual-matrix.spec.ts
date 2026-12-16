@@ -4,9 +4,11 @@ const E2E_TOKEN = "e2e-visual-matrix-token";
 const API_ORIGIN = "http://127.0.0.1:11420";
 
 const VIEWPORTS = [
-  { name: "desktop-1440", width: 1440, height: 900 },
-  { name: "laptop-1280", width: 1280, height: 800 },
-  { name: "compact-920", width: 920, height: 680 },
+  { name: "desktop-1440", width: 1440, height: 900, expectCollapsed: false, expectOverlayAi: false },
+  { name: "laptop-1280", width: 1280, height: 800, expectCollapsed: false, expectOverlayAi: false },
+  { name: "tablet-1024", width: 1024, height: 768, expectCollapsed: true, expectOverlayAi: false },
+  { name: "split-768", width: 768, height: 680, expectCollapsed: true, expectOverlayAi: true },
+  { name: "compact-640", width: 640, height: 640, expectCollapsed: true, expectOverlayAi: true },
 ] as const;
 
 const MATRIX_OP_DATA: Record<string, unknown> = {
@@ -39,7 +41,7 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
       id: "gap-audit-pack",
       name: "GraphProtocol Audit Pack",
       version: "1.0.0",
-      description: "Inspect GAP v1.3.0 supergraph health and receipts.",
+      description: "Inspect GAP v1.4.0 supergraph health and receipts.",
       author: "ColimaUI",
       category: "security",
       actions: [
@@ -63,7 +65,7 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
   labsList: [
     {
       id: "lab-gap-pqc",
-      title: "GraphProtocol v1.3.0 & PQC Receipt Verification",
+      title: "GraphProtocol v1.4.0 & PQC Receipt Verification",
       summary: "Inspect the 8-branch supergraph and hybrid keys.",
       difficulty: "advanced",
       estimatedMinutes: 10,
@@ -89,12 +91,12 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
     labId: "lab-gap-pqc",
     stepId: "check-gap-supergraph",
     passed: true,
-    message: "Embedded 8-branch GAP v1.3.0 supergraph healthy.",
-    observedSummary: "protocol=1.3.0, branches=8, ops=303",
+    message: "Embedded 8-branch GAP v1.4.0 supergraph healthy.",
+    observedSummary: "protocol=1.4.0, branches=8, ops=303",
     verifiedAt: "2026-12-14T00:00:00Z",
   },
   gapStatus: {
-    protocolVersion: "1.3.0",
+    protocolVersion: "1.4.0",
     issuer: "did:web:localhost:colima-ui",
     snapshotGeneration: 1,
     branchSetHash: "bhash-visual-matrix",
@@ -382,7 +384,7 @@ async function installMatrixRoutes(page: Page) {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ ok: true, protocol: "gap-v1.3.0", service: "colima-ui" }),
+        body: JSON.stringify({ ok: true, protocol: "gap-v1.4.0", service: "colima-ui" }),
       });
       return;
     }
@@ -473,6 +475,84 @@ async function assertNoHorizontalOverflow(page: Page, contextLabel: string) {
   expect(overflow, `Horizontal overflow at ${contextLabel}`).toBe(false);
 }
 
+async function assertSidebarGeometry(
+  page: Page,
+  contextLabel: string,
+  expectCollapsed: boolean,
+) {
+  const metrics = await page.evaluate(() => {
+    const aside = document.querySelector<HTMLElement>("aside.sidebar");
+    if (!aside) return null;
+    const asideRect = aside.getBoundingClientRect();
+    const logoRect = document.querySelector<HTMLElement>(".sidebar-logo")?.getBoundingClientRect() ?? null;
+    const bellRect = document.querySelector<HTMLElement>(".notif-button")?.getBoundingClientRect() ?? null;
+    const svgs = Array.from(document.querySelectorAll<SVGElement>("aside.sidebar .nav-item svg")).map(
+      (svg) => {
+        const r = svg.getBoundingClientRect();
+        return { width: r.width, height: r.height };
+      },
+    );
+    return {
+      collapsed: aside.classList.contains("collapsed"),
+      asideLeft: asideRect.left,
+      asideRight: asideRect.right,
+      logoRect: logoRect ? { left: logoRect.left, right: logoRect.right } : null,
+      bellRect: bellRect ? { left: bellRect.left, right: bellRect.right } : null,
+      svgs,
+    };
+  });
+  expect(metrics, `Sidebar present at ${contextLabel}`).not.toBeNull();
+  if (!metrics) return;
+  expect(metrics.collapsed, `Sidebar collapse state at ${contextLabel}`).toBe(expectCollapsed);
+  expect(metrics.svgs.length).toBeGreaterThan(10);
+  for (const box of metrics.svgs) {
+    expect(box.width, `Sidebar SVG width at ${contextLabel}`).toBeGreaterThanOrEqual(14);
+    expect(box.width, `Sidebar SVG width at ${contextLabel}`).toBeLessThanOrEqual(22);
+    expect(box.height, `Sidebar SVG height at ${contextLabel}`).toBeGreaterThanOrEqual(14);
+    expect(box.height, `Sidebar SVG height at ${contextLabel}`).toBeLessThanOrEqual(22);
+  }
+  if (expectCollapsed && metrics.logoRect && metrics.bellRect) {
+    expect(metrics.logoRect.left, `Collapsed logo left at ${contextLabel}`).toBeGreaterThanOrEqual(
+      metrics.asideLeft - 0.5,
+    );
+    expect(metrics.bellRect.right, `Collapsed bell right at ${contextLabel}`).toBeLessThanOrEqual(
+      metrics.asideRight + 0.5,
+    );
+  }
+}
+
+async function assertConsistentCheckboxes(page: Page, contextLabel: string) {
+  const boxes = await page.evaluate(() => {
+    const els = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    return els
+      .filter((el) => !el.closest(".toggle-switch"))
+      .map((el) => {
+        const rect = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          visible: rect.width > 0 && rect.height > 0 && cs.visibility !== "hidden",
+          width: rect.width,
+          height: rect.height,
+          appearance: cs.appearance || cs.webkitAppearance,
+          backgroundColor: cs.backgroundColor,
+          checked: el.checked,
+        };
+      })
+      .filter((item) => item.visible);
+  });
+  expect(boxes.length, `Visible checkboxes at ${contextLabel}`).toBeGreaterThan(0);
+  for (const box of boxes) {
+    expect(box.appearance, `Checkbox appearance at ${contextLabel}`).toBe("none");
+    expect(box.width, `Checkbox width at ${contextLabel}`).toBeGreaterThanOrEqual(15);
+    expect(box.width, `Checkbox width at ${contextLabel}`).toBeLessThanOrEqual(17);
+    expect(box.height, `Checkbox height at ${contextLabel}`).toBeGreaterThanOrEqual(15);
+    expect(box.height, `Checkbox height at ${contextLabel}`).toBeLessThanOrEqual(17);
+    expect(box.backgroundColor, `Not stark white checkbox at ${contextLabel}`).not.toBe(
+      "rgb(255, 255, 255)",
+    );
+  }
+}
+
 test.describe("Playwright Visual Matrix QA", () => {
   for (const vp of VIEWPORTS) {
     test(`renders Dashboard, Images+Buildx+Drawer, Sandboxes, Kubernetes+Routes+Migration, and Settings without overflow (${vp.name})`, async ({
@@ -489,15 +569,32 @@ test.describe("Playwright Visual Matrix QA", () => {
       await installMatrixRoutes(page);
       await page.goto(`/#token=${E2E_TOKEN}`);
 
-      // 1. Dashboard / initial view
+      // 1. Dashboard / initial view + shell auto-collapse / icon geometry
       await expect(page.locator('[data-tour-id="nav-dashboard"]')).toBeVisible({ timeout: 10_000 });
       await page.locator('[data-tour-id="nav-dashboard"]').click();
+      await assertSidebarGeometry(page, `${vp.name}:dashboard`, vp.expectCollapsed);
       await assertNoHorizontalOverflow(page, `${vp.name}:dashboard`);
 
-      // 2. Images -> Image Inspector Drawer (Layers + Files) -> Buildx Builders
+      if (vp.expectOverlayAi) {
+        await page.locator('[data-tour-id="nav-ai-chat"]').click();
+        await expect(page.locator(".ai-panel.overlay")).toBeVisible();
+        await expect(page.locator(".ai-panel-backdrop")).toBeVisible();
+        await assertNoHorizontalOverflow(page, `${vp.name}:ai-overlay`);
+        await page.locator(".ai-panel-backdrop").click({ position: { x: 24, y: 120 } });
+        await expect(page.locator(".ai-panel.overlay")).toBeHidden();
+      }
+
+      // 2. Images -> Adaptive vtable -> Image Inspector Drawer (Layers + Files) -> Buildx Builders
       await page.locator('[data-tour-id="nav-images"]').click();
       await expect(page.getByText("nginx")).toBeVisible();
       await assertNoHorizontalOverflow(page, `${vp.name}:images`);
+      if (vp.width <= 640) {
+        const vtableFits = await page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>(".vtable-x");
+          return el ? el.scrollWidth <= el.clientWidth + 2 : false;
+        });
+        expect(vtableFits, `Images vtable card mode fits at ${vp.name}`).toBe(true);
+      }
 
       await page.getByRole("button", { name: "Inspect nginx:latest", exact: true }).click();
       await expect(page.getByRole("tab", { name: "Layers" })).toBeVisible();
@@ -517,6 +614,27 @@ test.describe("Playwright Visual Matrix QA", () => {
       // 3. Sandboxes
       await page.locator('[data-tour-id="nav-sandboxes"]').click();
       await expect(page.getByText("agent-fix")).toBeVisible();
+      await assertConsistentCheckboxes(page, `${vp.name}:sandboxes`);
+      if (vp.width >= 1024) {
+        const cbBox = await page
+          .getByRole("checkbox", { name: /Allow network access inside sandbox/i })
+          .boundingBox();
+        const refInputBox = await page
+          .locator(".sb-form-grid label.sb-field")
+          .last()
+          .locator("input, select")
+          .boundingBox();
+        expect(cbBox, `Sandboxes checkbox box at ${vp.name}`).not.toBeNull();
+        expect(refInputBox, `Sandboxes ref input box at ${vp.name}`).not.toBeNull();
+        if (cbBox && refInputBox) {
+          const cbMid = cbBox.y + cbBox.height / 2;
+          const refMid = refInputBox.y + refInputBox.height / 2;
+          expect(
+            Math.abs(cbMid - refMid),
+            `Sandboxes checkbox vertically aligned with adjacent input at ${vp.name}`,
+          ).toBeLessThanOrEqual(4);
+        }
+      }
       await assertNoHorizontalOverflow(page, `${vp.name}:sandboxes`);
 
       // 4. Kubernetes -> Deployments + Migrate Modal -> OpenShift Routes
@@ -553,13 +671,26 @@ test.describe("Playwright Visual Matrix QA", () => {
       await expect(page.locator("option", { hasText: "Docker Hub (docker.io)" })).toHaveCount(1);
       await expect(page.getByText("Declarative Extensions")).toBeVisible();
       await expect(page.getByText("GraphProtocol Audit Pack")).toBeVisible();
+      await assertConsistentCheckboxes(page, `${vp.name}:settings`);
+      const announcementsBox = page.getByRole("checkbox", {
+        name: /Show release notes and security advisories/i,
+      });
+      await announcementsBox.scrollIntoViewIfNeeded();
+      await expect(announcementsBox).toBeChecked();
+      await announcementsBox.hover();
+      const hoveredBg = await announcementsBox.evaluate(
+        (el) => getComputedStyle(el).backgroundColor,
+      );
+      expect(hoveredBg, `Checked hover background stays solid at ${vp.name}`).not.toMatch(
+        /rgba\([^)]*,\s*0(\.\d+)?\)|transparent|rgb\(255,\s*255,\s*255\)/,
+      );
       await assertNoHorizontalOverflow(page, `${vp.name}:settings`);
 
       // 6. Help -> Interactive Labs -> Verify Step
       await page.getByRole("button", { name: "Help", exact: true }).click();
       await page.getByRole("tab", { name: "Interactive Labs" }).click();
       await expect(
-        page.getByRole("heading", { name: "GraphProtocol v1.3.0 & PQC Receipt Verification" }),
+        page.getByRole("heading", { name: "GraphProtocol v1.4.0 & PQC Receipt Verification" }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Verify Step" }).first().click();
       await expect(page.getByText("PASSED")).toBeVisible();

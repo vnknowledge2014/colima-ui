@@ -524,7 +524,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
 {#if showCreateKind}
   <!-- Simplified Create Kind Modal -->
   <div role="button" tabindex="0" class="modal-overlay" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => showCreateKind = false}>
-    <div role="button" tabindex="0" class="modal" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()} style="width: 460px;">
+    <div role="button" tabindex="0" class="modal" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()} style="width: min(460px, 92vw);">
       <div class="modal-header"><h2 class="modal-title">Create Kind Cluster</h2></div>
       <div style="padding: 20px; display: flex; flex-direction: column; gap: 16px;">
         <div>
@@ -655,7 +655,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
         </div>
 
         <div style="border-top: 1px solid var(--border-primary); padding-top: 16px; margin-top: 4px;">
-          <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
             <input type="checkbox" id="k8s-check" bind:checked={newConfig.kubernetes} class="checkbox" />
             <label for="k8s-check" style="font-size: var(--text-sm); color: var(--text-primary); margin: 0; cursor: pointer;">Enable Kubernetes (K3s)</label>
           </div>
@@ -689,7 +689,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
               {/if}
             </div>
           {/if}
-          <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
             <input type="checkbox" id="net-addr" bind:checked={newConfig.network_address} class="checkbox" />
             <label for="net-addr" style="font-size: var(--text-sm); color: var(--text-primary); margin: 0; cursor: pointer;">Reachable Network Address (Required for cluster)</label>
           </div>
@@ -846,7 +846,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-sm);
-    padding: 24px;
+    padding: clamp(14px, 2.2cqi, 24px);
     min-height: 100%;
     min-inline-size: 0;
   }
@@ -862,7 +862,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
     min-inline-size: 0;
   }
   .instances-detail-pane {
-    padding: 20px;
+    padding: clamp(12px, 2cqi, 20px);
     overflow-y: auto;
     min-inline-size: 0;
   }

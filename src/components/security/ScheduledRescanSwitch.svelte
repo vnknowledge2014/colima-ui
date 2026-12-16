@@ -59,9 +59,9 @@
 
 {#if watch}
   <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-    <label style="display: flex; align-items: center; gap: 6px; font-size: var(--text-sm);">
-      <input type="checkbox" checked={watch.enabled} onchange={toggle} />
-      {t("security.watch.label", { default: "Rescan running images on a schedule" })}
+    <label class="checkbox-label">
+      <input type="checkbox" class="checkbox" checked={watch.enabled} onchange={toggle} />
+      <span>{t("security.watch.label", { default: "Rescan running images on a schedule" })}</span>
     </label>
 
     {#if watch.enabled}

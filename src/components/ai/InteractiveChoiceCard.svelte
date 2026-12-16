@@ -401,13 +401,13 @@
   .checkbox-box {
     width: 16px;
     height: 16px;
-    border-radius: 3px;
-    border: 1px solid var(--border-primary);
-    background: var(--bg-card);
+    border-radius: var(--radius-sm);
+    border: 1.5px solid var(--border-primary);
+    background: var(--bg-input);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--bg-app);
+    color: #ffffff;
   }
 
   .checkbox-box.checked {

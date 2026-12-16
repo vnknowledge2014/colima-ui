@@ -341,17 +341,17 @@
   {/if}
 
   {#if filteredImages.length > 0}
-    <div class="vtable" use:columnResize style="--cols: 40px var(--col-1, minmax(180px, 1.85fr)) var(--col-2, minmax(162px, 1.15fr)) var(--col-3, 124px) var(--col-4, minmax(98px, 114px)) var(--col-5, 92px) minmax(168px, max-content);">
+    <div class="vtable vtable-adaptive-images" use:columnResize style="--cols: 40px var(--col-1, minmax(180px, 1.85fr)) var(--col-2, minmax(162px, 1.15fr)) var(--col-3, 124px) var(--col-4, minmax(98px, 114px)) var(--col-5, 92px) minmax(168px, max-content);">
       <div class="vtable-x" tabindex="0" role="region" aria-label={t('images.title', { default: 'Images' })}>
       <div class="vtable-table">
       <div class="vtable-header">
         <div class="vtable-header-cell" style="text-align: center;">
-          <input type="checkbox" class="checkbox" checked={filteredImages.length > 0 && selected.size === filteredImages.length} onchange={toggleAll} />
+          <input type="checkbox" class="checkbox" checked={filteredImages.length > 0 && selected.size === filteredImages.length} indeterminate={selected.size > 0 && selected.size < filteredImages.length} onchange={toggleAll} />
         </div>
         <div class="vtable-header-cell">{t('images.repository', { default: 'Repository' })}</div>
         <div class="vtable-header-cell">{t('images.tag', { default: 'Tag' })}</div>
-        <div class="vtable-header-cell">{t('images.id', { default: 'Image ID' })}</div>
-        <div class="vtable-header-cell">{t('images.created', { default: 'Created' })}</div>
+        <div class="vtable-header-cell vtable-col-secondary">{t('images.id', { default: 'Image ID' })}</div>
+        <div class="vtable-header-cell vtable-col-secondary">{t('images.created', { default: 'Created' })}</div>
         <div class="vtable-header-cell" style="text-align: right;">{t('images.size', { default: 'Size' })}</div>
         <div class="vtable-header-cell vtable-header-actions">{t('images.actions', { default: 'Actions' })}</div>
       </div>
@@ -364,12 +364,17 @@
             <div role="button" tabindex="0" class="vtable-cell" style="text-align: center;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <input type="checkbox" class="checkbox" checked={selected.has(img.Id)} onchange={() => toggleSelect(img.Id)} />
             </div>
-            <div class="vtable-cell" style="font-weight: 500;" title={img.Repository}>{img.Repository}</div>
+            <div class="vtable-cell vtable-cell-primary" style="font-weight: 500;">
+              <div class="vtable-primary-stack">
+                <span class="vtable-primary-title" title={img.Repository}>{img.Repository}</span>
+                <span class="vtable-compact-meta">{truncateId(img.Id)} · {formatTimestamp(img.CreatedAt)}</span>
+              </div>
+            </div>
             <div class="vtable-cell">
               <span class="image-tag-pill" class:image-tag-latest={img.Tag === 'latest'} title={img.Tag}>{img.Tag}</span>
             </div>
-            <div class="vtable-cell" style="font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted);" title={img.Id}>{truncateId(img.Id)}</div>
-            <div class="vtable-cell" style="color: var(--text-secondary); font-size: var(--text-sm);" title={img.CreatedAt}>{formatTimestamp(img.CreatedAt)}</div>
+            <div class="vtable-cell vtable-col-secondary" style="font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted);" title={img.Id}>{truncateId(img.Id)}</div>
+            <div class="vtable-cell vtable-col-secondary" style="color: var(--text-secondary); font-size: var(--text-sm);" title={img.CreatedAt}>{formatTimestamp(img.CreatedAt)}</div>
             <div class="vtable-cell" style="font-family: var(--font-mono); font-size: var(--text-sm); text-align: right;" title={img.Size}>{formatSize(img.Size)}</div>
             <div role="button" tabindex="0" class="vtable-cell vtable-cell-actions" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <div class="vtable-actions">

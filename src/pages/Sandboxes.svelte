@@ -367,7 +367,7 @@
       </label>
 
       <label class="sb-checkbox-row">
-        <input type="checkbox" bind:checked={allowNetwork} />
+        <input type="checkbox" class="checkbox" bind:checked={allowNetwork} />
         <span>
           {t("sandboxes.allow_network", {
             default: "Allow network access inside sandbox",
@@ -633,7 +633,7 @@
 
   .sb-form-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
     gap: 12px;
   }
 
@@ -662,17 +662,21 @@
 
   .sb-flex-1 {
     flex: 1;
-    min-width: 200px;
+    min-width: min(200px, 100%);
   }
 
   .sb-checkbox-row {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: var(--text-xs);
-    color: var(--text-secondary);
+    min-height: 38px;
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--text-primary);
     align-self: end;
-    padding-bottom: 6px;
+    padding: 0;
+    cursor: pointer;
+    user-select: none;
   }
 
   .sb-form-footer {

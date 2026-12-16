@@ -1025,17 +1025,17 @@
   {/if}
 
   {#if filtered.length > 0}
-    <div class="vtable" use:columnResize style="--cols: 40px var(--col-1, minmax(150px, 1.5fr)) var(--col-2, minmax(120px, 1.1fr)) var(--col-3, minmax(135px, 175px)) var(--col-4, minmax(90px, 0.8fr)) minmax(168px, max-content);">
+    <div class="vtable vtable-adaptive-containers" use:columnResize style="--cols: 40px var(--col-1, minmax(150px, 1.5fr)) var(--col-2, minmax(120px, 1.1fr)) var(--col-3, minmax(135px, 175px)) var(--col-4, minmax(90px, 0.8fr)) minmax(168px, max-content);">
       <div class="vtable-x" tabindex="0" role="region" aria-label={t('containers.title', { default: 'Containers' })}>
       <div class="vtable-table">
       <div class="vtable-header">
         <div class="vtable-header-cell" style="text-align: center;">
-          <input type="checkbox" class="checkbox" checked={filtered.length > 0 && selected.size === filtered.length} onchange={toggleAll} />
+          <input type="checkbox" class="checkbox" checked={filtered.length > 0 && selected.size === filtered.length} indeterminate={selected.size > 0 && selected.size < filtered.length} onchange={toggleAll} />
         </div>
         <div class="vtable-header-cell">{t('containers.name', { default: 'Name' })}</div>
         <div class="vtable-header-cell">{t('containers.image', { default: 'Image' })}</div>
         <div class="vtable-header-cell">{t('containers.status', { default: 'Status' })}</div>
-        <div class="vtable-header-cell">{t('containers.ports', { default: 'Ports' })}</div>
+        <div class="vtable-header-cell vtable-col-secondary">{t('containers.ports', { default: 'Ports' })}</div>
         <div class="vtable-header-cell vtable-header-actions">{t('containers.actions', { default: 'Actions' })}</div>
       </div>
       
@@ -1083,13 +1083,16 @@
             <div role="button" tabindex="0" class="vtable-cell" style="text-align: center;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <input type="checkbox" class="checkbox" checked={selected.has(c.Id)} onchange={() => toggleSelect(c.Id)} />
             </div>
-            <div class="vtable-cell">
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <div style="width: 8px; height: 8px; border-radius: 50%; background: {isPaused ? 'var(--accent-yellow)' : isRunning ? 'var(--status-running)' : 'var(--status-stopped)'}; box-shadow: {isRunning && !isPaused ? '0 0 6px var(--status-running)' : 'none'}; flex-shrink: 0;"></div>
-                <span style="font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={c.Names}>{c.Names}</span>
-                {#if rowErrors[c.Id]}
-                  <span class="row-error-badge" role="img" aria-label={rowErrors[c.Id]} data-tooltip={rowErrors[c.Id]}>!</span>
-                {/if}
+            <div class="vtable-cell vtable-cell-primary">
+              <div class="vtable-primary-stack">
+                <div style="display: flex; align-items: center; gap: 8px; min-inline-size: 0;">
+                  <div style="width: 8px; height: 8px; border-radius: 50%; background: {isPaused ? 'var(--accent-yellow)' : isRunning ? 'var(--status-running)' : 'var(--status-stopped)'}; box-shadow: {isRunning && !isPaused ? '0 0 6px var(--status-running)' : 'none'}; flex-shrink: 0;"></div>
+                  <span style="font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={c.Names}>{c.Names}</span>
+                  {#if rowErrors[c.Id]}
+                    <span class="row-error-badge" role="img" aria-label={rowErrors[c.Id]} data-tooltip={rowErrors[c.Id]}>!</span>
+                  {/if}
+                </div>
+                <span class="vtable-compact-meta">{c.Ports || c.Image}</span>
               </div>
             </div>
             <div class="vtable-cell" style="color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={c.Image}>{c.Image}</div>
@@ -1100,7 +1103,7 @@
                 <span class="badge-detail">{c.Status.replace(/^\S+\s*/, "")}</span>
               </span>
             </div>
-            <div class="vtable-cell" style="font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={c.Ports || ""}>{c.Ports || "—"}</div>
+            <div class="vtable-cell vtable-col-secondary" style="font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={c.Ports || ""}>{c.Ports || "—"}</div>
             <div role="button" tabindex="0" class="vtable-cell vtable-cell-actions" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <div class="table-actions" style="justify-content: flex-end; flex-wrap: nowrap;">
                 <!-- One lifecycle button reflecting the state the row is actually
@@ -1169,8 +1172,8 @@
         <textarea class="input" bind:value={runEnv} placeholder="Environment Variables (KEY=VALUE, one per line)" style="min-height: 50px;"></textarea>
         <textarea class="input" bind:value={runVols} placeholder="Volumes (host:container, one per line)" style="min-height: 50px;"></textarea>
         <div style="display: flex; gap: 16px;">
-          <label><input type="checkbox" class="checkbox" bind:checked={runDetach} /> Detached mode</label>
-          <label><input type="checkbox" class="checkbox" bind:checked={runRemove} /> Remove on exit</label>
+          <label class="checkbox-label"><input type="checkbox" class="checkbox" bind:checked={runDetach} /> <span>Detached mode</span></label>
+          <label class="checkbox-label"><input type="checkbox" class="checkbox" bind:checked={runRemove} /> <span>Remove on exit</span></label>
         </div>
       </div>
       <div class="modal-footer">
@@ -1230,7 +1233,7 @@
             onAskAi={handleAskDiagnosisAi}
           />
         {/if}
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px;">
           <div><span style="font-size: var(--text-xs); color: var(--text-muted);">Status</span><div style="font-size: var(--text-sm);">{selectedContainer.Status}</div></div>
           <div><span style="font-size: var(--text-xs); color: var(--text-muted);">Created</span><div style="font-size: var(--text-sm);">{selectedContainer.CreatedAt}</div></div>
           <div><span style="font-size: var(--text-xs); color: var(--text-muted);">Image</span><div style="font-size: var(--text-sm); font-family: var(--font-mono); word-break: break-all;">{selectedContainer.Image}</div></div>
@@ -1259,7 +1262,7 @@
             <option value={500}>500 lines</option>
             <option value={1000}>1000 lines</option>
           </select>
-          <label style="display: flex; align-items: center; gap: 4px; font-size: var(--text-xs); cursor: pointer;">
+          <label style="display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); cursor: pointer;">
             <input type="checkbox" class="checkbox" bind:checked={detailAutoScroll} /> Auto-scroll
           </label>
           <button class="btn btn-ghost" style="padding: 4px 8px; font-size: var(--text-xs);" onclick={fetchLogs}>{detailLogLoading ? "..." : "↻ Refresh"}</button>

@@ -94,21 +94,23 @@
   {:else}
     {#each rules as rule (rule.id)}
       <div style="display: flex; align-items: center; gap: 8px; font-size: var(--text-sm);">
-        <input type="checkbox" checked={rule.enabled} onchange={() => toggle(rule)} />
-        <span style="flex: 1;">
-          <strong>{rule.name}</strong>
-          <span style="color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-xs);">
-            {rule.pattern}
+        <label style="display: flex; align-items: center; gap: 8px; flex: 1; cursor: pointer;">
+          <input type="checkbox" class="checkbox" checked={rule.enabled} onchange={() => toggle(rule)} />
+          <span style="flex: 1;">
+            <strong>{rule.name}</strong>
+            <span style="color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-xs);">
+              {rule.pattern}
+            </span>
+            <span style="color: var(--text-secondary); font-size: var(--text-xs);">
+              {#if rule.minScore !== undefined}
+                · {t("security.policy.min_score", { default: "min score" })} {rule.minScore}
+              {/if}
+              {#if rule.maxSeverity}
+                · {t("security.policy.max_severity", { default: "max severity" })} {rule.maxSeverity}
+              {/if}
+            </span>
           </span>
-          <span style="color: var(--text-secondary); font-size: var(--text-xs);">
-            {#if rule.minScore !== undefined}
-              · {t("security.policy.min_score", { default: "min score" })} {rule.minScore}
-            {/if}
-            {#if rule.maxSeverity}
-              · {t("security.policy.max_severity", { default: "max severity" })} {rule.maxSeverity}
-            {/if}
-          </span>
-        </span>
+        </label>
         <button class="btn btn-sm" onclick={() => remove(rule)}>
           {t("security.policy.remove", { default: "Remove" })}
         </button>

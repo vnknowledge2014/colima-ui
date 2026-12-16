@@ -557,11 +557,11 @@
 </SettingsSection>
 
 <SettingsSection title="AI Behavior" icon="Gear">
-  <label class="toggle-row">
+  <label class="checkbox-label">
     <input type="checkbox" class="checkbox" bind:checked={autoTrigger} />
     <span>Auto-trigger on errors</span>
   </label>
-  <p class="field-note indented">
+  <p class="checkbox-hint">
     Any application error opens the AI diagnostics bubble and starts investigating on its own.
   </p>
 </SettingsSection>
@@ -648,12 +648,6 @@
     color: var(--accent-red);
   }
 
-  /* Lines up with the label beside the checkbox, not the checkbox itself. */
-  .field-note.indented {
-    margin-top: 4px;
-    padding-left: 24px;
-  }
-
   .field-note code {
     font-size: var(--text-xs);
     background: var(--bg-secondary);
@@ -704,14 +698,6 @@
 
   .status.fail {
     color: var(--accent-red);
-  }
-
-  .toggle-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: var(--text-sm);
-    cursor: pointer;
   }
 
   /* The shared spinner is sized for a page; inside a button it has to match

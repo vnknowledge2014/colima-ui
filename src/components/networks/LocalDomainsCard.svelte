@@ -340,6 +340,7 @@
       <label class="ld-tls-check">
         <input
           type="checkbox"
+          class="checkbox"
           bind:checked={tlsEnabledInput}
           disabled={proxyActive || isBusy}
         />
@@ -654,7 +655,7 @@
   .ld-tls-check {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     padding: 6px 8px;
     font-size: var(--text-xs);
     color: var(--text-secondary);

@@ -423,17 +423,26 @@
   .master {
     display: flex;
     align-items: flex-start;
-    gap: 10px;
+    gap: 8px;
     padding: 10px 12px;
     margin-bottom: 12px;
     border: 1px solid var(--border-primary);
     border-radius: var(--radius-md);
     cursor: pointer;
   }
+  .master :global(.checkbox) {
+    margin-top: 1px;
+  }
   .master span {
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  .master strong {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text-primary);
   }
   .master small {
     font-size: var(--text-xs);

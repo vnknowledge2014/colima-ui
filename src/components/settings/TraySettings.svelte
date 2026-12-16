@@ -20,7 +20,7 @@
     title="Menu Bar"
     description="Show instance status in the menu bar and start or stop instances without opening the window."
   >
-    <label style="font-size: var(--text-sm); font-weight: 500; cursor: pointer; display: flex; align-items: center; gap: 8px;">
+    <label class="checkbox-label">
       <input
         type="checkbox"
         class="checkbox"
@@ -29,7 +29,7 @@
       />
       <span>Show menu bar icon</span>
     </label>
-    <p style="font-size: var(--text-sm); color: var(--text-secondary); margin-top: 12px;">
+    <p class="checkbox-hint">
       Takes effect the next time ColimaUI starts.
     </p>
   </SettingsSection>

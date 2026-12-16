@@ -57,51 +57,134 @@
   padding: 6px 8px;
 }
 
+:where(input[type="checkbox"]),
 .checkbox {
   appearance: none;
   -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 5px;
+  box-sizing: border-box;
+  display: inline-grid;
+  place-content: center;
+  width: var(--checkbox-size);
+  height: var(--checkbox-size);
+  border-radius: var(--radius-sm);
   border: 1.5px solid var(--border-primary);
   background: var(--bg-input);
   cursor: pointer;
   position: relative;
-  transition: all var(--transition-fast);
   margin: 0;
-  display: inline-block;
+  padding: 0;
   vertical-align: middle;
   flex-shrink: 0;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
-.checkbox:hover:not(:disabled) {
+:where(input[type="checkbox"])::before,
+.checkbox::before {
+  content: "";
+  width: var(--checkbox-icon-size);
+  height: var(--checkbox-icon-size);
+  background-color: #ffffff;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  transform: scale(0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(input[type="checkbox"])::before,
+  .checkbox::before {
+    transition: transform 140ms ease;
+  }
+}
+
+@media (forced-colors: active) {
+  :where(input[type="checkbox"])::before,
+  .checkbox::before {
+    background-color: CanvasText;
+  }
+}
+
+:where(input[type="checkbox"]:hover:not(:disabled):not(:checked):not(:indeterminate)),
+.checkbox:hover:not(:disabled):not(:checked):not(:indeterminate) {
   border-color: var(--accent-blue);
-  background: rgba(96, 165, 250, 0.08);
+  background: rgba(96, 165, 250, 0.12);
 }
 
-.checkbox:checked {
+:where(input[type="checkbox"]:is(:checked, :indeterminate)),
+.checkbox:is(:checked, :indeterminate) {
   background: var(--accent-blue);
   border-color: var(--accent-blue);
-  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.3);
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.28);
 }
 
-.checkbox:checked::after {
-  content: "";
-  position: absolute;
-  top: 45%;
-  left: 50%;
-  transform: translate(-50%, -50%) rotate(45deg);
-  width: 4px;
-  height: 8px;
-  border: solid white;
-  border-width: 0 2px 2px 0;
-  border-radius: 1px;
+:where(input[type="checkbox"]:checked)::before,
+.checkbox:checked::before {
+  -webkit-mask-image: var(--checkbox-icon-check);
+  mask-image: var(--checkbox-icon-check);
+  transform: scale(1);
 }
 
+:where(input[type="checkbox"]:indeterminate)::before,
+.checkbox:indeterminate::before {
+  -webkit-mask-image: var(--checkbox-icon-dash);
+  mask-image: var(--checkbox-icon-dash);
+  transform: scale(1);
+}
+
+:where(input[type="checkbox"]:is(:checked, :indeterminate):hover:not(:disabled)),
+.checkbox:is(:checked, :indeterminate):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-blue) 88%, #ffffff);
+  border-color: color-mix(in srgb, var(--accent-blue) 88%, #ffffff);
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.22);
+}
+
+:where(input[type="checkbox"]:focus-visible),
+.checkbox:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
+:where(input[type="checkbox"]:disabled),
 .checkbox:disabled {
-  opacity: 0.4;
+  opacity: 0.45;
   cursor: not-allowed;
   background: var(--bg-sidebar);
+  border-color: var(--border-primary);
+  box-shadow: none;
+}
+
+:where(input[type="checkbox"]:disabled:is(:checked, :indeterminate)),
+.checkbox:disabled:is(:checked, :indeterminate) {
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.4;
+  cursor: pointer;
+  user-select: none;
+}
+
+.checkbox-label:has(> input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.checkbox-hint {
+  margin: 6px 0 0;
+  padding-left: 24px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.5;
 }
 
 .form-group {

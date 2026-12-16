@@ -53,9 +53,7 @@
   })}
 >
   {#if inApp}
-    <label
-      style="font-size: var(--text-sm); font-weight: 500; cursor: pointer; display: flex; align-items: center; gap: 8px;"
-    >
+    <label class="checkbox-label">
       <input type="checkbox" class="checkbox" checked={enabled} onchange={toggle} />
       <span>
         {t("notifications.os_enabled", {
@@ -63,7 +61,7 @@
         })}
       </span>
     </label>
-    <p style="font-size: var(--text-sm); color: var(--text-secondary); margin-top: 12px;">
+    <p class="checkbox-hint">
       {t("notifications.os_hint", {
         default:
           "Only while the ColimaUI window is in the background, and only that a transfer ended — never its file paths or error output.",
@@ -83,9 +81,7 @@
   <hr
     style="border: none; border-top: 1px solid var(--border-primary); margin: 16px 0;"
   />
-  <label
-    style="font-size: var(--text-sm); font-weight: 500; cursor: pointer; display: flex; align-items: center; gap: 8px;"
-  >
+  <label class="checkbox-label">
     <input
       type="checkbox"
       class="checkbox"
@@ -98,7 +94,7 @@
       })}
     </span>
   </label>
-  <p style="font-size: var(--text-sm); color: var(--text-secondary); margin-top: 12px;">
+  <p class="checkbox-hint">
     {t("notifications.announcements_hint", {
       default:
         "ColimaUI checks a file on GitHub every few hours. Nothing about you is sent — but the request itself shows GitHub your IP address and the time. Switching this off stops the request entirely.",

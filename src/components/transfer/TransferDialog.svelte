@@ -292,7 +292,7 @@
           <input bind:value={fileName} placeholder="images.tar" />
         </label>
         <label class="inline">
-          <input type="checkbox" bind:checked={overwrite} />
+          <input type="checkbox" class="checkbox" bind:checked={overwrite} />
           <span>{t("transfer.overwrite", { default: "Replace the file if it already exists" })}</span>
         </label>
       {/if}
@@ -344,7 +344,8 @@
   label.inline {
     flex-direction: row;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
+    cursor: pointer;
   }
 
   .row {

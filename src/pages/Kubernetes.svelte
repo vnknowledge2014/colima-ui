@@ -504,7 +504,7 @@
     <h1>Kubernetes</h1>
     {#if !kubectlMissing && contexts.length > 1}
       <div class="content-header-actions" style="display: flex; gap: 8px; align-items: center;">
-        <select bind:value={k8sState.currentCtx} onchange={() => handleContextSwitch(k8sState.currentCtx)} class="input select" style="color: var(--accent-purple); font-family: var(--font-mono); min-width: 150px;">
+        <select bind:value={k8sState.currentCtx} onchange={() => handleContextSwitch(k8sState.currentCtx)} class="input select k8s-select" style="color: var(--accent-purple); font-family: var(--font-mono);">
           {#each contexts as c (c)}
             <option value={c}>{c}</option>
           {/each}
@@ -553,13 +553,13 @@
         </div>
       {/if}
       {#if contexts.length > 1}
-        <select bind:value={k8sState.currentCtx} onchange={() => handleContextSwitch(k8sState.currentCtx)} class="input select" style="color: var(--accent-purple); font-family: var(--font-mono); min-width: 150px;">
+        <select bind:value={k8sState.currentCtx} onchange={() => handleContextSwitch(k8sState.currentCtx)} class="input select k8s-select" style="color: var(--accent-purple); font-family: var(--font-mono);">
           {#each contexts as c (c)}
             <option value={c}>{c}</option>
           {/each}
         </select>
       {/if}
-      <select bind:value={k8sState.namespace} class="input select" style="font-family: var(--font-mono); min-width: 150px;">
+      <select bind:value={k8sState.namespace} class="input select k8s-select" style="font-family: var(--font-mono);">
         <option value="all">All Namespaces</option>
         {#each namespaces as ns (ns)}
           <option value={ns.name}>{ns.name}</option>
@@ -571,9 +571,9 @@
     </div>
   </div>
 
-  <div class="content-body" style="display: flex; gap: 0;">
+  <div class="content-body k8s-layout">
     <!-- Resource sidebar -->
-    <div style="width: 180px; min-width: 180px; border-right: 1px solid var(--border-primary); padding: 8px 0 16px; margin-right: 16px; overflow-y: auto;">
+    <div class="k8s-sidebar">
       <div style="margin-bottom: 16px;">
         <button onclick={() => { k8sState.activeResource = "overview"; k8sState.items = []; filter = ""; }} class="k8s-nav-item" style="background: {activeResource === 'overview' ? 'rgba(88,166,255,0.12)' : 'transparent'}; color: {activeResource === 'overview' ? 'var(--accent-blue)' : 'var(--text-secondary)'}; font-weight: {activeResource === 'overview' ? 600 : 400};">
           Overview
@@ -609,7 +609,7 @@
     </div>
 
     <!-- Main content -->
-    <div style="flex: 1; min-width: 0;">
+    <div class="k8s-main">
       <!-- Main view goes here -->
       {#if activeResource === "overview"}
         <K8sOverview />
@@ -733,7 +733,7 @@
       {#if selectedItem}
         <div role="button" tabindex="0" style="position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.5); backdrop-filter: blur(4px); display: flex; justify-content: flex-end;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => { if (e.target === e.currentTarget) selectedItem = null; }}>
           <div style="width: 800px; max-width: 90vw; background: var(--bg-primary); border-left: 1px solid var(--border-primary); display: flex; flex-direction: column; animation: slideIn 0.2s ease-out; box-shadow: -10px 0 30px rgba(0,0,0,0.5);">
-            <div style="padding: 16px 20px; border-bottom: 1px solid var(--border-primary); display: flex; justify-content: space-between; align-items: center; background: var(--bg-secondary);">
+            <div style="padding: 16px 20px; border-bottom: 1px solid var(--border-primary); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; background: var(--bg-secondary);">
               <div>
                 <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px;">
                   <span style="padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; background: rgba(88,166,255,0.1); color: var(--accent-blue); text-transform: uppercase;">{activeInfo?.label}</span>
@@ -812,7 +812,7 @@
                       </select>
                     {/if}
                     <!-- Follow toggle is just UI for now unless we implement stream -->
-                    <label style="display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--text-secondary); cursor: pointer;">
+                    <label style="display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--text-secondary); cursor: pointer;">
                       <input type="checkbox" class="checkbox" bind:checked={followLogs} /> Follow Logs
                     </label>
                     <div style="flex: 1;"></div>
@@ -828,7 +828,7 @@
 
       {#if portForwardModal}
         <div role="button" tabindex="0" style="position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => { if (e.target === e.currentTarget) portForwardModal = null; }}>
-          <div style="background: var(--bg-primary); border: 1px solid var(--border-primary); border-radius: 12px; padding: 24px; width: 400px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
+          <div style="background: var(--bg-primary); border: 1px solid var(--border-primary); border-radius: 12px; padding: 24px; width: min(400px, 92vw); max-height: 88dvh; overflow-y: auto; box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
             <h3 style="margin: 0 0 16px 0; font-size: var(--text-lg); color: var(--text-primary);">Port Forward: {portForwardModal.name}</h3>
             <div style="display: flex; gap: 12px; margin-bottom: 24px;">
               <div style="flex: 1;">
@@ -866,7 +866,7 @@
 
       {#if benchModal}
         <div role="button" tabindex="0" style="position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => { if (e.target === e.currentTarget) benchModal = null; }}>
-          <div style="background: var(--bg-primary); border: 1px solid var(--border-primary); border-radius: 12px; padding: 24px; width: 520px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
+          <div style="background: var(--bg-primary); border: 1px solid var(--border-primary); border-radius: 12px; padding: 24px; width: min(520px, 92vw); max-height: 88dvh; overflow-y: auto; box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
               <h3 style="margin: 0; font-size: var(--text-lg); color: var(--text-primary);">⚡ HTTP Benchmark — {benchModal.name}</h3>
               <button class="btn btn-ghost" aria-label="Close Benchmark Modal" onclick={() => benchModal = null}>
@@ -918,7 +918,7 @@
               
               {#if benchResult}
                 <div class="card" style="padding: 16px;">
-                  <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 12px;">
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-bottom: 12px;">
                     <div style="text-align: center;">
                       <div style="font-size: var(--text-xl); font-weight: 700; color: var(--accent-green);">{benchResult.requests_per_sec}</div>
                       <div style="font-size: var(--text-xs); color: var(--text-muted);">req/s</div>
@@ -1117,5 +1117,67 @@
   .k8s-action-btn {
     padding: 4px 6px;
     flex-shrink: 0;
+  }
+
+  .k8s-layout {
+    display: flex;
+    gap: 0;
+  }
+
+  .k8s-sidebar {
+    width: 180px;
+    min-width: 180px;
+    border-right: 1px solid var(--border-primary);
+    padding: 8px 0 16px;
+    margin-right: 16px;
+    overflow-y: auto;
+  }
+
+  .k8s-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .k8s-select {
+    min-inline-size: min(140px, 100%);
+    max-inline-size: 100%;
+  }
+
+  @container main-pane (inline-size < 780px) {
+    .k8s-layout {
+      flex-direction: column;
+    }
+
+    .k8s-sidebar {
+      width: 100%;
+      min-width: 0;
+      border-right: none;
+      border-bottom: 1px solid var(--border-primary);
+      margin-right: 0;
+      margin-bottom: 12px;
+      padding: 4px 0 10px;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      flex-shrink: 0;
+    }
+
+    .k8s-sidebar > div {
+      display: contents;
+    }
+
+    .k8s-group-label {
+      display: none;
+    }
+
+    .k8s-nav-item {
+      width: auto;
+      flex-shrink: 0;
+      white-space: nowrap;
+      padding: 5px 10px;
+    }
   }
 </style>

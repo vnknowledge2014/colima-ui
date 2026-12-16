@@ -19,7 +19,7 @@
 >
   <div style="display: flex; flex-direction: column; gap: 16px;">
     <div style="display: flex; align-items: center; justify-content: space-between;">
-      <label style="font-size: var(--text-sm); font-weight: 500; cursor: pointer; display: flex; align-items: center; gap: 8px;">
+      <label class="checkbox-label">
         <input type="checkbox" class="checkbox" bind:checked={autoPauseEnabled} />
         <span>Enable Auto-Pause</span>
       </label>

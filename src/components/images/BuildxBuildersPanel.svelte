@@ -355,7 +355,7 @@
   .bx-check {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     font-size: var(--text-xs);
     color: var(--text-secondary);
     cursor: pointer;
