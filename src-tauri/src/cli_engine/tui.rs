@@ -582,7 +582,7 @@ pub fn render_tui(frame: &mut Frame, state: &TuiState) {
 
     let titles: Vec<Line> = TuiTab::ALL.iter().map(|t| Line::from(t.title())).collect();
     let header_title = format!(
-        " ColimaUI TUI (GAP v1.3.0) — Updated {} ",
+        " ColimaUI TUI (GAP v1.4.0) — Updated {} ",
         if state.snapshot.fetched_at.is_empty() {
             "init"
         } else {
@@ -854,11 +854,12 @@ fn render_tab_body(frame: &mut Frame, state: &TuiState, area: Rect) {
                 Row::new(vec![Cell::from("ML-DSA-65 Key ID"), Cell::from(str_or("mldsa65KeyId"))]),
                 Row::new(vec![Cell::from("Execution Receipts"), Cell::from(u64_or("receiptCount"))]),
                 Row::new(vec![Cell::from("Snapshot / Response Cache"), Cell::from(format!("snapshot={} / response={}", bool_or("snapshotCacheHit"), bool_or("responseCacheEnabled")))]),
+                Row::new(vec![Cell::from("LMAX Fast-Path / IPC"), Cell::from(format!("opCache={} / preParse={} / ipc={}", bool_or("operationCacheEnabled"), bool_or("preParseResponseCache"), str_or("ipcFraming")))]),
             ];
             render_table(
                 frame,
                 area,
-                " GraphProtocol v1.3.0 Supergraph & PQC Telemetry ",
+                " GraphProtocol v1.4.0 Supergraph & PQC Telemetry ",
                 &["PROPERTY", "VALUE"],
                 rows,
                 &[Constraint::Percentage(32), Constraint::Percentage(68)],
@@ -1106,7 +1107,7 @@ mod tests {
                 json!({ "id": "sb-1", "name": "agent-fix", "status": "running", "image": "ubuntu:24.04", "repoPath": "/repo", "containerId": "cid-sb-1" }),
             ],
             gap_status: Some(json!({
-                "protocolVersion": "1.3.0",
+                "protocolVersion": "1.4.0",
                 "issuer": "did:web:localhost:colima-ui",
                 "snapshotGeneration": 1,
                 "branchCount": 8,
@@ -1118,6 +1119,9 @@ mod tests {
                 "receiptCount": 4,
                 "snapshotCacheHit": true,
                 "responseCacheEnabled": false,
+                "operationCacheEnabled": true,
+                "preParseResponseCache": false,
+                "ipcFraming": "gapb-v1+ndjson",
             })),
             errors: Vec::new(),
             fetched_at: "12:00:00 UTC".to_owned(),
@@ -1184,7 +1188,7 @@ mod tests {
             for tab in TuiTab::ALL {
                 let st = TuiState::new(tab, sample_snapshot());
                 let out = render_snapshot_to_string(&st, w, h).expect("render frame");
-                assert!(out.contains("ColimaUI TUI (GAP v1.3.0)"));
+                assert!(out.contains("ColimaUI TUI (GAP v1.4.0)"));
                 if tab == TuiTab::Gap {
                     assert!(out.contains("303"));
                     assert!(out.contains("ML-DSA-65"));

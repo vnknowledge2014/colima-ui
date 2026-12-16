@@ -1,7 +1,8 @@
-//! HTTP + UDS + GraphProtocol client for `cui` CLI -> ColimaUI Desktop communication.
+//! HTTP + UDS (`GAPB v1`) + GraphProtocol client for `cui` CLI -> ColimaUI Desktop communication.
 //!
-//! Connects via local Unix domain socket (`~/.colima-ui/gap/hub.sock`) when active (`GAP v1.3.0`),
-//! or probes `~/.colima-ui/api_port` (`11420..=11429`) over HTTP with `POST /graphql` and `/graphql/stream`.
+//! Connects via local Unix domain socket (`~/.colima-ui/gap/hub.sock`) using zero-copy `GAPB` v1 binary
+//! Protobuf framing (`GAP v1.4.0`), or probes `~/.colima-ui/api_port` (`11420..=11429`) over HTTP
+//! with `POST /graphql` and `/graphql/stream`.
 //!
 //! Every `reqwest::Client` explicitly calls `.no_proxy()` so proxy environment variables
 //! never hijack localhost loopback calls.
@@ -228,38 +229,36 @@ impl DesktopClient {
         extensions: Option<&Value>,
         timeout: Duration,
     ) -> HttpOutcome {
-        let mut frame = serde_json::Map::new();
-        frame.insert("query".to_owned(), Value::String(query.to_owned()));
-        if let Some(v) = variables {
-            if !v.is_null() {
-                frame.insert("variables".to_owned(), v.clone());
-            }
-        }
-        if let Some(ext) = extensions {
-            if !ext.is_null() {
-                frame.insert("extensions".to_owned(), ext.clone());
-            }
-        }
-        if !self.token.is_empty() {
-            frame.insert(
-                "authorization".to_owned(),
-                Value::String(format!("Bearer {}", self.token)),
-            );
-        }
-
-        let json_line = match serde_json::to_string(&Value::Object(frame)) {
-            Ok(line) => line,
-            Err(err) => return HttpOutcome::ApiErr(format!("Invalid GraphQL payload: {err}")),
+        let vars_map = variables
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let ext_map = extensions
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let gql_req = gap_core::traits::GraphqlRequest {
+            query: Some(query.to_owned()),
+            operation_name: None,
+            variables: vars_map,
+            extensions: ext_map,
         };
+        let mut headers = Vec::new();
+        if !self.token.is_empty() {
+            headers.push(gap_proto::wire::GapWireHeader {
+                key: "authorization".to_owned(),
+                value: format!("Bearer {}", self.token),
+            });
+        }
 
-        let fut = async {
+        let fut = async move {
             let mut ipc = gap_server::local_ipc::LocalIpcClient::connect_unix(socket_path)
                 .await
                 .map_err(|e| format!("UDS connect failed: {e}"))?;
             let resp = ipc
-                .execute_raw_json(&json_line)
+                .execute_binary_with_headers(&gql_req, headers, None)
                 .await
-                .map_err(|e| format!("UDS execute failed: {e}"))?;
+                .map_err(|e| format!("GAPB UDS execute failed: {e}"))?;
             serde_json::to_value(resp).map_err(|e| format!("UDS decode failed: {e}"))
         };
 

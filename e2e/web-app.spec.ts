@@ -109,7 +109,7 @@ const METAGRAPH_PAYLOAD = {
 };
 
 const GAP_STATUS_PAYLOAD = {
-  protocolVersion: "1.3.0",
+  protocolVersion: "1.4.0",
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 1,
   branchSetHash: "bhash-e2e-123456",
@@ -126,6 +126,9 @@ const GAP_STATUS_PAYLOAD = {
   peerInbound: false,
   snapshotCacheHit: true,
   responseCacheEnabled: false,
+  operationCacheEnabled: true,
+  preParseResponseCache: false,
+  ipcFraming: "gapb-v1+ndjson",
   ipcSocketPath: "/tmp/colima-e2e-hub.sock",
   warnings: [],
   endpoints: {
@@ -174,7 +177,7 @@ async function installWebBackendRoutes(page: Page) {
         contentType: "application/json",
         body: JSON.stringify({
           ok: true,
-          protocol: "gap-v1.3.0",
+          protocol: "gap-v1.4.0",
           service: "colima-ui",
         }),
       });

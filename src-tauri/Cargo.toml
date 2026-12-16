@@ -44,14 +44,14 @@ tauri-plugin-http = "2.8.2"
 tauri-plugin-updater = "2"
 rand = "0.10"
 sha2 = "0.11.0"
-gap-core = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
-gap-sec = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
-gap-ql = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
-gap-agui = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
-gap-server = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534", default-features = false, features = ["embed-minimal", "embed-ipc", "s1"] }
-gap-ngc-sdk = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
-gap-proto = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534" }
-gap-transport = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "2b65265388c3abb5e35460b91ee9da2e22819534", default-features = false, features = ["embed-ipc"] }
+gap-core = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "78d355d590612dccceb53da16dc08cb5422a0328" }
+gap-sec = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "78d355d590612dccceb53da16dc08cb5422a0328" }
+gap-ql = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "78d355d590612dccceb53da16dc08cb5422a0328" }
+gap-agui = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "78d355d590612dccceb53da16dc08cb5422a0328" }
+gap-server = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "78d355d590612dccceb53da16dc08cb5422a0328", default-features = false, features = ["embed-minimal", "embed-ipc", "s1"] }
+gap-ngc-sdk = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "78d355d590612dccceb53da16dc08cb5422a0328" }
+gap-proto = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "78d355d590612dccceb53da16dc08cb5422a0328" }
+gap-transport = { git = "https://github.com/vnknowledge2014/GraphProtocol", rev = "78d355d590612dccceb53da16dc08cb5422a0328", default-features = false, features = ["embed-ipc"] }
 prost-types = "0.14"
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v7", "v4"] }

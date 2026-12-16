@@ -109,8 +109,8 @@
     },
     {
       id: "graphprotocol",
-      title: t("gap.section_title", { default: "GraphProtocol (GAP v1.3.0)" }),
-      keywords: ["graphprotocol", "gap", "mcp", "a2a", "ag-ui", "pqc", "ml-dsa-65", "uds", "hub.sock", "lan", "qr", "responsecache", "snapshotcache"],
+      title: t("gap.section_title", { default: "GraphProtocol (GAP v1.4.0)" }),
+      keywords: ["graphprotocol", "gap", "mcp", "a2a", "ag-ui", "pqc", "ml-dsa-65", "uds", "hub.sock", "lan", "qr", "responsecache", "snapshotcache", "operationcache", "gapb", "lmax"],
     },
     {
       id: "extensions",

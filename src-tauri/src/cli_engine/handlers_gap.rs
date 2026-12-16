@@ -1,4 +1,4 @@
-//! Native GraphProtocol (`GAP v1.3.0`) CLI handlers (`cui gap ...`).
+//! Native GraphProtocol (`GAP v1.4.0`) CLI handlers (`cui gap ...`).
 //!
 //! All operations execute exclusively through GraphQL (`/graphql`) when ColimaUI Desktop is
 //! running, or fall back to the embedded in-process `ColimaGapGateway`.
@@ -73,7 +73,7 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
         let proto = val
             .get("protocolVersion")
             .and_then(Value::as_str)
-            .unwrap_or("1.3.0");
+            .unwrap_or("1.4.0");
         let issuer = val
             .get("issuer")
             .and_then(Value::as_str)
@@ -132,8 +132,26 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
             .and_then(Value::as_u64)
             .unwrap_or(0);
 
+        let op_cache = if val.get("operationCacheEnabled").and_then(Value::as_bool) == Some(true) {
+            "on"
+        } else {
+            "off"
+        };
+        let pre_parse = if val.get("preParseResponseCache").and_then(Value::as_bool) == Some(true) {
+            "on"
+        } else {
+            "off"
+        };
+        let ipc_framing = val
+            .get("ipcFraming")
+            .and_then(Value::as_str)
+            .unwrap_or("gapb-v1+ndjson");
+
         println!("GraphProtocol (GAP v{proto}) — Issuer: {issuer}");
         println!("  Snapshot Gen : {gen} (SnapshotCache: {cache_state} | ResponseCache: {resp_cache})");
+        println!(
+            "  Fast-Path    : OperationCache={op_cache} | PreParseCache={pre_parse} | IPC={ipc_framing}"
+        );
         println!(
             "  Branches/Ops : {branches} branches, {ops} ops ({ro} read-only, {mut_cnt} mutating)"
         );
@@ -750,7 +768,7 @@ pub async fn handle_gap_modes(
             .pointer("/http_server/bound_endpoint")
             .and_then(Value::as_str)
             .unwrap_or("desktop-managed");
-        println!("GAP v1.3.0 Transport Modes ({active} controller doors active)");
+        println!("GAP v1.4.0 Transport Modes ({active} controller doors active)");
         println!("  local_ipc   : {ipc_ep}");
         println!("  offline_lan : {lan_ep}");
         println!("  http_server : {http_ep}");

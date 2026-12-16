@@ -1,11 +1,12 @@
-//! ColimaUI Native GraphProtocol (`GAP v1.3.0` / `M16`) Supergraph Gateway.
+//! ColimaUI Native GraphProtocol (`GAP v1.4.0` / `M17`) Supergraph Gateway.
 //!
-//! Powered directly by `gap_server::EmbeddedGatewayBuilder` with 7 in-process NGC branches
-//! (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`), multi-mode transport switching
-//! (`local_ipc` UDS, `offline_lan` PQC `lan+pqc://`, HTTP loopback), warm BLAKE3 `SnapshotCache`,
-//! opt-in Cedar-scoped `ResponseCache`, Dual-Mode A2A text agent, non-generative System-1 decision
-//! evaluation (`Query.gap.decide`), Cedar four-eyes authorization, and hybrid Ed25519 + ML-DSA-65
-//! W3C VC v2.0 execution receipts.
+//! Powered directly by `gap_server::EmbeddedGatewayBuilder` with 8 in-process NGC branches
+//! (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox`), LMAX Disruptor rings,
+//! Diamond Non-Blocking Audit Sequencer, Cedar-isolated `OperationCache`, pre-parse `ResponseCache`,
+//! multi-mode transport switching (`local_ipc` UDS with `GAPB` v1 + NDJSON, `offline_lan` PQC
+//! `lan+pqc://`, HTTP loopback), warm BLAKE3 `SnapshotCache`, Dual-Mode A2A text agent,
+//! non-generative System-1 decision evaluation (`Query.gap.decide`), Cedar four-eyes authorization,
+//! and hybrid Ed25519 + ML-DSA-65 W3C VC v2.0 execution receipts.
 
 pub mod a2a_agent;
 pub mod branches;
@@ -55,7 +56,7 @@ const GATEWAY_DEADLINE_SECS: u64 = 300;
 const GATEWAY_BUDGET_UNITS: u32 = 50_000;
 const DESKTOP_HUMAN_ID: &str = "colima-desktop-human";
 
-/// Canonical v1.3.0 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
+/// Canonical v1.4.0 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GapEndpointsSummary {
@@ -104,6 +105,9 @@ pub struct GapStatusSummary {
     pub peer_inbound: bool,
     pub snapshot_cache_hit: bool,
     pub response_cache_enabled: bool,
+    pub operation_cache_enabled: bool,
+    pub pre_parse_response_cache: bool,
+    pub ipc_framing: String,
     pub ipc_socket_path: Option<String>,
     pub transport_modes: TransportModesStatusSnapshot,
     pub warnings: Vec<String>,
@@ -156,7 +160,7 @@ pub struct GapExecuteResponse {
     pub extensions: Option<Value>,
 }
 
-/// ColimaUI's embedded `GraphProtocol v1.3.0` supergraph runtime.
+/// ColimaUI's embedded `GraphProtocol v1.4.0` supergraph runtime.
 pub struct ColimaGapGateway {
     gateway: EmbeddedGateway,
     pub receipts: Arc<GapReceiptStore>,
@@ -337,6 +341,16 @@ allow_anonymous = false
 [gateway]
 graphql_field_suggestions = false
 {cache_block}
+[gateway.fast_path]
+operation_cache_enabled = true
+operation_cache_max_entries = 4096
+pre_parse_response_cache = true
+
+[server.runtime]
+topology = "work_stealing"
+wait_strategy = "adaptive"
+tcp_nodelay = true
+
 [security]
 policy_dir = "policies"
 four_eyes_approval = true
@@ -407,7 +421,7 @@ impl ColimaGapGateway {
         .await
     }
 
-    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` configuration (`GAP v1.3.0`).
+    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` and LMAX fast-path configuration (`GAP v1.4.0`).
     pub async fn build_with_options_and_cache(
         base_dir: &Path,
         api_tokens: &[(&str, &str)],
@@ -505,7 +519,7 @@ impl ColimaGapGateway {
         let transport_modes = self.gateway.transport_controller().status();
 
         GapStatusSummary {
-            protocol_version: "1.3.0".to_owned(),
+            protocol_version: "1.4.0".to_owned(),
             issuer: self.receipts.issuer().to_owned(),
             snapshot_generation: snap.generation,
             branch_set_hash: hex_encode(&snap.branch_set_hash),
@@ -521,6 +535,9 @@ impl ColimaGapGateway {
             peer_inbound: self.peer_inbound,
             snapshot_cache_hit: snap_cache_hit,
             response_cache_enabled: self.response_cache_enabled,
+            operation_cache_enabled: true,
+            pre_parse_response_cache: self.response_cache_enabled,
+            ipc_framing: "gapb-v1+ndjson".to_owned(),
             ipc_socket_path: ipc_sock,
             transport_modes,
             warnings,
@@ -533,7 +550,7 @@ impl ColimaGapGateway {
         self.base_dir.join("hub.sock")
     }
 
-    /// Returns live status across all 3 `GraphProtocol v1.3.0` transport modes (`OPS-050`).
+    /// Returns live status across all 3 `GraphProtocol v1.4.0` transport modes (`OPS-050`).
     pub fn transport_modes_status(&self) -> TransportModesStatusSnapshot {
         self.gateway.transport_controller().status()
     }

@@ -1674,7 +1674,7 @@
     "stop_button": "停止"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.3.0)",
+    "section_title": "GraphProtocol (GAP v1.4.0)",
     "section_desc": "ローカル Colima ランタイム上で耐量子署名に対応した GraphQL、SSE サブスクリプション、MCP (2026-07-28)、AG-UI v1.0、デュアルモード A2A v1.0 ゲートウェイを提供します。",
     "open_explorer": "GAP エクスプローラーを開く",
     "open_mesh_tab": "Mesh & LAN",
@@ -1692,6 +1692,7 @@
     "snapshot_cache_warm": "SnapshotCache: ウォーム",
     "snapshot_cache_cold": "SnapshotCache: コールド",
     "local_ipc_badge": "UDS IPC 有効",
+    "fast_path_badge": "LMAX Fast-Path · GAPB v1",
     "controls_label": "トランスポートとキャッシュ設定",
     "toggle_local_ipc": "Local IPC (hub.sock)",
     "toggle_local_ipc_desc": "ローカル CLI・エージェント向けのゼロ HTTP Unix ドメインソケット",
@@ -1708,7 +1709,7 @@
     "copied_toast": "{label} をクリップボードにコピーしました",
     "modal": {
       "title": "GraphProtocol エクスプローラー",
-      "subtitle": "GAP v1.3.0 スーパーグラフプレイグラウンド、二重承認キュー、PQC レシート検証、エージェント設定",
+      "subtitle": "GAP v1.4.0 スーパーグラフプレイグラウンド、二重承認キュー、PQC レシート検証、エージェント設定",
       "close": "閉じる",
       "tabs_label": "GraphProtocol エクスプローラーのタブ",
       "tab_playground": "プレイグラウンド",
@@ -1810,8 +1811,8 @@
       "a2a_desc": "決定的 GAP-QL ({ gapql }) と自然言語 AI エージェント ({ text })、署名済み AgentCard / JWKS に対応。",
       "cli_title": "CLI レシートクエリ (cui gap query --receipt)",
       "cli_desc": "ターミナルから GAP クエリを実行し、ハイブリッド署名付きレシートを出力します。",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.3.0)",
-      "uds_ipc_desc": "cui CLI およびローカルプロセス向けの Unix ドメインソケット経由 NDJSON。"
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.4.0)",
+      "uds_ipc_desc": "cui CLI およびローカルプロセス向けの Unix ドメインソケット経由ゼロコピー GAPB v1 バイナリ & NDJSON。"
     },
     "mesh": {
       "title": "トランスポートモード & PQC メッシュ",

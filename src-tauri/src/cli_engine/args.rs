@@ -270,12 +270,12 @@ pub enum Commands {
 
     /// Start the native Model Context Protocol (MCP) server over stdio
     Mcp {
-        /// Serve the progressive-discovery GraphProtocol (`GAP v1.3.0`) 5-meta-tool MCP gateway
+        /// Serve the progressive-discovery GraphProtocol (`GAP v1.4.0`) 5-meta-tool MCP gateway
         #[arg(long)]
         gap: bool,
     },
 
-    /// Native GraphProtocol (`GAP v1.3.0`) supergraph, PQC receipts & four-eyes approval CLI
+    /// Native GraphProtocol (`GAP v1.4.0`) supergraph, PQC receipts & four-eyes approval CLI
     Gap {
         #[command(subcommand)]
         action: GapCommand,
@@ -1505,7 +1505,7 @@ pub enum SystemCommand {
 }
 
 // ============================================================================
-// GraphProtocol (`GAP v1.3.0`)
+// GraphProtocol (`GAP v1.4.0`)
 // ============================================================================
 
 #[derive(Debug, Subcommand)]
@@ -1556,7 +1556,7 @@ pub enum GapCommand {
         limit: usize,
     },
 
-    /// Inspect or hot-toggle GAP v1.3.0 transport modes (local_ipc UDS and offline_lan PQC)
+    /// Inspect or hot-toggle GAP v1.4.0 transport modes (local_ipc UDS and offline_lan PQC)
     Modes {
         /// Toggle local Unix socket IPC (`on` or `off`)
         #[arg(long)]

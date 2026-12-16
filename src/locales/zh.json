@@ -1674,7 +1674,7 @@
     "stop_button": "停止"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.3.0)",
+    "section_title": "GraphProtocol (GAP v1.4.0)",
     "section_desc": "基于本地 Colima 运行时的后量子验证 GraphQL、SSE 订阅、MCP (2026-07-28)、AG-UI v1.0 与双模 A2A v1.0 网关。",
     "open_explorer": "打开 GAP 浏览器",
     "open_mesh_tab": "Mesh 与 LAN",
@@ -1692,6 +1692,7 @@
     "snapshot_cache_warm": "SnapshotCache: 已预热",
     "snapshot_cache_cold": "SnapshotCache: 冷启动",
     "local_ipc_badge": "UDS IPC 已启用",
+    "fast_path_badge": "LMAX Fast-Path · GAPB v1",
     "controls_label": "传输与缓存控制",
     "toggle_local_ipc": "Local IPC (hub.sock)",
     "toggle_local_ipc_desc": "面向本地 CLI 与代理工作流的零 HTTP Unix 域套接字",
@@ -1708,7 +1709,7 @@
     "copied_toast": "已复制 {label} 到剪贴板",
     "modal": {
       "title": "GraphProtocol 浏览器",
-      "subtitle": "GAP v1.3.0 超级图演练场、四眼审批队列、PQC 回执验证器与代理配置",
+      "subtitle": "GAP v1.4.0 超级图演练场、四眼审批队列、PQC 回执验证器与代理配置",
       "close": "关闭",
       "tabs_label": "GraphProtocol 浏览器标签页",
       "tab_playground": "演练场",
@@ -1810,8 +1811,8 @@
       "a2a_desc": "支持确定性 GAP-QL ({ gapql }) 与自然语言 AI 代理任务 ({ text })，附带已签名 AgentCard 与 JWKS。",
       "cli_title": "CLI 回执查询 (cui gap query --receipt)",
       "cli_desc": "从终端执行 GAP 查询并输出混合签名回执。",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.3.0)",
-      "uds_ipc_desc": "通过 Unix 域套接字运行 cui CLI 与本地进程的长度前缀 NDJSON。"
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.4.0)",
+      "uds_ipc_desc": "通过 Unix 域套接字面向 cui CLI 与本地进程的零拷贝 GAPB v1 二进制及 NDJSON。"
     },
     "mesh": {
       "title": "传输模式与 PQC 网格",

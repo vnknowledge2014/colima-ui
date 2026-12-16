@@ -156,7 +156,7 @@
 </script>
 
 <SettingsSection
-  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.3.0)" })}
+  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.4.0)" })}
   icon="Network"
   description={t("gap.section_desc", {
     default:
@@ -191,6 +191,12 @@
             <span class="badge gap-badge-ipc">
               <Icon name="Terminal" size={12} />
               {t("gap.local_ipc_badge", { default: "UDS IPC Active" })}
+            </span>
+          {/if}
+          {#if status.operationCacheEnabled}
+            <span class="badge gap-badge-cache">
+              <Icon name="Bolt" size={12} />
+              {t("gap.fast_path_badge", { default: "LMAX Fast-Path · GAPB v1" })}
             </span>
           {/if}
         {/if}

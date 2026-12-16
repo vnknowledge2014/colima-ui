@@ -1674,7 +1674,7 @@
     "stop_button": "Dừng"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.3.0)",
+    "section_title": "GraphProtocol (GAP v1.4.0)",
     "section_desc": "Cổng GraphQL, SSE Subscriptions, MCP (2026-07-28), AG-UI v1.0 và A2A v1.0 hai chế độ xác thực hậu lượng tử trên runtime Colima cục bộ.",
     "open_explorer": "Mở GAP Explorer",
     "open_mesh_tab": "Mesh & LAN",
@@ -1692,6 +1692,7 @@
     "snapshot_cache_warm": "SnapshotCache: Sẵn sàng",
     "snapshot_cache_cold": "SnapshotCache: Lạnh",
     "local_ipc_badge": "UDS IPC Hoạt động",
+    "fast_path_badge": "LMAX Fast-Path · GAPB v1",
     "controls_label": "Điều khiển Transport & Bộ đệm",
     "toggle_local_ipc": "Local IPC (hub.sock)",
     "toggle_local_ipc_desc": "Unix domain socket tốc độ cao không qua HTTP cho CLI & agent cục bộ",
@@ -1708,7 +1709,7 @@
     "copied_toast": "Đã sao chép {label} vào bảng tạm",
     "modal": {
       "title": "Trình khám phá GraphProtocol",
-      "subtitle": "Sân chơi Supergraph GAP v1.3.0, Phê duyệt Bốn mắt, Trình xác minh Biên nhận PQC & Cấu hình Agent",
+      "subtitle": "Sân chơi Supergraph GAP v1.4.0, Phê duyệt Bốn mắt, Trình xác minh Biên nhận PQC & Cấu hình Agent",
       "close": "Đóng",
       "tabs_label": "Các mục của Trình khám phá GraphProtocol",
       "tab_playground": "Thử nghiệm",
@@ -1810,8 +1811,8 @@
       "a2a_desc": "Hỗ trợ GAP-QL tất định ({ gapql }) và tác vụ AI Agent ngôn ngữ tự nhiên ({ text }), kèm AgentCard & JWKS có chữ ký.",
       "cli_title": "Truy vấn Biên nhận CLI (cui gap query --receipt)",
       "cli_desc": "Chạy truy vấn GAP từ dòng lệnh và xuất biên nhận chữ ký lai.",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.3.0)",
-      "uds_ipc_desc": "NDJSON có độ dài tiền tố qua Unix domain socket dùng bởi CLI cui và tiến trình cục bộ."
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.4.0)",
+      "uds_ipc_desc": "GAPB v1 nhị phân zero-copy & NDJSON qua Unix domain socket dùng bởi CLI cui và tiến trình cục bộ."
     },
     "mesh": {
       "title": "Chế độ Transport & Mạng lưới PQC",

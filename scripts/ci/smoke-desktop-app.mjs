@@ -3,7 +3,7 @@
  * Live Desktop App & CLI Smoke Suite (`npm run test:e2e:app`).
  *
  * Verifies the running ColimaUI desktop app HTTP/GAP gateway (`127.0.0.1:11420..11429`),
- * loop-back Ollama model discovery, GraphQL v1.3.0 receipts & MetaGraph, protobuf integer
+ * loop-back Ollama model discovery, GraphQL v1.4.0 receipts & MetaGraph, protobuf integer
  * deserialization on `startInstance`, and the installed `cui` binary.
  */
 
@@ -75,8 +75,8 @@ async function main() {
   const { base, health } = await resolveLiveBase();
   assert(health.ok === true, `/api/health ok flag (${JSON.stringify(health)})`);
   assert(
-    health.protocol === "gap-v1.3.0",
-    `/api/health protocol expected gap-v1.3.0, got ${health.protocol}`,
+    health.protocol === "gap-v1.4.0",
+    `/api/health protocol expected gap-v1.4.0, got ${health.protocol}`,
   );
   console.log(`✅ /api/health (${base}): ${JSON.stringify(health)}`);
 
@@ -120,8 +120,16 @@ async function main() {
   });
   assert(st.status === 200, `gapStatus HTTP ${st.status}`);
   assert(
-    st.body?.data?.gapStatus?.data?.protocolVersion === "1.3.0",
+    st.body?.data?.gapStatus?.data?.protocolVersion === "1.4.0",
     `gapStatus protocolVersion mismatch: ${JSON.stringify(st.body)}`,
+  );
+  assert(
+    st.body?.data?.gapStatus?.data?.operationCacheEnabled === true,
+    `gapStatus expected operationCacheEnabled === true: ${JSON.stringify(st.body)}`,
+  );
+  assert(
+    st.body?.data?.gapStatus?.data?.ipcFraming === "gapb-v1+ndjson",
+    `gapStatus expected ipcFraming === "gapb-v1+ndjson": ${JSON.stringify(st.body)}`,
   );
   assert(
     typeof st.body?.extensions?.gap?.cost?.actual === "number",
@@ -133,7 +141,7 @@ async function main() {
     Boolean(receiptExt && (receiptExt.id || receiptExt.receiptId)),
     `missing execution receipt extension: ${JSON.stringify(st.body?.extensions)}`,
   );
-  console.log("✅ gapStatus + v1.3.0 cost extension + W3C VC receipt OK");
+  console.log("✅ gapStatus + v1.4.0 fast-path + cost extension + W3C VC receipt OK");
 
   // Protobuf int normalization on startInstance
   const startTest = await postGraphql(base, token, {

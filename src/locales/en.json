@@ -1674,7 +1674,7 @@
     "stop_button": "Stop"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.3.0)",
+    "section_title": "GraphProtocol (GAP v1.4.0)",
     "section_desc": "Post-quantum verified GraphQL, SSE Subscriptions, MCP (2026-07-28), AG-UI v1.0, and Dual-Mode A2A v1.0 gateway over your local Colima runtime.",
     "open_explorer": "Open GAP Explorer",
     "open_mesh_tab": "Mesh & LAN",
@@ -1692,6 +1692,7 @@
     "snapshot_cache_warm": "SnapshotCache: Warm",
     "snapshot_cache_cold": "SnapshotCache: Cold",
     "local_ipc_badge": "UDS IPC Active",
+    "fast_path_badge": "LMAX Fast-Path · GAPB v1",
     "controls_label": "Transport & Caching Controls",
     "toggle_local_ipc": "Local IPC (hub.sock)",
     "toggle_local_ipc_desc": "Fast zero-HTTP Unix domain socket for local CLI & agent workflows",
@@ -1708,7 +1709,7 @@
     "copied_toast": "Copied {label} to clipboard",
     "modal": {
       "title": "GraphProtocol Explorer",
-      "subtitle": "GAP v1.3.0 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
+      "subtitle": "GAP v1.4.0 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
       "close": "Close",
       "tabs_label": "GraphProtocol Explorer sections",
       "tab_playground": "Playground",
@@ -1810,8 +1811,8 @@
       "a2a_desc": "Accepts deterministic GAP-QL ({ gapql }) and natural-language AI agent goals ({ text }), plus signed AgentCard & JWKS.",
       "cli_title": "CLI Receipt Query (cui gap query --receipt)",
       "cli_desc": "Run a single GAP query from the terminal and output its signed hybrid receipt.",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.3.0)",
-      "uds_ipc_desc": "Length-prefixed NDJSON over Unix domain socket via cui CLI and local processes."
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.4.0)",
+      "uds_ipc_desc": "Zero-copy GAPB v1 binary & NDJSON over Unix domain socket via cui CLI and local processes."
     },
     "mesh": {
       "title": "Transport Modes & PQC Mesh",

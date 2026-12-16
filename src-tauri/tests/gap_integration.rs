@@ -1,4 +1,4 @@
-//! Integration tests for native `GraphProtocol v1.3.0` (`gap_server::EmbeddedGateway` v2)
+//! Integration tests for native `GraphProtocol v1.4.0` (`gap_server::EmbeddedGateway` v2)
 //! wired into `ColimaGapGateway` and `api_server::build_router_with_gateway`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -119,7 +119,9 @@ async fn supergraph_composes_all_8_branches_with_zero_warnings() {
     );
 
     let summary = gw.status_summary();
-    assert_eq!(summary.protocol_version, "1.3.0");
+    assert_eq!(summary.protocol_version, "1.4.0");
+    assert!(summary.operation_cache_enabled);
+    assert_eq!(summary.ipc_framing, "gapb-v1+ndjson");
     assert_eq!(summary.branch_count, 8, "expected 8 NGC branches: {summary:?}");
     assert!(
         summary.operation_count >= 280,
@@ -200,7 +202,7 @@ async fn http_auth_matrix_and_legacy_cutover_404() {
     assert_eq!(health_status, StatusCode::OK);
     let health_json: Value = serde_json::from_slice(&health_raw).expect("health json");
     assert_eq!(health_json["ok"], true);
-    assert_eq!(health_json["protocol"], "gap-v1.3.0");
+    assert_eq!(health_json["protocol"], "gap-v1.4.0");
 
     let (jwks_status, _, jwks_raw) =
         send_http(&app, Method::GET, "/.well-known/gap-jwks.json", None, &[], None).await;
@@ -1009,11 +1011,57 @@ async fn local_ipc_uds_roundtrip_and_teardown() {
     let data = resp.data.expect("UDS data payload");
     assert_eq!(data["gapStatus"]["ok"], true);
     assert_eq!(
-        data["gapStatus"]["data"]["protocolVersion"], "1.3.0",
+        data["gapStatus"]["data"]["protocolVersion"], "1.4.0",
         "unexpected UDS gapStatus: {data}"
     );
 
+    // 2. Verify GAPB v1 binary Protobuf framing + pipelined requests (`GAP v1.4.0`)
+    // on a dedicated persistent GAPB connection (protocol is auto-detected per connection
+    // on the initial 4-byte `b"GAPB"` header).
     drop(client);
+    let mut bin_client = gap_server::local_ipc::LocalIpcClient::connect_unix(&sock)
+        .await
+        .expect("connect dedicated GAPB LocalIpcClient over Unix socket");
+    let mut bin_headers = vec![gap_server::proto_wire::GapWireHeader {
+        key: "authorization".to_owned(),
+        value: "Bearer agent-tok".to_owned(),
+    }];
+    let bin_req = gap_core::traits::GraphqlRequest {
+        query: Some("query { gapStatus { ok data } }".to_owned()),
+        operation_name: None,
+        variables: serde_json::Map::new(),
+        extensions: serde_json::Map::new(),
+    };
+    let bin_resp = bin_client
+        .execute_binary_with_headers(&bin_req, bin_headers.clone(), None)
+        .await
+        .expect("execute GAPB v1 binary request over UDS IPC");
+    assert!(bin_resp.errors.is_empty(), "GAPB errors: {:?}", bin_resp.errors);
+    assert_eq!(
+        bin_resp.data.as_ref().unwrap()["gapStatus"]["data"]["ipcFraming"],
+        "gapb-v1+ndjson"
+    );
+
+    let pipe_reqs = vec![
+        (
+            gap_core::traits::GraphqlRequest {
+                query: Some("query { __metaGraph { generation } }".to_owned()),
+                operation_name: None,
+                variables: serde_json::Map::new(),
+                extensions: serde_json::Map::new(),
+            },
+            bin_headers.clone(),
+        ),
+        (bin_req, std::mem::take(&mut bin_headers)),
+    ];
+    let pipe_resps = bin_client
+        .execute_binary_pipelined(pipe_reqs)
+        .await
+        .expect("execute pipelined GAPB requests over UDS IPC");
+    assert_eq!(pipe_resps.len(), 2);
+    assert!(pipe_resps.iter().all(|r| r.errors.is_empty()));
+
+    drop(bin_client);
     let disabled_modes = gw
         .enable_local_ipc(false, None)
         .await
@@ -1100,7 +1148,11 @@ async fn response_cache_http_hit_and_mutation_invalidation() {
     let gw = build_gateway_for_test_with_cache(&dir.0, &[("agent", "agent-tok")], false, true)
         .await
         .expect("build gateway with ResponseCache enabled");
-    assert!(gw.status_summary().response_cache_enabled);
+    let summary = gw.status_summary();
+    assert!(summary.response_cache_enabled);
+    assert!(summary.operation_cache_enabled);
+    assert!(summary.pre_parse_response_cache);
+    assert_eq!(summary.ipc_framing, "gapb-v1+ndjson");
 
     let app = build_router_with_gateway(Arc::clone(&gw)).await;
     let query_payload = json!({ "query": "query { gapStatus { ok data } }" });
@@ -1196,7 +1248,7 @@ async fn lan_qr_pairing_lifecycle_t2_promote_t1_and_revoke() {
     let promoted = gw_b.lan_promote_peer(&peer_id).expect("promote peer to T1");
     assert_eq!(promoted["trustTier"], "T1", "{promoted}");
 
-    // Verify GraphQL `system` branch v1.3.0 ops work end-to-end.
+    // Verify GraphQL `system` branch v1.4.0 ops work end-to-end.
     for (op, q) in [
         ("gapTransportStatus", "query { gapTransportStatus { ok data } }"),
         ("gapLanIdentity", "query { gapLanIdentity { ok data } }"),
@@ -1904,7 +1956,7 @@ async fn declarative_extensions_and_interactive_labs_over_graphql() {
     assert_eq!(st_run, StatusCode::OK);
     let run_res = &body_run["data"]["extensionRunAction"]["data"];
     assert_eq!(run_res["ok"], true, "extensionRunAction failed: {body_run}");
-    assert_eq!(run_res["data"]["protocolVersion"], "1.3.0");
+    assert_eq!(run_res["data"]["protocolVersion"], "1.4.0");
     assert_eq!(
         run_res["data"]["operationCount"]
             .as_u64()

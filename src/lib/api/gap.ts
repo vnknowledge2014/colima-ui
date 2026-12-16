@@ -22,7 +22,7 @@ export type {
   GapExecuteResponse,
 } from "./gapClient";
 
-/** Discovery endpoints exposed by the native `GraphProtocol v1.3.0` gateway. */
+/** Discovery endpoints exposed by the native `GraphProtocol v1.4.0` gateway. */
 export interface GapEndpoints {
   graphql: string;
   graphqlStream: string;
@@ -34,7 +34,7 @@ export interface GapEndpoints {
   jwks: string;
 }
 
-/** Single GAP v1.3.0 transport door status (`local_ipc`, `offline_lan`, `http_server`). */
+/** Single GAP v1.4.0 transport door status (`local_ipc`, `offline_lan`, `http_server`). */
 export interface GapTransportModeStatus {
   mode: string;
   enabled: boolean;
@@ -112,6 +112,9 @@ export interface GapStatusSummary {
   peerInbound: boolean;
   snapshotCacheHit?: boolean;
   responseCacheEnabled?: boolean;
+  operationCacheEnabled?: boolean;
+  preParseResponseCache?: boolean;
+  ipcFraming?: string;
   ipcSocketPath?: string | null;
   transportModes?: GapTransportModesStatus;
   warnings: string[];
@@ -399,12 +402,12 @@ function normalizeTransportModes(
   };
 }
 
-/** Native GraphProtocol (`GAP v1.3.0`) client spanning Tauri IPC (`gap_execute`/`gap_decide`) and `/graphql`. */
+/** Native GraphProtocol (`GAP v1.4.0`) client spanning Tauri IPC (`gap_execute`/`gap_decide`) and `/graphql`. */
 export const gapApi = {
   getStatus: async (): Promise<GapStatusSummary> => {
     const raw = await gapOp<Partial<GapStatusSummary>>("query", "gapStatus");
     return {
-      protocolVersion: raw?.protocolVersion ?? "1.3.0",
+      protocolVersion: raw?.protocolVersion ?? "1.4.0",
       issuer: raw?.issuer ?? "",
       snapshotGeneration: raw?.snapshotGeneration ?? 0,
       branchSetHash: raw?.branchSetHash ?? "",
@@ -421,6 +424,9 @@ export const gapApi = {
       peerInbound: raw?.peerInbound ?? false,
       snapshotCacheHit: Boolean(raw?.snapshotCacheHit),
       responseCacheEnabled: Boolean(raw?.responseCacheEnabled),
+      operationCacheEnabled: Boolean(raw?.operationCacheEnabled),
+      preParseResponseCache: Boolean(raw?.preParseResponseCache),
+      ipcFraming: raw?.ipcFraming ?? "gapb-v1+ndjson",
       ipcSocketPath: raw?.ipcSocketPath ?? null,
       transportModes: normalizeTransportModes(raw?.transportModes),
       warnings: Array.isArray(raw?.warnings) ? raw.warnings : [],

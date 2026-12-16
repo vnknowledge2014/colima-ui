@@ -97,7 +97,7 @@ import type {
 } from "../../lib/api/gap";
 
 const SAMPLE_STATUS: GapStatusSummary = {
-  protocolVersion: "1.3.0",
+  protocolVersion: "1.4.0",
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 3,
   branchSetHash: "bhash-0123456789abcd",
@@ -114,6 +114,9 @@ const SAMPLE_STATUS: GapStatusSummary = {
   peerInbound: false,
   snapshotCacheHit: true,
   responseCacheEnabled: false,
+  operationCacheEnabled: true,
+  preParseResponseCache: false,
+  ipcFraming: "gapb-v1+ndjson",
   ipcSocketPath: "/tmp/colima-hub.sock",
   transportModes: {
     local_ipc: {
@@ -572,7 +575,7 @@ describe("GapExplorerModal", () => {
     );
   });
 
-  it("displays real branch count (not groupCount) and supports GAP v1.3.0 cost & executionReceipt", async () => {
+  it("displays real branch count (not groupCount) and supports GAP v1.4.0 cost & executionReceipt", async () => {
     mockGetMetaGraph.mockResolvedValue({
       ...SAMPLE_METAGRAPH,
       groupCount: 255, // Legacy server field; must not be shown as branch count

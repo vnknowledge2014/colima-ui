@@ -295,7 +295,7 @@ pub fn builtin_extensions() -> Vec<ExtensionManifest> {
             id: "gap-audit-pack".to_owned(),
             name: "GraphProtocol Audit Pack".to_owned(),
             version: "1.0.0".to_owned(),
-            description: "Inspect GAP v1.3.0 supergraph health, PQC receipts, transports, and four-eyes approvals.".to_owned(),
+            description: "Inspect GAP v1.4.0 supergraph health, PQC receipts, transports, and four-eyes approvals.".to_owned(),
             author: "ColimaUI".to_owned(),
             category: "security".to_owned(),
             actions: vec![

@@ -24,7 +24,7 @@ import { uiState } from "../../store.svelte";
 const LABS_FIXTURE = [
   {
     id: "lab-gap-pqc",
-    title: "GraphProtocol v1.3.0 & PQC Receipt Verification",
+    title: "GraphProtocol v1.4.0 & PQC Receipt Verification",
     summary: "Inspect 8-branch GAP supergraph and PQC keys.",
     difficulty: "advanced",
     estimatedMinutes: 10,
@@ -56,8 +56,8 @@ describe("InteractiveLabsPanel", () => {
       labId: "lab-gap-pqc",
       stepId: "check-gap-supergraph",
       passed: true,
-      message: "Embedded 8-branch GAP v1.3.0 supergraph healthy.",
-      observedSummary: "protocol=1.3.0, branches=8, ops=303",
+      message: "Embedded 8-branch GAP v1.4.0 supergraph healthy.",
+      observedSummary: "protocol=1.4.0, branches=8, ops=303",
       verifiedAt: "2026-12-14T00:00:00Z",
     });
     mockLabsApi.reset.mockResolvedValue(JSON.parse(JSON.stringify(LABS_FIXTURE)));
@@ -68,7 +68,7 @@ describe("InteractiveLabsPanel", () => {
 
     expect(
       await screen.findByRole("heading", {
-        name: "GraphProtocol v1.3.0 & PQC Receipt Verification",
+        name: "GraphProtocol v1.4.0 & PQC Receipt Verification",
       }),
     ).toBeTruthy();
 
@@ -78,7 +78,7 @@ describe("InteractiveLabsPanel", () => {
       "check-gap-supergraph",
     );
     expect(await screen.findByText("PASSED")).toBeTruthy();
-    expect(screen.getByText(/protocol=1\.3\.0, branches=8, ops=303/)).toBeTruthy();
+    expect(screen.getByText(/protocol=1\.4\.0, branches=8, ops=303/)).toBeTruthy();
 
     await fireEvent.click(screen.getByRole("button", { name: "Open Page" }));
     expect(uiState.currentPage).toBe("settings");

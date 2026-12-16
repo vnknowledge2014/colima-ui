@@ -20,7 +20,7 @@ describe("gapApi", () => {
 
   it("calls system.gapStatus via gapOp and normalizes endpoints", async () => {
     const status = {
-      protocolVersion: "1.3.0",
+      protocolVersion: "1.4.0",
       issuer: "did:web:localhost:colima-ui",
       snapshotGeneration: 2,
       branchSetHash: "hash-branches-2",
@@ -37,6 +37,9 @@ describe("gapApi", () => {
       peerInbound: false,
       snapshotCacheHit: true,
       responseCacheEnabled: true,
+      operationCacheEnabled: true,
+      preParseResponseCache: true,
+      ipcFraming: "gapb-v1+ndjson",
       ipcSocketPath: "/Users/test/.colima-ui/gap/hub.sock",
       warnings: [],
       endpoints: {
@@ -55,9 +58,12 @@ describe("gapApi", () => {
     const res = await gapApi.getStatus();
 
     expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapStatus");
-    expect(res.protocolVersion).toBe("1.3.0");
+    expect(res.protocolVersion).toBe("1.4.0");
     expect(res.snapshotCacheHit).toBe(true);
     expect(res.responseCacheEnabled).toBe(true);
+    expect(res.operationCacheEnabled).toBe(true);
+    expect(res.preParseResponseCache).toBe(true);
+    expect(res.ipcFraming).toBe("gapb-v1+ndjson");
     expect(res.ipcSocketPath).toBe("/Users/test/.colima-ui/gap/hub.sock");
     expect(res.transportModes?.local_ipc.mode).toBe("local_ipc");
     expect(res.branchCount).toBe(8);
@@ -257,7 +263,7 @@ describe("gapApi", () => {
     expect(builtinExplain.operations).toEqual(["__metaGraph"]);
   });
 
-  it("supports v1.3.0 transport mode toggles, caching settings, and LAN QR pairing ops", async () => {
+  it("supports v1.4.0 transport mode toggles, caching settings, and LAN QR pairing ops", async () => {
     vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
       local_ipc: { mode: "local_ipc", enabled: true, bound_endpoint: "unix:///tmp/hub.sock", auxiliary_endpoint: null, active_connections: 0 },
       offline_lan: { mode: "offline_lan", enabled: false, bound_endpoint: null, auxiliary_endpoint: null, active_connections: 0 },

@@ -367,11 +367,11 @@
     {
       id: "uds-ipc",
       title: t("gap.clients.uds_ipc_title", {
-        default: "Local UDS IPC (hub.sock · GAP v1.3.0)",
+        default: "Local UDS IPC (hub.sock · GAP v1.4.0)",
       }),
       desc: t("gap.clients.uds_ipc_desc", {
         default:
-          "Length-prefixed NDJSON over Unix domain socket via cui CLI and local processes.",
+          "Zero-copy GAPB v1 binary & NDJSON over Unix domain socket via cui CLI and local processes.",
       }),
       snippet: [
         `# Socket: ${status?.ipcSocketPath ?? "~/.colima-ui/gap/hub.sock"}`,
@@ -946,7 +946,7 @@
               {t("gap.modal.title", { default: "GraphProtocol Explorer" })}
             </h2>
             <span class="badge gap-badge-blue">
-              GAP v{status?.protocolVersion ?? "1.3.0"}
+              GAP v{status?.protocolVersion ?? "1.4.0"}
             </span>
             {#if status}
               <span class="badge gap-badge-purple">
@@ -957,7 +957,7 @@
           <p class="gap-modal-subtitle">
             {t("gap.modal.subtitle", {
               default:
-                "GAP v1.3.0 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
+                "GAP v1.4.0 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
             })}
           </p>
         </div>
@@ -2611,7 +2611,7 @@
 
   .gap-receipts-split {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: 12px;
   }
 
@@ -2729,5 +2729,11 @@
 
   .gap-mesh-input {
     max-width: 220px;
+  }
+
+  @media (max-width: 720px) {
+    .gap-verify-grid {
+      grid-template-columns: 1fr;
+    }
   }
 </style>
