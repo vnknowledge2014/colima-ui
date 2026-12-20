@@ -1,4 +1,4 @@
-//! Integration tests for native `GraphProtocol v1.5.0` (`gap_server::EmbeddedGateway` v2)
+//! Integration tests for native `GraphProtocol v1.5.1` (`gap_server::EmbeddedGateway` v2)
 //! wired into `ColimaGapGateway` and `api_server::build_router_with_gateway`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -119,7 +119,7 @@ async fn supergraph_composes_all_8_branches_with_zero_warnings() {
     );
 
     let summary = gw.status_summary();
-    assert_eq!(summary.protocol_version, "1.5.0");
+    assert_eq!(summary.protocol_version, "1.5.1");
     assert!(summary.operation_cache_enabled);
     assert!(summary.micro_batch_enabled);
     assert_eq!(summary.ipc_framing, "gapb-v1+ndjson");
@@ -203,7 +203,7 @@ async fn http_auth_matrix_and_legacy_cutover_404() {
     assert_eq!(health_status, StatusCode::OK);
     let health_json: Value = serde_json::from_slice(&health_raw).expect("health json");
     assert_eq!(health_json["ok"], true);
-    assert_eq!(health_json["protocol"], "gap-v1.5.0");
+    assert_eq!(health_json["protocol"], "gap-v1.5.1");
 
     let (jwks_status, _, jwks_raw) =
         send_http(&app, Method::GET, "/.well-known/gap-jwks.json", None, &[], None).await;
@@ -1090,11 +1090,11 @@ async fn local_ipc_uds_roundtrip_and_teardown() {
     let data = resp.data.expect("UDS data payload");
     assert_eq!(data["gapStatus"]["ok"], true);
     assert_eq!(
-        data["gapStatus"]["data"]["protocolVersion"], "1.5.0",
+        data["gapStatus"]["data"]["protocolVersion"], "1.5.1",
         "unexpected UDS gapStatus: {data}"
     );
 
-    // 2. Verify GAPB v1 binary Protobuf framing + pipelined requests (`GAP v1.5.0`)
+    // 2. Verify GAPB v1 binary Protobuf framing + pipelined requests (`GAP v1.5.1`)
     // on a dedicated persistent GAPB connection (protocol is auto-detected per connection
     // on the initial 4-byte `b"GAPB"` header).
     drop(client);
@@ -2035,7 +2035,7 @@ async fn declarative_extensions_and_interactive_labs_over_graphql() {
     assert_eq!(st_run, StatusCode::OK);
     let run_res = &body_run["data"]["extensionRunAction"]["data"];
     assert_eq!(run_res["ok"], true, "extensionRunAction failed: {body_run}");
-    assert_eq!(run_res["data"]["protocolVersion"], "1.5.0");
+    assert_eq!(run_res["data"]["protocolVersion"], "1.5.1");
     assert_eq!(
         run_res["data"]["operationCount"]
             .as_u64()

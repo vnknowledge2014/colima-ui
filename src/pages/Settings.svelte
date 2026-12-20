@@ -117,7 +117,7 @@
     },
     {
       id: "graphprotocol",
-      title: t("gap.section_title", { default: "GraphProtocol (GAP v1.5.0)" }),
+      title: t("gap.section_title", { default: "GraphProtocol (GAP v1.5.1)" }),
       keywords: ["graphprotocol", "gap", "mcp", "a2a", "ag-ui", "pqc", "ml-dsa-65", "uds", "hub.sock", "lan", "qr", "responsecache", "snapshotcache", "operationcache", "gapb", "lmax", "cua", "browser", "computer", "webmcp", "axtree", "kill switch", "router", "system-1"],
     },
     {
@@ -447,7 +447,7 @@
       <span class="badge" style="background: color-mix(in srgb, var(--accent-purple) 12%, transparent); color: var(--accent-purple);">Tauri v2</span>
       <span class="badge" style="background: color-mix(in srgb, #ff3e00 12%, transparent); color: #ff3e00;">Svelte 5</span>
       <span class="badge" style="background: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--accent-green);">Rust</span>
-      <span class="badge" style="background: color-mix(in srgb, var(--accent-purple) 12%, transparent); color: var(--accent-purple);">GAP v1.5.0</span>
+      <span class="badge" style="background: color-mix(in srgb, var(--accent-purple) 12%, transparent); color: var(--accent-purple);">GAP v1.5.1</span>
     </div>
   </SettingsSection>
   </div>

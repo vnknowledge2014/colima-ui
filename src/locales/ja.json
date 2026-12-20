@@ -1687,7 +1687,7 @@
     "stop_button": "停止"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.5.0)",
+    "section_title": "GraphProtocol (GAP v1.5.1)",
     "section_desc": "耐量子署名に対応した GraphQL、ライブ SSE サブスクリプション、MCP (2026-07-28)、AG-UI v1.0、デュアルモード A2A v1.0、System-1 Router v2、およびオプトイン Computer-Use ゲートウェイ。",
     "open_explorer": "GAP エクスプローラーを開く",
     "open_mesh_tab": "Mesh & LAN",
@@ -1731,7 +1731,7 @@
     "copied_toast": "{label} をクリップボードにコピーしました",
     "modal": {
       "title": "GraphProtocol エクスプローラー",
-      "subtitle": "GAP v1.5.0 プレイグラウンド、Computer-Use (CUA)、二重承認キュー、PQC レシート検証、エージェント設定",
+      "subtitle": "GAP v1.5.1 プレイグラウンド、Computer-Use (CUA)、二重承認キュー、PQC レシート検証、エージェント設定",
       "close": "閉じる",
       "tabs_label": "GraphProtocol エクスプローラーのタブ",
       "tab_playground": "プレイグラウンド",
@@ -1842,11 +1842,11 @@
       "a2a_desc": "決定的 GAP-QL ({ gapql }) と自然言語 AI エージェント ({ text })、署名済み AgentCard / JWKS に対応。",
       "cli_title": "CLI レシートクエリ (cui gap query --receipt)",
       "cli_desc": "ターミナルから GAP クエリを実行し、ハイブリッド署名付きレシートを出力します。",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.0)",
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.1)",
       "uds_ipc_desc": "cui CLI およびローカルプロセス向けの Unix ドメインソケット経由ゼロコピー GAPB v1 バイナリ & NDJSON。"
     },
     "cua": {
-      "title": "Computer-Use アダプター (M19 · GAP v1.5.0)",
+      "title": "Computer-Use アダプター (M19 · GAP v1.5.1)",
       "subtitle": "セマンティック優先ブラウザ (CDP/WebMCP) およびデスクトップアクセシビリティ (AX) ブランチを TrustTier T2 でホットマウントします。",
       "guard_banner": "TrustTier T2 · ResponseCache 除外 (CUA-014) · 破壊的操作の二重承認 (CUA-006) · SecretRef 限定 (CUA-005)",
       "kill_switch_btn": "緊急キルスイッチ",
@@ -2001,7 +2001,7 @@
     }
   },
   "s1": {
-    "section_title": "System-1 意思決定エンジン (GAP v1.5.0)",
+    "section_title": "System-1 意思決定エンジン (GAP v1.5.1)",
     "section_desc": "出力トークン 0 で高速に CHOICE / SCORE / NOUL 判定を行います。停止理由トリアージ、自動修復ゲート、A2A 高速ルーティングに利用されます。",
     "zero_tokens_badge": "0 出力トークン",
     "hot_swap_badge": "ホットスワップ対応",

@@ -556,7 +556,7 @@
     {
       id: "uds-ipc",
       title: t("gap.clients.uds_ipc_title", {
-        default: "Local UDS IPC (hub.sock · GAP v1.5.0)",
+        default: "Local UDS IPC (hub.sock · GAP v1.5.1)",
       }),
       desc: t("gap.clients.uds_ipc_desc", {
         default:
@@ -1353,7 +1353,7 @@
               {t("gap.modal.title", { default: "GraphProtocol Explorer" })}
             </h2>
             <span class="badge gap-badge-blue">
-              GAP v{status?.protocolVersion ?? "1.5.0"}
+              GAP v{status?.protocolVersion ?? "1.5.1"}
             </span>
             {#if status}
               <span class="badge gap-badge-purple">
@@ -1364,7 +1364,7 @@
           <p class="gap-modal-subtitle">
             {t("gap.modal.subtitle", {
               default:
-                "GAP v1.5.0 Supergraph Playground, Computer-Use (CUA), Four-Eyes Approvals, PQC Verifier & Agent Configs",
+                "GAP v1.5.1 Supergraph Playground, Computer-Use (CUA), Four-Eyes Approvals, PQC Verifier & Agent Configs",
             })}
           </p>
         </div>
@@ -2096,7 +2096,7 @@
             <div class="gap-panel-header">
               <div>
                 <h3 class="gap-subheading">
-                  {t("gap.cua.title", { default: "Computer-Use Adapters (M19 · GAP v1.5.0)" })}
+                  {t("gap.cua.title", { default: "Computer-Use Adapters (M19 · GAP v1.5.1)" })}
                 </h3>
                 <p class="gap-muted-text">
                   {t("gap.cua.subtitle", {

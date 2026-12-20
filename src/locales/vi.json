@@ -1687,7 +1687,7 @@
     "stop_button": "Dừng"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.5.0)",
+    "section_title": "GraphProtocol (GAP v1.5.1)",
     "section_desc": "Cổng GraphQL, SSE Subscriptions trực tiếp, MCP (2026-07-28), AG-UI v1.0, A2A v1.0 hai chế độ, System-1 Router v2 và Computer-Use tuỳ chọn xác thực hậu lượng tử.",
     "open_explorer": "Mở GAP Explorer",
     "open_mesh_tab": "Mesh & LAN",
@@ -1731,7 +1731,7 @@
     "copied_toast": "Đã sao chép {label} vào bảng tạm",
     "modal": {
       "title": "Trình khám phá GraphProtocol",
-      "subtitle": "Sân chơi Supergraph GAP v1.5.0, Computer-Use (CUA), Phê duyệt Bốn mắt, Xác minh PQC & Cấu hình Agent",
+      "subtitle": "Sân chơi Supergraph GAP v1.5.1, Computer-Use (CUA), Phê duyệt Bốn mắt, Xác minh PQC & Cấu hình Agent",
       "close": "Đóng",
       "tabs_label": "Các mục của Trình khám phá GraphProtocol",
       "tab_playground": "Thử nghiệm",
@@ -1842,11 +1842,11 @@
       "a2a_desc": "Hỗ trợ GAP-QL tất định ({ gapql }) và tác vụ AI Agent ngôn ngữ tự nhiên ({ text }), kèm AgentCard & JWKS có chữ ký.",
       "cli_title": "Truy vấn Biên nhận CLI (cui gap query --receipt)",
       "cli_desc": "Chạy truy vấn GAP từ dòng lệnh và xuất biên nhận chữ ký lai.",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.0)",
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.1)",
       "uds_ipc_desc": "GAPB v1 nhị phân zero-copy & NDJSON qua Unix domain socket dùng bởi CLI cui và tiến trình cục bộ."
     },
     "cua": {
-      "title": "Bộ điều hợp Computer-Use (M19 · GAP v1.5.0)",
+      "title": "Bộ điều hợp Computer-Use (M19 · GAP v1.5.1)",
       "subtitle": "Nhánh trình duyệt ngữ nghĩa (CDP/WebMCP) và trợ năng desktop (AX) tuỳ chọn, nạp nóng ở mức TrustTier T2.",
       "guard_banner": "TrustTier T2 · Không lưu ResponseCache (CUA-014) · Cổng Bốn mắt cho thao tác phá huỷ (CUA-006) · Chỉ SecretRef (CUA-005)",
       "kill_switch_btn": "Công tắc Ngắt khẩn cấp",
@@ -2001,7 +2001,7 @@
     }
   },
   "s1": {
-    "section_title": "Bộ máy quyết định System-1 (GAP v1.5.0)",
+    "section_title": "Bộ máy quyết định System-1 (GAP v1.5.1)",
     "section_desc": "Đánh giá nhanh CHOICE / SCORE / NOUL đã hiệu chuẩn với đúng 0 output token. Dùng trong chẩn đoán container dừng, cổng an toàn tự phục hồi và định tuyến A2A.",
     "zero_tokens_badge": "0 Output Tokens",
     "hot_swap_badge": "Chuyển nóng (Trực tiếp)",

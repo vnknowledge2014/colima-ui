@@ -27,7 +27,7 @@ const SAMPLE_EXTS = [
     id: "gap-audit-pack",
     name: "GraphProtocol Audit Pack",
     version: "1.0.0",
-    description: "Inspect GAP v1.5.0 supergraph health and receipts.",
+    description: "Inspect GAP v1.5.1 supergraph health and receipts.",
     author: "ColimaUI",
     category: "security",
     actions: [
@@ -67,7 +67,7 @@ describe("ExtensionsSettings", () => {
       actionId: "gateway-status",
       gapOp: "gapStatus",
       ok: true,
-      data: { protocolVersion: "1.5.0" },
+      data: { protocolVersion: "1.5.1" },
       receiptId: "urn:uuid:rcpt-1",
     });
     mockExtensionsApi.validate.mockResolvedValue({

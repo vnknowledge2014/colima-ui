@@ -3,7 +3,7 @@
  * Live Desktop App & CLI Smoke Suite (`npm run test:e2e:app`).
  *
  * Verifies the running ColimaUI desktop app HTTP/GAP gateway (`127.0.0.1:11420..11429`),
- * loop-back Ollama model discovery, GraphQL v1.5.0 receipts, CUA & Router v2, MetaGraph, protobuf integer
+ * loop-back Ollama model discovery, GraphQL v1.5.1 receipts, CUA & Router v2, MetaGraph, protobuf integer
  * deserialization on `startInstance`, and the installed `cui` binary.
  */
 
@@ -75,8 +75,8 @@ async function main() {
   const { base, health } = await resolveLiveBase();
   assert(health.ok === true, `/api/health ok flag (${JSON.stringify(health)})`);
   assert(
-    health.protocol === "gap-v1.5.0",
-    `/api/health protocol expected gap-v1.5.0, got ${health.protocol}`,
+    health.protocol === "gap-v1.5.1",
+    `/api/health protocol expected gap-v1.5.1, got ${health.protocol}`,
   );
   console.log(`✅ /api/health (${base}): ${JSON.stringify(health)}`);
 
@@ -120,7 +120,7 @@ async function main() {
   });
   assert(st.status === 200, `gapStatus HTTP ${st.status}`);
   assert(
-    st.body?.data?.gapStatus?.data?.protocolVersion === "1.5.0",
+    st.body?.data?.gapStatus?.data?.protocolVersion === "1.5.1",
     `gapStatus protocolVersion mismatch: ${JSON.stringify(st.body)}`,
   );
   assert(
@@ -141,9 +141,9 @@ async function main() {
     Boolean(receiptExt && (receiptExt.id || receiptExt.receiptId)),
     `missing execution receipt extension: ${JSON.stringify(st.body?.extensions)}`,
   );
-  console.log("✅ gapStatus + v1.5.0 fast-path + cost extension + W3C VC receipt OK");
+  console.log("✅ gapStatus + v1.5.1 fast-path + cost extension + W3C VC receipt OK");
 
-  // GAP v1.5.0 (M19) CUA fail-closed status & System-1 Router v2 query
+  // GAP v1.5.1 (M19) CUA fail-closed status & System-1 Router v2 query
   const cuaRes = await postGraphql(base, token, {
     query: "query { gapCuaStatus { ok data } gapRouterConfig { ok data } }",
   });
@@ -159,9 +159,9 @@ async function main() {
     cuaRes.body?.data?.gapRouterConfig?.ok === true,
     `gapRouterConfig ok flag missing: ${JSON.stringify(cuaRes.body)}`,
   );
-  console.log("✅ gapCuaStatus + gapRouterConfig (v1.5.0 / M19) OK");
+  console.log("✅ gapCuaStatus + gapRouterConfig (v1.5.1 / M19) OK");
 
-  // GAP v1.5.0 (M18/M19 RTE-047) System-1 decide with 2-key {true, false} NOUL criteria
+  // GAP v1.5.1 (M18/M19 RTE-047) System-1 decide with 2-key {true, false} NOUL criteria
   const decideRes = await postGraphql(base, token, {
     query: `query {
       gap {
@@ -193,7 +193,7 @@ async function main() {
     decPayload?.outputTokens === 0 && decPayload?.answers?.[0]?.yes === true,
     `unexpected gap.decide response: ${JSON.stringify(decPayload)}`,
   );
-  console.log("✅ gap.decide v1.5.0 NOUL true/false criteria OK (outputTokens=0)");
+  console.log("✅ gap.decide v1.5.1 NOUL true/false criteria OK (outputTokens=0)");
 
   // Protobuf int normalization on startInstance
   const startTest = await postGraphql(base, token, {

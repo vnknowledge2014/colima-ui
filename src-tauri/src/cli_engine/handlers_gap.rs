@@ -1,4 +1,4 @@
-//! Native GraphProtocol (`GAP v1.5.0`) CLI handlers (`cui gap ...`).
+//! Native GraphProtocol (`GAP v1.5.1`) CLI handlers (`cui gap ...`).
 //!
 //! All operations execute exclusively through GraphQL (`/graphql`) when ColimaUI Desktop is
 //! running, or fall back to the embedded in-process `ColimaGapGateway`.
@@ -73,7 +73,7 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
         let proto = val
             .get("protocolVersion")
             .and_then(Value::as_str)
-            .unwrap_or("1.5.0");
+            .unwrap_or("1.5.1");
         let issuer = val
             .get("issuer")
             .and_then(Value::as_str)
@@ -776,7 +776,7 @@ pub async fn handle_gap_modes(
             .pointer("/http_server/bound_endpoint")
             .and_then(Value::as_str)
             .unwrap_or("desktop-managed");
-        println!("GAP v1.5.0 Transport Modes ({active} controller doors active)");
+        println!("GAP v1.5.1 Transport Modes ({active} controller doors active)");
         println!("  local_ipc   : {ipc_ep}");
         println!("  offline_lan : {lan_ep}");
         println!("  http_server : {http_ep}");
@@ -892,7 +892,7 @@ pub async fn handle_gap_cua_status(
         let b_kill = val.pointer("/browser/killSwitchTripped").and_then(Value::as_bool).unwrap_or(false);
         let c_on = val.pointer("/computer/enabled").and_then(Value::as_bool).unwrap_or(false);
         let c_kill = val.pointer("/computer/killSwitchTripped").and_then(Value::as_bool).unwrap_or(false);
-        println!("GAP v1.5.0 Computer-Use (M19 · TrustTier T2 · ResponseCache excluded)");
+        println!("GAP v1.5.1 Computer-Use (M19 · TrustTier T2 · ResponseCache excluded)");
         println!("  browser  : enabled={b_on} killSwitchTripped={b_kill}");
         println!("  computer : enabled={c_on} killSwitchTripped={c_kill}");
     }

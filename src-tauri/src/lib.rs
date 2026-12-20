@@ -193,7 +193,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // Native GraphProtocol (GAP v1.5.0) single control-plane + System-1 IPC bridge
+            // Native GraphProtocol (GAP v1.5.1) single control-plane + System-1 IPC bridge
             commands::gap::gap_execute,
             commands::gap::gap_decide,
             // Bootstrap & OS platform (Thin Shell)

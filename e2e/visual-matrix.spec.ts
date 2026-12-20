@@ -42,7 +42,7 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
       id: "gap-audit-pack",
       name: "GraphProtocol Audit Pack",
       version: "1.0.0",
-      description: "Inspect GAP v1.5.0 supergraph health and receipts.",
+      description: "Inspect GAP v1.5.1 supergraph health and receipts.",
       author: "ColimaUI",
       category: "security",
       actions: [
@@ -66,7 +66,7 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
   labsList: [
     {
       id: "lab-gap-pqc",
-      title: "GraphProtocol v1.5.0 & PQC Receipt Verification",
+      title: "GraphProtocol v1.5.1 & PQC Receipt Verification",
       summary: "Inspect the 8-branch supergraph and hybrid keys.",
       difficulty: "advanced",
       estimatedMinutes: 10,
@@ -92,12 +92,12 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
     labId: "lab-gap-pqc",
     stepId: "check-gap-supergraph",
     passed: true,
-    message: "Embedded 8-branch GAP v1.5.0 supergraph healthy.",
-    observedSummary: "protocol=1.5.0, branches=8, ops=310",
+    message: "Embedded 8-branch GAP v1.5.1 supergraph healthy.",
+    observedSummary: "protocol=1.5.1, branches=8, ops=310",
     verifiedAt: "2026-12-14T00:00:00Z",
   },
   gapStatus: {
-    protocolVersion: "1.5.0",
+    protocolVersion: "1.5.1",
     issuer: "did:web:localhost:colima-ui",
     snapshotGeneration: 1,
     branchSetHash: "bhash-visual-matrix",
@@ -478,7 +478,7 @@ async function installMatrixRoutes(page: Page) {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ ok: true, protocol: "gap-v1.5.0", service: "colima-ui" }),
+        body: JSON.stringify({ ok: true, protocol: "gap-v1.5.1", service: "colima-ui" }),
       });
       return;
     }
@@ -834,7 +834,7 @@ test.describe("Playwright Visual Matrix QA", () => {
       await expect(page.getByText(/OpenShift Route API/i)).toBeVisible();
       await assertNoHorizontalOverflow(page, `${vp.name}:k8s-routes`);
 
-      // 5. Settings -> Search Bar, CLI Installer & Registries/Proxy + GAP v1.5.0 CUA tab
+      // 5. Settings -> Search Bar, CLI Installer & Registries/Proxy + GAP v1.5.1 CUA tab
       await openNavIfDrawer();
       await page.locator('[data-tour-id="nav-settings"]').click();
       const searchBox = page.getByRole("searchbox", { name: /Search settings/i });
@@ -933,7 +933,7 @@ test.describe("Playwright Visual Matrix QA", () => {
       await page.getByRole("button", { name: "Help", exact: true }).click();
       await page.getByRole("tab", { name: "Interactive Labs" }).click();
       await expect(
-        page.getByRole("heading", { name: "GraphProtocol v1.5.0 & PQC Receipt Verification" }),
+        page.getByRole("heading", { name: "GraphProtocol v1.5.1 & PQC Receipt Verification" }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Verify Step" }).first().click();
       await expect(page.getByText("PASSED")).toBeVisible();

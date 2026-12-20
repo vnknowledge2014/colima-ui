@@ -223,6 +223,12 @@ impl GapReceiptStore {
         &self.mldsa65_key_id
     }
 
+    /// Returns a copy of the gateway's Ed25519 verifying key for `gap-approval-v2` verification (`CUA-006`).
+    #[must_use]
+    pub fn ed25519_verifying_key(&self) -> Ed25519VerifyingKey {
+        self.ed25519_vk.clone()
+    }
+
     /// Returns the number of persisted audit records in `gap_audit_log`.
     #[must_use]
     pub fn receipt_count(&self) -> u64 {

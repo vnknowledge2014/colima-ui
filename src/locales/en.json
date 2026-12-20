@@ -1687,7 +1687,7 @@
     "stop_button": "Stop"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.5.0)",
+    "section_title": "GraphProtocol (GAP v1.5.1)",
     "section_desc": "Post-quantum verified GraphQL, live SSE Subscriptions, MCP (2026-07-28), AG-UI v1.0, Dual-Mode A2A v1.0, System-1 Router v2, and opt-in Computer-Use (browser/computer).",
     "open_explorer": "Open GAP Explorer",
     "open_mesh_tab": "Mesh & LAN",
@@ -1731,7 +1731,7 @@
     "copied_toast": "Copied {label} to clipboard",
     "modal": {
       "title": "GraphProtocol Explorer",
-      "subtitle": "GAP v1.5.0 Supergraph Playground, Computer-Use (CUA), Four-Eyes Approvals, PQC Verifier & Agent Configs",
+      "subtitle": "GAP v1.5.1 Supergraph Playground, Computer-Use (CUA), Four-Eyes Approvals, PQC Verifier & Agent Configs",
       "close": "Close",
       "tabs_label": "GraphProtocol Explorer sections",
       "tab_playground": "Playground",
@@ -1842,11 +1842,11 @@
       "a2a_desc": "Accepts deterministic GAP-QL ({ gapql }) and natural-language AI agent goals ({ text }), plus signed AgentCard & JWKS.",
       "cli_title": "CLI Receipt Query (cui gap query --receipt)",
       "cli_desc": "Run a single GAP query from the terminal and output its signed hybrid receipt.",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.0)",
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.1)",
       "uds_ipc_desc": "Zero-copy GAPB v1 binary & NDJSON over Unix domain socket via cui CLI and local processes."
     },
     "cua": {
-      "title": "Computer-Use Adapters (M19 · GAP v1.5.0)",
+      "title": "Computer-Use Adapters (M19 · GAP v1.5.1)",
       "subtitle": "Opt-in semantic-first browser (CDP/WebMCP) and desktop accessibility (AX) branches mounted hot at TrustTier T2.",
       "guard_banner": "TrustTier T2 · ResponseCache Excluded (CUA-014) · Four-Eyes Destructive Gate (CUA-006) · SecretRef Only (CUA-005)",
       "kill_switch_btn": "Emergency Kill Switch",
@@ -2001,7 +2001,7 @@
     }
   },
   "s1": {
-    "section_title": "System-1 Decision Engine (GAP v1.5.0)",
+    "section_title": "System-1 Decision Engine (GAP v1.5.1)",
     "section_desc": "Fast calibrated CHOICE / SCORE / NOUL decisions with strictly 0 output tokens. Powers Why-Stopped triage, Self-Healing risk gates, and A2A fast-path routing.",
     "zero_tokens_badge": "0 Output Tokens",
     "hot_swap_badge": "Hot-Swappable (Live)",

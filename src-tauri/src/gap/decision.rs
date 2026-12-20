@@ -1,4 +1,4 @@
-//! Non-generative System-1 decision evaluator for `Query.gap.decide` (`GQL-025`, `INV-17`, `ADR-046`, `GAP v1.5.0` / `M19` / `RTE-047`).
+//! Non-generative System-1 decision evaluator for `Query.gap.decide` (`GQL-025`, `INV-17`, `ADR-046`, `GAP v1.5.1` / `M19` / `RTE-047`).
 //!
 //! Produces deterministic calibrated `CHOICE`, `SCORE`, and `NOUL` (including optional
 //! 2-key `{true, false}` criteria) classifications with strictly `output_tokens: 0`
@@ -369,7 +369,7 @@ fn resolve_api_key_from_env(env_name: Option<&str>) -> (Option<SecretString>, Op
 }
 
 /// Builds an [`ActiveDecisionSlot`] wiring native `gap_server::wiring_s1::wire_s1_discovery`
-/// for all GraphProtocol v1.5.0 System-1 providers or [`ColimaDecisionService`] for `"local"`.
+/// for all GraphProtocol v1.5.1 System-1 providers or [`ColimaDecisionService`] for `"local"`.
 pub fn build_decision_slot(
     settings: &crate::gap::GapRouterSettings,
     base_dir: &Path,
@@ -387,6 +387,7 @@ pub fn build_decision_slot(
 
     let mut cfg = S1WiringConfig::from_profile(Profile::Dev);
     cfg.discovery.s1_timeout_ms = settings.timeout_ms.clamp(50, 30_000);
+    cfg.secret_redactor = Some(Arc::new(gap_sec::vault::Redactor::new()));
     cfg.use_system_ca_bundle = true;
     cfg.pqc_tls_mode = settings.pqc_tls_mode.clone();
 

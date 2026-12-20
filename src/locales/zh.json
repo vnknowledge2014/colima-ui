@@ -1687,7 +1687,7 @@
     "stop_button": "停止"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.5.0)",
+    "section_title": "GraphProtocol (GAP v1.5.1)",
     "section_desc": "支持后量子验证的 GraphQL、实时 SSE 订阅、MCP (2026-07-28)、AG-UI v1.0、双模 A2A v1.0、System-1 Router v2 与可选 Computer-Use 网关。",
     "open_explorer": "打开 GAP 浏览器",
     "open_mesh_tab": "Mesh 与 LAN",
@@ -1731,7 +1731,7 @@
     "copied_toast": "已复制 {label} 到剪贴板",
     "modal": {
       "title": "GraphProtocol 浏览器",
-      "subtitle": "GAP v1.5.0 超级图演练场、Computer-Use (CUA)、四眼审批队列、PQC 回执验证器与代理配置",
+      "subtitle": "GAP v1.5.1 超级图演练场、Computer-Use (CUA)、四眼审批队列、PQC 回执验证器与代理配置",
       "close": "关闭",
       "tabs_label": "GraphProtocol 浏览器标签页",
       "tab_playground": "演练场",
@@ -1842,11 +1842,11 @@
       "a2a_desc": "支持确定性 GAP-QL ({ gapql }) 与自然语言 AI 代理任务 ({ text })，附带已签名 AgentCard 与 JWKS。",
       "cli_title": "CLI 回执查询 (cui gap query --receipt)",
       "cli_desc": "从终端执行 GAP 查询并输出混合签名回执。",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.0)",
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.1)",
       "uds_ipc_desc": "通过 Unix 域套接字面向 cui CLI 与本地进程的零拷贝 GAPB v1 二进制及 NDJSON。"
     },
     "cua": {
-      "title": "Computer-Use 适配器 (M19 · GAP v1.5.0)",
+      "title": "Computer-Use 适配器 (M19 · GAP v1.5.1)",
       "subtitle": "以 TrustTier T2 热挂载可选的语义优先浏览器 (CDP/WebMCP) 与桌面无障碍 (AX) 分支。",
       "guard_banner": "TrustTier T2 · 排除 ResponseCache (CUA-014) · 破坏性操作四眼审批 (CUA-006) · 仅限 SecretRef (CUA-005)",
       "kill_switch_btn": "紧急急停开关",
@@ -2001,7 +2001,7 @@
     }
   },
   "s1": {
-    "section_title": "System-1 决策引擎 (GAP v1.5.0)",
+    "section_title": "System-1 决策引擎 (GAP v1.5.1)",
     "section_desc": "严格 0 输出 Token 的校准 CHOICE / SCORE / NOUL 快速决策。驱动停止原因分诊、自愈安全门控与 A2A 快速路由。",
     "zero_tokens_badge": "0 输出 Token",
     "hot_swap_badge": "实时热切换",

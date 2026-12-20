@@ -109,7 +109,7 @@ const METAGRAPH_PAYLOAD = {
 };
 
 const GAP_STATUS_PAYLOAD = {
-  protocolVersion: "1.5.0",
+  protocolVersion: "1.5.1",
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 1,
   branchSetHash: "bhash-e2e-123456",
@@ -177,7 +177,7 @@ async function installWebBackendRoutes(page: Page) {
         contentType: "application/json",
         body: JSON.stringify({
           ok: true,
-          protocol: "gap-v1.5.0",
+          protocol: "gap-v1.5.1",
           service: "colima-ui",
         }),
       });

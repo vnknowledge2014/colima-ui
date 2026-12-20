@@ -1,4 +1,4 @@
-//! ColimaUI Native GraphProtocol (`GAP v1.5.0` / `M19`) Supergraph Gateway.
+//! ColimaUI Native GraphProtocol (`GAP v1.5.1` / `M19`) Supergraph Gateway.
 //!
 //! Powered directly by `gap_server::EmbeddedGatewayBuilder` with 8 core in-process NGC branches
 //! (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox`), opt-in hot-mounted
@@ -69,7 +69,7 @@ const GATEWAY_DEADLINE_SECS: u64 = 300;
 const GATEWAY_BUDGET_UNITS: u32 = 50_000;
 const DESKTOP_HUMAN_ID: &str = "colima-desktop-human";
 
-/// Canonical v1.5.0 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
+/// Canonical v1.5.1 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GapEndpointsSummary {
@@ -346,7 +346,7 @@ pub struct GapExecuteResponse {
     pub extensions: Option<Value>,
 }
 
-/// ColimaUI's embedded `GraphProtocol v1.5.0` supergraph runtime.
+/// ColimaUI's embedded `GraphProtocol v1.5.1` supergraph runtime.
 pub struct ColimaGapGateway {
     gateway: EmbeddedGateway,
     pub receipts: Arc<GapReceiptStore>,
@@ -836,7 +836,7 @@ impl ColimaGapGateway {
         .await
     }
 
-    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` and LMAX fast-path configuration (`GAP v1.5.0`).
+    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` and LMAX fast-path configuration (`GAP v1.5.1`).
     pub async fn build_with_options_and_cache(
         base_dir: &Path,
         api_tokens: &[(&str, &str)],
@@ -855,7 +855,7 @@ impl ColimaGapGateway {
         .await
     }
 
-    /// Builds a full native `EmbeddedGateway` with `ResponseCache`, `[exec.micro_batch]`, and System-1 Router v2 (`GAP v1.5.0`).
+    /// Builds a full native `EmbeddedGateway` with `ResponseCache`, `[exec.micro_batch]`, and System-1 Router v2 (`GAP v1.5.1`).
     pub async fn build_with_full_options(
         base_dir: &Path,
         api_tokens: &[(&str, &str)],
@@ -965,7 +965,7 @@ impl ColimaGapGateway {
         let transport_modes = self.gateway.transport_controller().status();
 
         GapStatusSummary {
-            protocol_version: "1.5.0".to_owned(),
+            protocol_version: "1.5.1".to_owned(),
             issuer: self.receipts.issuer().to_owned(),
             snapshot_generation: snap.generation,
             branch_set_hash: hex_encode(&snap.branch_set_hash),
@@ -1169,7 +1169,9 @@ impl ColimaGapGateway {
         };
 
         let redactor = Arc::new(Redactor::new());
-        let policy = BrowserPolicy::from_spec(spec.clone()).with_redactor(redactor);
+        let policy = BrowserPolicy::from_spec(spec.clone())
+            .with_redactor(redactor)
+            .with_approval_verifying_key(self.receipts.ed25519_verifying_key());
         let kill_switch = policy.kill_switch.clone();
         let driver = Arc::new(CdpBrowserDriver::new(policy.clone()));
         let connector = BrowserConnector::new("browser", policy, driver);
@@ -1292,7 +1294,8 @@ impl ColimaGapGateway {
             snapshot_generation: 1,
         };
         let connector = ComputerConnector::new(cfg)
-            .map_err(|e| format!("failed to build `computer` CUA connector: {e}"))?;
+            .map_err(|e| format!("failed to build `computer` CUA connector: {e}"))?
+            .with_approval_verifying_key(self.receipts.ed25519_verifying_key());
 
         self.gateway
             .register_branch("computer", connector, TrustTier::T2)
@@ -1414,7 +1417,7 @@ impl ColimaGapGateway {
         self.base_dir.join("hub.sock")
     }
 
-    /// Returns live status across all 3 `GraphProtocol v1.5.0` transport modes (`OPS-050`).
+    /// Returns live status across all 3 `GraphProtocol v1.5.1` transport modes (`OPS-050`).
     pub fn transport_modes_status(&self) -> TransportModesStatusSnapshot {
         self.gateway.transport_controller().status()
     }

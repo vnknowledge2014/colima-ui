@@ -188,7 +188,7 @@ const LABS_CATALOG: &[LabDef] = &[
     },
     LabDef {
         id: "lab-gap-pqc",
-        title: "GraphProtocol v1.5.0 & PQC Receipt Verification",
+        title: "GraphProtocol v1.5.1 & PQC Receipt Verification",
         summary: "Inspect the embedded 8-branch GAP supergraph, hybrid Ed25519 + ML-DSA-65 keys, and active transports.",
         difficulty: "advanced",
         estimated_minutes: 10,
@@ -197,7 +197,7 @@ const LABS_CATALOG: &[LabDef] = &[
             LabStepDef {
                 id: "check-gap-supergraph",
                 title: "Verify Embedded Supergraph Health",
-                instruction: "Confirm all 8 NGC branches and >= 300 operations compose cleanly at GAP v1.5.0.",
+                instruction: "Confirm all 8 NGC branches and >= 300 operations compose cleanly at GAP v1.5.1.",
                 cli_hint: "cui gap metagraph",
                 ui_page: "settings",
                 verifier_id: "check-gap-supergraph",
@@ -533,7 +533,7 @@ async fn run_verifier(verifier_id: &str) -> (bool, String, String) {
                     st.protocol_version, st.branch_count, st.operation_count
                 );
                 if ok {
-                    (true, "Embedded 8-branch GAP v1.5.0 supergraph healthy.".to_owned(), summary)
+                    (true, "Embedded 8-branch GAP v1.5.1 supergraph healthy.".to_owned(), summary)
                 } else {
                     (false, "Supergraph topology incomplete.".to_owned(), summary)
                 }

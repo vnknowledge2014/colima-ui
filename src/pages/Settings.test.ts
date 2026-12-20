@@ -75,7 +75,9 @@ describe("Settings.svelte", () => {
         ];
       }
       if (op === "registryList" || op === "extensionsList") {
-        if (op === "gapRouterConfig") {
+        return [];
+      }
+      if (op === "gapRouterConfig") {
         return {
           provider: "local",
           endpoint: null,
@@ -89,8 +91,6 @@ describe("Settings.svelte", () => {
           usingNativeS1: false,
           degradedWarning: null,
         };
-      }
-      return [];
       }
       if (op === "registryProxyGet") {
         return {
@@ -112,7 +112,7 @@ describe("Settings.svelte", () => {
       }
       if (op === "gapStatus") {
         return {
-          protocolVersion: "1.5.0",
+          protocolVersion: "1.5.1",
           issuer: "did:web:localhost:colima-ui",
           snapshotGeneration: 1,
           branchSetHash: "abc",

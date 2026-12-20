@@ -118,7 +118,7 @@ import type {
 } from "../../lib/api/gap";
 
 const SAMPLE_STATUS: GapStatusSummary = {
-  protocolVersion: "1.5.0",
+  protocolVersion: "1.5.1",
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 3,
   branchSetHash: "bhash-0123456789abcd",
@@ -596,7 +596,7 @@ describe("GapExplorerModal", () => {
     );
   });
 
-  it("displays real branch count (not groupCount) and supports GAP v1.5.0 cost & executionReceipt", async () => {
+  it("displays real branch count (not groupCount) and supports GAP v1.5.1 cost & executionReceipt", async () => {
     mockGetMetaGraph.mockResolvedValue({
       ...SAMPLE_METAGRAPH,
       groupCount: 255, // Legacy server field; must not be shown as branch count

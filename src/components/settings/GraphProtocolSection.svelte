@@ -196,7 +196,7 @@
 </script>
 
 <SettingsSection
-  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.5.0)" })}
+  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.5.1)" })}
   icon="Network"
   description={t("gap.section_desc", {
     default:

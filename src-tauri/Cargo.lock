@@ -614,11 +614,11 @@ dependencies = [
 
 [[package]]
 name = "bollard"
-version = "0.21.1"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbe8358268799ebb3e4df23cb9d47f4c72bbc4f5247e2fa6a1bf7b6c0baea220"
+checksum = "15e55379e4474f36e3dae9b8521923f1ccdb14c54c473d373d8232bff36b4e55"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bollard-stubs",
  "bytes",
  "futures-core",
@@ -631,6 +631,7 @@ dependencies = [
  "hyper-util",
  "hyperlocal",
  "log",
+ "percent-encoding",
  "pin-project-lite",
  "serde",
  "serde_derive",
@@ -641,14 +642,13 @@ dependencies = [
  "tokio-util",
  "tower-service",
  "url",
- "winapi",
 ]
 
 [[package]]
 name = "bollard-stubs"
-version = "1.53.1-rc.29.3.1"
+version = "1.57.0-rc.29.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce412eb6f7096743011dc3cb5c674caeb24ced61d8c498fe07cf7998a4fea889"
+checksum = "4edd6528266409ad65492caf727ef923b58159296bbae0d95907a978d418b102"
 dependencies = [
  "serde",
  "serde_json",
@@ -1942,7 +1942,7 @@ dependencies = [
 [[package]]
 name = "gap-a2a"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "gap-core",
  "gap-ngc-sdk",
@@ -1953,7 +1953,7 @@ dependencies = [
 [[package]]
 name = "gap-agui"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "apollo-compiler",
  "bytes",
@@ -1969,7 +1969,7 @@ dependencies = [
 [[package]]
 name = "gap-balance"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "arc-swap",
  "crossbeam-utils",
@@ -1983,7 +1983,7 @@ dependencies = [
 [[package]]
 name = "gap-core"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "apollo-compiler",
  "arc-swap",
@@ -2002,7 +2002,7 @@ dependencies = [
 [[package]]
 name = "gap-exec"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "apollo-compiler",
  "arc-swap",
@@ -2028,7 +2028,7 @@ dependencies = [
 [[package]]
 name = "gap-index"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "gap-core",
 ]
@@ -2036,7 +2036,7 @@ dependencies = [
 [[package]]
 name = "gap-ingest"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "gap-core",
  "gap-index",
@@ -2050,7 +2050,7 @@ dependencies = [
 [[package]]
 name = "gap-mcp"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "apollo-compiler",
  "axum",
@@ -2079,7 +2079,7 @@ dependencies = [
 [[package]]
 name = "gap-models"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "gap-core",
  "serde",
@@ -2089,7 +2089,7 @@ dependencies = [
 [[package]]
 name = "gap-net"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "bytes",
  "gap-core",
@@ -2116,7 +2116,7 @@ dependencies = [
 [[package]]
 name = "gap-ngc-browser"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "futures-util",
  "gap-core",
@@ -2135,7 +2135,7 @@ dependencies = [
 [[package]]
 name = "gap-ngc-computer"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "gap-core",
  "gap-ngc-sdk",
@@ -2150,7 +2150,7 @@ dependencies = [
 [[package]]
 name = "gap-ngc-sdk"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "axum",
  "bytes",
@@ -2177,7 +2177,7 @@ dependencies = [
 [[package]]
 name = "gap-plan"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "apollo-compiler",
  "blake3",
@@ -2193,7 +2193,7 @@ dependencies = [
 [[package]]
 name = "gap-proto"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "bytes",
  "gap-core",
@@ -2208,7 +2208,7 @@ dependencies = [
 [[package]]
 name = "gap-ql"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "apollo-compiler",
  "gap-core",
@@ -2221,7 +2221,7 @@ dependencies = [
 [[package]]
 name = "gap-route"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "gap-core",
  "gap-index",
@@ -2231,7 +2231,7 @@ dependencies = [
 [[package]]
 name = "gap-s1"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "gap-core",
  "gap-net",
@@ -2243,7 +2243,7 @@ dependencies = [
 [[package]]
 name = "gap-sec"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "fips203",
  "fips204",
@@ -2256,7 +2256,7 @@ dependencies = [
 [[package]]
 name = "gap-server"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "apollo-compiler",
  "arc-swap",
@@ -2305,7 +2305,7 @@ dependencies = [
 [[package]]
 name = "gap-snapshot"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "apollo-compiler",
  "arc-swap",
@@ -2324,7 +2324,7 @@ dependencies = [
 [[package]]
 name = "gap-store"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "blake3",
  "gap-core",
@@ -2339,7 +2339,7 @@ dependencies = [
 [[package]]
 name = "gap-transport"
 version = "0.1.0"
-source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=735dd868679b88c6aaf7edd681fc043c22fe9e1c#735dd868679b88c6aaf7edd681fc043c22fe9e1c"
+source = "git+https://github.com/vnknowledge2014/GraphProtocol?rev=8c0184230501114ad85e94da9d09fbdeb1f6d731#8c0184230501114ad85e94da9d09fbdeb1f6d731"
 dependencies = [
  "apollo-compiler",
  "arc-swap",
