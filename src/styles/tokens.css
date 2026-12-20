@@ -112,6 +112,7 @@
   /* Spacing */
   --sidebar-width: 240px;
   --sidebar-collapsed-width: 64px;
+  --target-size: 28px;
 
   /* The three top bars — sidebar, page content, AI panel — sit side by side,
      so their bottom borders have to form one line. Each used to hard-code its
@@ -164,6 +165,12 @@
    `.tauri-app` rule and they drifted apart. */
 .tauri-app {
   --header-height: 92px;
-  --header-pad-top: 44px;
+  --header-pad-top: max(44px, env(safe-area-inset-top, 0px));
   --header-pad-bottom: 12px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
 }

@@ -6,9 +6,11 @@ export const SHELL_BREAKPOINTS = {
   sidebarAutoCollapse: 1080,
   aiOverlay: 960,
   minDockedMainPane: 680,
+  sidebarDrawer: 620,
 } as const;
 
 export type ShellTier = "wide" | "compact" | "narrow";
+export type SidebarMode = "expanded" | "rail" | "drawer";
 
 export interface ShellLayoutInput {
   windowWidth: number;
@@ -20,6 +22,7 @@ export interface ShellLayoutInput {
 
 export interface ShellLayoutDecision {
   shellTier: ShellTier;
+  sidebarMode: SidebarMode;
   aiPanelOverlay: boolean;
   effectiveAiWidth: number;
   wantsAutoCollapse: boolean;
@@ -39,6 +42,7 @@ export function computeShellLayout(input: ShellLayoutInput): ShellLayoutDecision
   if (windowWidth <= 0) {
     return {
       shellTier: "wide",
+      sidebarMode: userSidebarCollapsed ? "rail" : "expanded",
       aiPanelOverlay: false,
       effectiveAiWidth: aiPanelWidth,
       wantsAutoCollapse: false,
@@ -59,6 +63,18 @@ export function computeShellLayout(input: ShellLayoutInput): ShellLayoutDecision
     ? Math.min(aiPanelWidth, Math.max(280, Math.floor(windowWidth * 0.88)))
     : Math.min(aiPanelWidth, Math.max(300, Math.floor(windowWidth * 0.42)));
 
+  if (windowWidth < SHELL_BREAKPOINTS.sidebarDrawer) {
+    return {
+      shellTier: "narrow",
+      sidebarMode: "drawer",
+      aiPanelOverlay: true,
+      effectiveAiWidth,
+      wantsAutoCollapse: true,
+      shouldCollapseSidebar: false,
+      sidebarAutoCollapsed: false,
+    };
+  }
+
   const wantsAutoCollapse =
     windowWidth < SHELL_BREAKPOINTS.sidebarAutoCollapse ||
     (aiPanelOpen &&
@@ -69,6 +85,7 @@ export function computeShellLayout(input: ShellLayoutInput): ShellLayoutDecision
   if (!wantsAutoCollapse) {
     return {
       shellTier,
+      sidebarMode: userSidebarCollapsed ? "rail" : "expanded",
       aiPanelOverlay,
       effectiveAiWidth,
       wantsAutoCollapse: false,
@@ -81,6 +98,7 @@ export function computeShellLayout(input: ShellLayoutInput): ShellLayoutDecision
 
   return {
     shellTier,
+    sidebarMode: shouldCollapseSidebar ? "rail" : "expanded",
     aiPanelOverlay,
     effectiveAiWidth,
     wantsAutoCollapse: true,
@@ -93,6 +111,8 @@ export const layoutState = $state({
   windowWidth: 0,
   mainPaneWidth: 0,
   shellTier: "wide" as ShellTier,
+  sidebarMode: "expanded" as SidebarMode,
+  sidebarDrawerOpen: false,
   aiPanelOverlay: false,
   aiPanelWidth: 400,
   effectiveAiWidth: 400,
@@ -126,7 +146,12 @@ export function recomputeShellLayout(aiPanelOpen: boolean, preferredAiWidth?: nu
     layoutState.manualSidebarOverride = null;
   }
 
+  if (decision.sidebarMode !== "drawer" && layoutState.sidebarDrawerOpen) {
+    layoutState.sidebarDrawerOpen = false;
+  }
+
   layoutState.shellTier = decision.shellTier;
+  layoutState.sidebarMode = decision.sidebarMode;
   layoutState.aiPanelOverlay = decision.aiPanelOverlay;
   layoutState.effectiveAiWidth = decision.effectiveAiWidth;
   layoutState.sidebarAutoCollapsed = decision.sidebarAutoCollapsed;
@@ -134,6 +159,18 @@ export function recomputeShellLayout(aiPanelOpen: boolean, preferredAiWidth?: nu
   if (layoutState.windowWidth > 0) {
     uiState.sidebarCollapsed = decision.shouldCollapseSidebar;
   }
+}
+
+export function openSidebarDrawer(): void {
+  layoutState.sidebarDrawerOpen = true;
+}
+
+export function closeSidebarDrawer(): void {
+  layoutState.sidebarDrawerOpen = false;
+}
+
+export function toggleSidebarDrawer(): void {
+  layoutState.sidebarDrawerOpen = !layoutState.sidebarDrawerOpen;
 }
 
 /** Sync the persisted user sidebar collapse preference without overwriting it during auto-collapse. */
@@ -148,6 +185,10 @@ export function syncUserSidebarPreference(savedCollapsed: boolean): void {
 
 /** Toggle and persist the user's explicit sidebar collapse choice, honoring manual overrides in narrow bands. */
 export function setUserSidebarCollapsed(collapsed: boolean): void {
+  if (layoutState.sidebarMode === "drawer") {
+    closeSidebarDrawer();
+    return;
+  }
   layoutState.userSidebarCollapsed = collapsed;
   setAppSetting("colimaui_sidebar_collapsed", collapsed ? "true" : "false");
 
@@ -161,9 +202,11 @@ export function setUserSidebarCollapsed(collapsed: boolean): void {
     });
     layoutState.manualSidebarOverride = decision.wantsAutoCollapse ? collapsed : null;
     layoutState.sidebarAutoCollapsed = false;
+    layoutState.sidebarMode = decision.sidebarMode;
   } else {
     layoutState.manualSidebarOverride = null;
     layoutState.sidebarAutoCollapsed = false;
+    layoutState.sidebarMode = collapsed ? "rail" : "expanded";
   }
 
   uiState.sidebarCollapsed = collapsed;
@@ -174,6 +217,8 @@ export function resetLayoutState(): void {
   layoutState.windowWidth = 0;
   layoutState.mainPaneWidth = 0;
   layoutState.shellTier = "wide";
+  layoutState.sidebarMode = "expanded";
+  layoutState.sidebarDrawerOpen = false;
   layoutState.aiPanelOverlay = false;
   layoutState.aiPanelWidth = 400;
   layoutState.effectiveAiWidth = 400;

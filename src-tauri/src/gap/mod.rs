@@ -1,12 +1,13 @@
-//! ColimaUI Native GraphProtocol (`GAP v1.4.0` / `M17`) Supergraph Gateway.
+//! ColimaUI Native GraphProtocol (`GAP v1.5.0` / `M19`) Supergraph Gateway.
 //!
-//! Powered directly by `gap_server::EmbeddedGatewayBuilder` with 8 in-process NGC branches
-//! (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox`), LMAX Disruptor rings,
-//! Diamond Non-Blocking Audit Sequencer, Cedar-isolated `OperationCache`, pre-parse `ResponseCache`,
-//! multi-mode transport switching (`local_ipc` UDS with `GAPB` v1 + NDJSON, `offline_lan` PQC
-//! `lan+pqc://`, HTTP loopback), warm BLAKE3 `SnapshotCache`, Dual-Mode A2A text agent,
-//! non-generative System-1 decision evaluation (`Query.gap.decide`), Cedar four-eyes authorization,
-//! and hybrid Ed25519 + ML-DSA-65 W3C VC v2.0 execution receipts.
+//! Powered directly by `gap_server::EmbeddedGatewayBuilder` with 8 core in-process NGC branches
+//! (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox`), opt-in hot-mounted
+//! `M19` Computer-Use branches (`browser`, `computer`), LMAX Disruptor rings, `[exec.micro_batch]`
+//! coalescing, Diamond Non-Blocking Audit Sequencer, Cedar-isolated `OperationCache`, pre-parse
+//! `ResponseCache`, multi-mode transport switching (`local_ipc` UDS with `GAPB` v1 + NDJSON,
+//! `offline_lan` PQC `lan+pqc://`, HTTP loopback), warm BLAKE3 `SnapshotCache`, Dual-Mode A2A
+//! text agent, System-1 Router v2 (`Query.gap.decide`), Cedar four-eyes authorization, and hybrid
+//! Ed25519 + ML-DSA-65 W3C VC v2.0 execution receipts.
 
 pub mod a2a_agent;
 pub mod branches;
@@ -20,19 +21,28 @@ use std::sync::{Arc, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use gap_core::clock::Timestamp;
-use gap_core::config::GapConfig;
+use gap_core::config::{
+    BranchAuthSpec, BrowserBranchSpec, ComputerBranchSpec, ComputerDriverKind, CuaIsolationMode,
+    DEFAULT_CUA_DENIED_APPS, DEFAULT_CUA_MAX_ACTIONS_PER_SESSION,
+    DEFAULT_CUA_MAX_SCREENSHOT_BYTES, DEFAULT_CUA_SESSION_TIMEOUT_MS, GapConfig,
+    MAX_CUA_MAX_ACTIONS_PER_SESSION, MAX_CUA_MAX_SCREENSHOT_BYTES, MAX_CUA_SESSION_TIMEOUT_MS,
+    MIN_CUA_SESSION_TIMEOUT_MS, Profile, has_forbidden_cua_scheme,
+};
 use gap_core::context::{
     Budget, Principal, PrincipalKind, RequestContext, TraceCtx,
 };
-use gap_core::decision::{DecideBatchRequest, DecisionBatchView};
+use gap_core::decision::{DecideBatchRequest, DecisionBatchView, DecisionEvaluationService};
 use gap_core::ids::{IdempotencyKey, TenantId};
 use gap_core::snapshot::{OpKind, TrustTier};
 use gap_core::traits::{GraphqlEngine, GraphqlRequest, GraphqlResponse};
 use gap_core::transport_mode::{LocalIpcModeConfig, OfflineLanModeConfig, TransportModesConfig};
+use gap_ngc_browser::{BrowserConnector, BrowserPolicy, CdpBrowserDriver};
+use gap_ngc_computer::{ComputerConnector, ComputerConnectorConfig};
 use gap_sec::audit::{ReceiptDecision, TaintSummary};
 use gap_sec::authn::crypto::hash::{blake3_hash, hex_encode};
 use gap_sec::authz::DEFAULT_CEDAR_SCHEMA;
 use gap_sec::pairing::{HybridPeerPublicKey, PairedPeerRecord};
+use gap_sec::vault::Redactor;
 use gap_server::{
     EmbeddedGateway, EmbeddedGatewayBuilder, LanPqcServerMaterial, TransportModesStatusSnapshot,
 };
@@ -49,14 +59,17 @@ use self::branches::net::NetConnector;
 use self::branches::sandbox::SandboxConnector;
 use self::branches::security::SecurityConnector;
 use self::branches::system::SystemConnector;
-use self::decision::ColimaDecisionService;
+use self::decision::{
+    DEFAULT_GEMINI_DECISIONS_ENDPOINT, HotSwappableDecisionService, SUPPORTED_ROUTER_PROVIDERS,
+    build_decision_slot,
+};
 use self::receipts::{GapReceiptStore, ReceiptSignInput};
 
 const GATEWAY_DEADLINE_SECS: u64 = 300;
 const GATEWAY_BUDGET_UNITS: u32 = 50_000;
 const DESKTOP_HUMAN_ID: &str = "colima-desktop-human";
 
-/// Canonical v1.4.0 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
+/// Canonical v1.5.0 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GapEndpointsSummary {
@@ -85,6 +98,176 @@ impl Default for GapEndpointsSummary {
     }
 }
 
+/// Live status of the opt-in `M19` Browser (`gap-ngc-browser`) CUA branch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GapBrowserCuaStatus {
+    pub enabled: bool,
+    pub trust_tier: String,
+    pub kill_switch_tripped: bool,
+    pub cdp_endpoint: Option<String>,
+    pub allowed_hosts: Vec<String>,
+    pub webmcp_enabled: bool,
+    pub allow_screenshots: bool,
+    pub allow_set_of_mark: bool,
+    pub max_actions_per_session: u32,
+    pub session_timeout_ms: u32,
+}
+
+/// Live status of the opt-in `M19` Computer (`gap-ngc-computer`) CUA branch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GapComputerCuaStatus {
+    pub enabled: bool,
+    pub trust_tier: String,
+    pub isolation: String,
+    pub driver: String,
+    pub kill_switch_tripped: bool,
+    pub allowed_apps: Vec<String>,
+    pub denied_apps_count: usize,
+    pub allow_screenshots: bool,
+    pub allow_set_of_mark: bool,
+    pub max_actions_per_session: u32,
+    pub session_timeout_ms: u32,
+}
+
+/// Combined `M19` Computer-Use governance summary (`CUA-001`..`CUA-016`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GapCuaStatusSummary {
+    pub browser: GapBrowserCuaStatus,
+    pub computer: GapComputerCuaStatus,
+    pub response_cache_excludes_cua: bool,
+    pub execution_tier_priority: bool,
+}
+
+/// System-1 Router v2 (`[router]`, `M18`) persisted configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GapRouterSettings {
+    #[serde(default = "default_router_provider")]
+    pub provider: String,
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    #[serde(default = "default_router_pqc_tls")]
+    pub pqc_tls_mode: String,
+    #[serde(default = "default_router_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default)]
+    pub min_confidence: Option<f64>,
+    #[serde(default)]
+    pub max_len: Option<usize>,
+}
+
+fn default_router_provider() -> String {
+    "local".to_owned()
+}
+
+fn default_router_pqc_tls() -> String {
+    "hybrid_preferred".to_owned()
+}
+
+const fn default_router_timeout_ms() -> u64 {
+    400
+}
+
+impl Default for GapRouterSettings {
+    fn default() -> Self {
+        Self {
+            provider: default_router_provider(),
+            endpoint: None,
+            model: None,
+            api_key_env: None,
+            pqc_tls_mode: default_router_pqc_tls(),
+            timeout_ms: default_router_timeout_ms(),
+            min_confidence: None,
+            max_len: None,
+        }
+    }
+}
+
+/// System-1 Router v2 live summary exposed in `gapStatus` and `gapRouterConfig`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GapRouterStatusSummary {
+    pub provider: String,
+    pub endpoint: Option<String>,
+    pub model: Option<String>,
+    pub api_key_env: Option<String>,
+    pub pqc_tls_mode: String,
+    pub timeout_ms: u64,
+    pub min_confidence: Option<f64>,
+    pub max_len: Option<usize>,
+    pub active_backend: String,
+    pub using_native_s1: bool,
+    pub degraded_warning: Option<String>,
+    pub supported_providers: Vec<String>,
+}
+
+/// Input payload for configuring and hot-mounting the `browser` CUA branch (`M19`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigureBrowserCuaInput {
+    pub enabled: bool,
+    #[serde(default)]
+    pub cdp_endpoint: Option<String>,
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+    #[serde(default = "default_true")]
+    pub webmcp_enabled: bool,
+    #[serde(default)]
+    pub allow_screenshots: bool,
+    #[serde(default)]
+    pub allow_set_of_mark: bool,
+    #[serde(default)]
+    pub max_actions_per_session: Option<u32>,
+    #[serde(default)]
+    pub session_timeout_ms: Option<u32>,
+    #[serde(default)]
+    pub max_screenshot_bytes: Option<u32>,
+}
+
+/// Input payload for configuring and hot-mounting the `computer` CUA branch (`M19`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigureComputerCuaInput {
+    pub enabled: bool,
+    #[serde(default)]
+    pub isolation: Option<String>,
+    #[serde(default)]
+    pub driver: Option<String>,
+    #[serde(default)]
+    pub allow_local_desktop: bool,
+    #[serde(default)]
+    pub allowed_apps: Vec<String>,
+    #[serde(default)]
+    pub allow_screenshots: bool,
+    #[serde(default)]
+    pub allow_set_of_mark: bool,
+    #[serde(default)]
+    pub max_actions_per_session: Option<u32>,
+    #[serde(default)]
+    pub session_timeout_ms: Option<u32>,
+    #[serde(default)]
+    pub max_screenshot_bytes: Option<u32>,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Default)]
+struct CuaRuntimeState {
+    browser_spec: Option<BrowserBranchSpec>,
+    browser_kill_switch: Option<gap_ngc_browser::KillSwitch>,
+    computer_spec: Option<ComputerBranchSpec>,
+    computer_kill_switch: Option<gap_ngc_computer::KillSwitch>,
+}
+
 /// Live GraphProtocol gateway status DTO (`camelCase`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,9 +290,12 @@ pub struct GapStatusSummary {
     pub response_cache_enabled: bool,
     pub operation_cache_enabled: bool,
     pub pre_parse_response_cache: bool,
+    pub micro_batch_enabled: bool,
     pub ipc_framing: String,
     pub ipc_socket_path: Option<String>,
     pub transport_modes: TransportModesStatusSnapshot,
+    pub cua: GapCuaStatusSummary,
+    pub router: GapRouterStatusSummary,
     pub warnings: Vec<String>,
     pub endpoints: GapEndpointsSummary,
 }
@@ -160,7 +346,7 @@ pub struct GapExecuteResponse {
     pub extensions: Option<Value>,
 }
 
-/// ColimaUI's embedded `GraphProtocol v1.4.0` supergraph runtime.
+/// ColimaUI's embedded `GraphProtocol v1.5.0` supergraph runtime.
 pub struct ColimaGapGateway {
     gateway: EmbeddedGateway,
     pub receipts: Arc<GapReceiptStore>,
@@ -169,6 +355,9 @@ pub struct ColimaGapGateway {
     response_cache_enabled: bool,
     tenant: TenantId,
     policy_version_hex: String,
+    cua_state: Arc<RwLock<CuaRuntimeState>>,
+    router_config: Arc<RwLock<GapRouterSettings>>,
+    decision_router: Arc<HotSwappableDecisionService>,
 }
 
 impl std::fmt::Debug for ColimaGapGateway {
@@ -255,6 +444,7 @@ forbid (
     resource
 ) when {
     resource.trust == "T2"
+        && !(context.approved && context.approverIsDifferent)
         && !context.isCompensation
 };
 
@@ -318,7 +508,176 @@ fn paired_peer_to_json(rec: &PairedPeerRecord) -> Value {
     })
 }
 
-fn build_gap_toml(api_tokens: &[(&str, &str)], response_cache_enabled: bool) -> String {
+fn normalize_cua_app(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let base = trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(trimmed.as_str());
+    base.strip_suffix(".app").unwrap_or(base).to_owned()
+}
+
+fn validate_env_var_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() || name.len() > 64 {
+        return Err("apiKeyEnv must be a valid uppercase env var name (1..=64 chars)".to_owned());
+    }
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err("apiKeyEnv must not be empty".to_owned());
+    };
+    if !first.is_ascii_uppercase()
+        || !chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    {
+        return Err(
+            "apiKeyEnv must match ^[A-Z][A-Z0-9_]{0,63}$ (never paste raw API keys, INV-15)"
+                .to_owned(),
+        );
+    }
+    Ok(name.to_owned())
+}
+
+fn validate_router_settings(input: &GapRouterSettings) -> Result<GapRouterSettings, String> {
+    let provider = input.provider.trim().to_ascii_lowercase();
+    if !SUPPORTED_ROUTER_PROVIDERS.contains(&provider.as_str()) {
+        return Err(format!(
+            "unsupported router provider `{provider}` (expected one of: {})",
+            SUPPORTED_ROUTER_PROVIDERS.join(", ")
+        ));
+    }
+    let pqc_tls_mode = input.pqc_tls_mode.trim().to_ascii_lowercase();
+    if !matches!(
+        pqc_tls_mode.as_str(),
+        "hybrid_preferred" | "hybrid_strict" | "classical_only"
+    ) {
+        return Err(format!(
+            "unsupported router pqcTlsMode `{pqc_tls_mode}` (expected hybrid_preferred, hybrid_strict, or classical_only)"
+        ));
+    }
+    let endpoint = input
+        .endpoint
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            let lower = s.to_ascii_lowercase();
+            if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+                return Err(format!(
+                    "router endpoint must start with http:// or https://, got `{s}`"
+                ));
+            }
+            if has_forbidden_cua_scheme(s) || s.chars().any(char::is_whitespace) {
+                return Err(format!("invalid router endpoint URL `{s}`"));
+            }
+            Ok(s.to_owned())
+        })
+        .transpose()?;
+    let model = input
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let api_key_env = input
+        .api_key_env
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(validate_env_var_name)
+        .transpose()?;
+    let timeout_ms = input.timeout_ms.clamp(50, 30_000);
+    if let Some(conf) = input.min_confidence {
+        if !(0.0..=1.0).contains(&conf) || !conf.is_finite() {
+            return Err("router minConfidence must be finite within 0.0..=1.0".to_owned());
+        }
+    }
+    let max_len = input.max_len.map(|n| n.clamp(64, 131_072));
+    Ok(GapRouterSettings {
+        provider,
+        endpoint,
+        model,
+        api_key_env,
+        pqc_tls_mode,
+        timeout_ms,
+        min_confidence: input.min_confidence,
+        max_len,
+    })
+}
+
+fn validate_cdp_endpoint(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("browser cdpEndpoint must not be empty".to_owned());
+    }
+    if has_forbidden_cua_scheme(trimmed) {
+        return Err(format!("forbidden URL scheme in cdpEndpoint `{trimmed}` (CUA-003)"));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("ws://")
+        .or_else(|| lower.strip_prefix("wss://"))
+        .or_else(|| lower.strip_prefix("http://"))
+        .or_else(|| lower.strip_prefix("https://"))
+        .ok_or_else(|| {
+            "browser cdpEndpoint must use ws://, wss://, http://, or https://".to_owned()
+        })?;
+    if rest.is_empty() || rest.starts_with('/') || trimmed.chars().any(char::is_whitespace) {
+        return Err(format!("malformed browser cdpEndpoint `{trimmed}`"));
+    }
+    let authority = rest.split('/').next().unwrap_or(rest);
+    if authority.contains('@') {
+        return Err("browser cdpEndpoint must not embed userinfo credentials (INV-15)".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn parse_cua_isolation(raw: Option<&str>) -> Result<CuaIsolationMode, String> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("sandboxed") => Ok(CuaIsolationMode::Sandboxed),
+        Some("local_desktop") => Ok(CuaIsolationMode::LocalDesktop),
+        Some(other) => Err(format!(
+            "unsupported isolation mode `{other}` (expected sandboxed or local_desktop)"
+        )),
+    }
+}
+
+fn parse_computer_driver(raw: Option<&str>) -> Result<ComputerDriverKind, String> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("sandboxed") => Ok(ComputerDriverKind::Sandboxed),
+        Some("mac_os_ax") | Some("macos_ax") => Ok(ComputerDriverKind::MacOsAx),
+        Some("linux_at_spi") => Ok(ComputerDriverKind::LinuxAtSpi),
+        Some("windows_uia") => Ok(ComputerDriverKind::WindowsUia),
+        Some(other) => Err(format!(
+            "unsupported computer driver `{other}` (expected sandboxed, mac_os_ax, linux_at_spi, or windows_uia)"
+        )),
+    }
+}
+
+fn isolation_str(mode: CuaIsolationMode) -> &'static str {
+    match mode {
+        CuaIsolationMode::Sandboxed => "sandboxed",
+        CuaIsolationMode::LocalDesktop => "local_desktop",
+    }
+}
+
+fn driver_str(driver: ComputerDriverKind) -> &'static str {
+    match driver {
+        ComputerDriverKind::Sandboxed => "sandboxed",
+        ComputerDriverKind::MacOsAx => "mac_os_ax",
+        ComputerDriverKind::LinuxAtSpi => "linux_at_spi",
+        ComputerDriverKind::WindowsUia => "windows_uia",
+    }
+}
+
+fn toml_escape_string(raw: &str) -> String {
+    raw.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn build_gap_toml(
+    api_tokens: &[(&str, &str)],
+    response_cache_enabled: bool,
+    router: &GapRouterSettings,
+) -> String {
     let cache_block = if response_cache_enabled {
         r#"
 [gateway.response_cache]
@@ -329,6 +688,55 @@ max_entry_bytes = 262144
 "#
     } else {
         ""
+    };
+
+    let router_block = if router.provider == "local" {
+        String::new()
+    } else if router.provider == "laya_candle" {
+        let mut s = format!(
+            "\n[router]\nprovider = \"laya_candle\"\ntimeout_ms = {}\npqc_tls_mode = \"{}\"\n",
+            router.timeout_ms,
+            toml_escape_string(&router.pqc_tls_mode),
+        );
+        if let Some(ref model) = router.model {
+            s.push_str(&format!("model = \"{}\"\n", toml_escape_string(model)));
+        }
+        s
+    } else {
+        let effective_ep = router.endpoint.clone().or_else(|| {
+            matches!(
+                router.provider.as_str(),
+                "gemini_decision_1" | "gemini_decisions"
+            )
+            .then(|| DEFAULT_GEMINI_DECISIONS_ENDPOINT.to_owned())
+        });
+        if let Some(ep) = effective_ep {
+            let mut s = format!(
+                "\n[router]\nprovider = \"{}\"\ntimeout_ms = {}\npqc_tls_mode = \"{}\"\nendpoint = \"{}\"\n",
+                toml_escape_string(&router.provider),
+                router.timeout_ms,
+                toml_escape_string(&router.pqc_tls_mode),
+                toml_escape_string(&ep),
+            );
+            if let Some(ref model) = router.model {
+                s.push_str(&format!("model = \"{}\"\n", toml_escape_string(model)));
+            }
+            if let Some(ref env_name) = router.api_key_env {
+                s.push_str(&format!(
+                    "api_key_secret = \"env://{}\"\n",
+                    toml_escape_string(env_name)
+                ));
+            }
+            if let Some(conf) = router.min_confidence {
+                s.push_str(&format!("min_confidence = {conf}\n"));
+            }
+            if let Some(max_len) = router.max_len {
+                s.push_str(&format!("max_len = {max_len}\n"));
+            }
+            s
+        } else {
+            String::new()
+        }
     };
 
     let mut toml = format!(
@@ -346,11 +754,18 @@ operation_cache_enabled = true
 operation_cache_max_entries = 4096
 pre_parse_response_cache = true
 
+[exec.micro_batch]
+enabled = true
+window_us = 250
+max_batch = 64
+ring_capacity = 1024
+wait_strategy = "adaptive"
+
 [server.runtime]
 topology = "work_stealing"
 wait_strategy = "adaptive"
 tcp_nodelay = true
-
+{router_block}
 [security]
 policy_dir = "policies"
 four_eyes_approval = true
@@ -421,7 +836,7 @@ impl ColimaGapGateway {
         .await
     }
 
-    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` and LMAX fast-path configuration (`GAP v1.4.0`).
+    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` and LMAX fast-path configuration (`GAP v1.5.0`).
     pub async fn build_with_options_and_cache(
         base_dir: &Path,
         api_tokens: &[(&str, &str)],
@@ -429,12 +844,33 @@ impl ColimaGapGateway {
         response_cache_enabled: bool,
         a2a_base_url: Option<&str>,
     ) -> Result<Self, String> {
+        Self::build_with_full_options(
+            base_dir,
+            api_tokens,
+            peer_inbound,
+            response_cache_enabled,
+            a2a_base_url,
+            GapRouterSettings::default(),
+        )
+        .await
+    }
+
+    /// Builds a full native `EmbeddedGateway` with `ResponseCache`, `[exec.micro_batch]`, and System-1 Router v2 (`GAP v1.5.0`).
+    pub async fn build_with_full_options(
+        base_dir: &Path,
+        api_tokens: &[(&str, &str)],
+        peer_inbound: bool,
+        response_cache_enabled: bool,
+        a2a_base_url: Option<&str>,
+        router_config: GapRouterSettings,
+    ) -> Result<Self, String> {
+        let validated_router = validate_router_settings(&router_config)?;
         fs::create_dir_all(base_dir)
             .map_err(|e| format!("failed to prepare GAP base dir {}: {e}", base_dir.display()))?;
         write_policy_files(base_dir)?;
 
         let receipts = Arc::new(GapReceiptStore::new_in_dir(base_dir)?);
-        let toml = build_gap_toml(api_tokens, response_cache_enabled);
+        let toml = build_gap_toml(api_tokens, response_cache_enabled, &validated_router);
         let cfg = GapConfig::from_toml_str(&toml)
             .map_err(|e| format!("invalid GAP configuration: {e}"))?;
 
@@ -463,12 +899,19 @@ impl ColimaGapGateway {
             .with_branch("sandbox", TrustTier::T0, SandboxConnector::new())
             .map_err(|e| format!("failed to attach `sandbox` branch: {e}"))?
             .with_a2a_text_agent(Arc::new(ColimaAiA2aTextHandler::new()))
-            .with_decision_service(Arc::new(ColimaDecisionService::new()))
             .with_a2a_base_url(base_url)
             .with_peer_inbound(peer_inbound)
             .with_peer_inbound_require_mtls(false)
             .with_cedar_policy_with_schema(&cedar_schema, policies_src)
             .map_err(|e| format!("failed to compile Cedar policy set: {e}"))?;
+
+        let decision_router = Arc::new(HotSwappableDecisionService::from_settings(
+            &validated_router,
+            base_dir,
+        ));
+        let builder = builder.with_decision_service(
+            Arc::clone(&decision_router) as Arc<dyn DecisionEvaluationService>,
+        );
 
         let gateway = builder
             .build()
@@ -483,6 +926,9 @@ impl ColimaGapGateway {
             response_cache_enabled,
             tenant: TenantId::default_tenant(),
             policy_version_hex,
+            cua_state: Arc::new(RwLock::new(CuaRuntimeState::default())),
+            router_config: Arc::new(RwLock::new(validated_router)),
+            decision_router,
         })
     }
 
@@ -519,7 +965,7 @@ impl ColimaGapGateway {
         let transport_modes = self.gateway.transport_controller().status();
 
         GapStatusSummary {
-            protocol_version: "1.4.0".to_owned(),
+            protocol_version: "1.5.0".to_owned(),
             issuer: self.receipts.issuer().to_owned(),
             snapshot_generation: snap.generation,
             branch_set_hash: hex_encode(&snap.branch_set_hash),
@@ -537,12 +983,430 @@ impl ColimaGapGateway {
             response_cache_enabled: self.response_cache_enabled,
             operation_cache_enabled: true,
             pre_parse_response_cache: self.response_cache_enabled,
+            micro_batch_enabled: true,
             ipc_framing: "gapb-v1+ndjson".to_owned(),
             ipc_socket_path: ipc_sock,
             transport_modes,
+            cua: self.cua_status(),
+            router: self.router_status(),
             warnings,
             endpoints: GapEndpointsSummary::default(),
         }
+    }
+
+    /// Returns the live status of opt-in `M19` Computer-Use branches (`browser`, `computer`).
+    pub fn cua_status(&self) -> GapCuaStatusSummary {
+        let snap = self.gateway.assembled().snapshot_handle.pin();
+        let browser_mounted = snap.branches.values().any(|b| b.id.as_str() == "browser");
+        let computer_mounted = snap.branches.values().any(|b| b.id.as_str() == "computer");
+        let guard = self.cua_state.read().ok();
+
+        let browser = if let Some(spec) = guard.as_ref().and_then(|g| g.browser_spec.as_ref()) {
+            let tripped = guard
+                .as_ref()
+                .and_then(|g| g.browser_kill_switch.as_ref())
+                .is_some_and(gap_ngc_browser::KillSwitch::is_tripped);
+            GapBrowserCuaStatus {
+                enabled: browser_mounted,
+                trust_tier: "T2".to_owned(),
+                kill_switch_tripped: tripped,
+                cdp_endpoint: Some(spec.cdp_endpoint.clone()),
+                allowed_hosts: spec.allowed_hosts.clone(),
+                webmcp_enabled: spec.webmcp_enabled,
+                allow_screenshots: spec.allow_screenshots,
+                allow_set_of_mark: spec.allow_set_of_mark,
+                max_actions_per_session: spec.max_actions_per_session,
+                session_timeout_ms: spec.session_timeout_ms,
+            }
+        } else {
+            let tripped = guard
+                .as_ref()
+                .and_then(|g| g.browser_kill_switch.as_ref())
+                .is_some_and(gap_ngc_browser::KillSwitch::is_tripped);
+            GapBrowserCuaStatus {
+                enabled: browser_mounted,
+                trust_tier: "T2".to_owned(),
+                kill_switch_tripped: tripped,
+                cdp_endpoint: None,
+                allowed_hosts: Vec::new(),
+                webmcp_enabled: true,
+                allow_screenshots: false,
+                allow_set_of_mark: false,
+                max_actions_per_session: DEFAULT_CUA_MAX_ACTIONS_PER_SESSION,
+                session_timeout_ms: DEFAULT_CUA_SESSION_TIMEOUT_MS,
+            }
+        };
+
+        let computer = if let Some(spec) = guard.as_ref().and_then(|g| g.computer_spec.as_ref()) {
+            let tripped = guard
+                .as_ref()
+                .and_then(|g| g.computer_kill_switch.as_ref())
+                .is_some_and(gap_ngc_computer::KillSwitch::is_triggered);
+            GapComputerCuaStatus {
+                enabled: computer_mounted,
+                trust_tier: "T2".to_owned(),
+                isolation: isolation_str(spec.isolation).to_owned(),
+                driver: driver_str(spec.driver).to_owned(),
+                kill_switch_tripped: tripped,
+                allowed_apps: spec.allowed_apps.clone(),
+                denied_apps_count: spec.denied_apps.len(),
+                allow_screenshots: spec.allow_screenshots,
+                allow_set_of_mark: spec.allow_set_of_mark,
+                max_actions_per_session: spec.max_actions_per_session,
+                session_timeout_ms: spec.session_timeout_ms,
+            }
+        } else {
+            let tripped = guard
+                .as_ref()
+                .and_then(|g| g.computer_kill_switch.as_ref())
+                .is_some_and(gap_ngc_computer::KillSwitch::is_triggered);
+            GapComputerCuaStatus {
+                enabled: computer_mounted,
+                trust_tier: "T2".to_owned(),
+                isolation: "sandboxed".to_owned(),
+                driver: "sandboxed".to_owned(),
+                kill_switch_tripped: tripped,
+                allowed_apps: Vec::new(),
+                denied_apps_count: DEFAULT_CUA_DENIED_APPS.len(),
+                allow_screenshots: false,
+                allow_set_of_mark: false,
+                max_actions_per_session: DEFAULT_CUA_MAX_ACTIONS_PER_SESSION,
+                session_timeout_ms: DEFAULT_CUA_SESSION_TIMEOUT_MS,
+            }
+        };
+
+        GapCuaStatusSummary {
+            browser,
+            computer,
+            response_cache_excludes_cua: true,
+            execution_tier_priority: true,
+        }
+    }
+
+    /// Returns the active System-1 Router v2 configuration summary (`M18`).
+    pub fn router_status(&self) -> GapRouterStatusSummary {
+        let cfg = self
+            .router_config
+            .read()
+            .map_or_default(|g| g.clone());
+        let (_slot_provider, active_backend, using_native_s1, degraded_warning) =
+            self.decision_router.snapshot_meta();
+        GapRouterStatusSummary {
+            provider: cfg.provider,
+            endpoint: cfg.endpoint,
+            model: cfg.model,
+            api_key_env: cfg.api_key_env,
+            pqc_tls_mode: cfg.pqc_tls_mode,
+            timeout_ms: cfg.timeout_ms,
+            min_confidence: cfg.min_confidence,
+            max_len: cfg.max_len,
+            active_backend,
+            using_native_s1,
+            degraded_warning,
+            supported_providers: SUPPORTED_ROUTER_PROVIDERS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+        }
+    }
+
+    /// Configures and hot-mounts (or unmounts) the `browser` CUA branch at `TrustTier::T2` (`CUA-001`..`CUA-014`).
+    pub async fn configure_browser_cua(
+        &self,
+        input: ConfigureBrowserCuaInput,
+    ) -> Result<GapCuaStatusSummary, String> {
+        if !input.enabled {
+            let ks = self
+                .cua_state
+                .read()
+                .ok()
+                .and_then(|g| g.browser_kill_switch.clone());
+            if let Some(switch) = ks {
+                switch.trip();
+            }
+            let _ = self.gateway.unregister_branch("browser").await;
+            if let Ok(mut guard) = self.cua_state.write() {
+                guard.browser_spec = None;
+            }
+            if let Ok(raw) = serde_json::to_string(&input) {
+                let _ = crate::commands::knowledge_bank::set_setting(
+                    "gap_cua_browser_config".to_owned(),
+                    raw,
+                )
+                .await;
+            }
+            return Ok(self.cua_status());
+        }
+
+        let endpoint = validate_cdp_endpoint(input.cdp_endpoint.as_deref().unwrap_or_default())?;
+        let allowed_hosts: Vec<String> = input
+            .allowed_hosts
+            .iter()
+            .map(|h| h.trim().to_owned())
+            .filter(|h| !h.is_empty())
+            .collect();
+        let spec = BrowserBranchSpec {
+            cdp_endpoint: endpoint,
+            allowed_hosts,
+            webmcp_enabled: input.webmcp_enabled,
+            allow_screenshots: input.allow_screenshots,
+            max_screenshot_bytes: input
+                .max_screenshot_bytes
+                .unwrap_or(DEFAULT_CUA_MAX_SCREENSHOT_BYTES)
+                .clamp(1, MAX_CUA_MAX_SCREENSHOT_BYTES),
+            max_actions_per_session: input
+                .max_actions_per_session
+                .unwrap_or(DEFAULT_CUA_MAX_ACTIONS_PER_SESSION)
+                .clamp(1, MAX_CUA_MAX_ACTIONS_PER_SESSION),
+            allow_set_of_mark: input.allow_set_of_mark,
+            require_approval_for_destructive: true,
+            mask_sensitive_fields: true,
+            session_timeout_ms: input
+                .session_timeout_ms
+                .unwrap_or(DEFAULT_CUA_SESSION_TIMEOUT_MS)
+                .clamp(MIN_CUA_SESSION_TIMEOUT_MS, MAX_CUA_SESSION_TIMEOUT_MS),
+            auth: BranchAuthSpec::default(),
+        };
+
+        let redactor = Arc::new(Redactor::new());
+        let policy = BrowserPolicy::from_spec(spec.clone()).with_redactor(redactor);
+        let kill_switch = policy.kill_switch.clone();
+        let driver = Arc::new(CdpBrowserDriver::new(policy.clone()));
+        let connector = BrowserConnector::new("browser", policy, driver);
+
+        self.gateway
+            .register_branch("browser", connector, TrustTier::T2)
+            .await
+            .map_err(|e| format!("failed to hot-mount `browser` CUA branch: {e}"))?;
+
+        if let Ok(mut guard) = self.cua_state.write() {
+            guard.browser_spec = Some(spec);
+            guard.browser_kill_switch = Some(kill_switch);
+        }
+        if let Ok(raw) = serde_json::to_string(&input) {
+            let _ = crate::commands::knowledge_bank::set_setting(
+                "gap_cua_browser_config".to_owned(),
+                raw,
+            )
+            .await;
+        }
+        Ok(self.cua_status())
+    }
+
+    /// Configures and hot-mounts (or unmounts) the `computer` CUA branch at `TrustTier::T2` (`CUA-001`..`CUA-014`).
+    pub async fn configure_computer_cua(
+        &self,
+        input: ConfigureComputerCuaInput,
+    ) -> Result<GapCuaStatusSummary, String> {
+        if !input.enabled {
+            let ks = self
+                .cua_state
+                .read()
+                .ok()
+                .and_then(|g| g.computer_kill_switch.clone());
+            if let Some(switch) = ks {
+                switch.trigger();
+            }
+            let _ = self.gateway.unregister_branch("computer").await;
+            if let Ok(mut guard) = self.cua_state.write() {
+                guard.computer_spec = None;
+            }
+            if let Ok(raw) = serde_json::to_string(&input) {
+                let _ = crate::commands::knowledge_bank::set_setting(
+                    "gap_cua_computer_config".to_owned(),
+                    raw,
+                )
+                .await;
+            }
+            return Ok(self.cua_status());
+        }
+
+        let allowed_apps: Vec<String> = input
+            .allowed_apps
+            .iter()
+            .map(|a| a.trim().to_owned())
+            .filter(|a| !a.is_empty())
+            .collect();
+        if allowed_apps.is_empty() {
+            return Err("computer allowedApps must contain at least one application (CUA-008)".to_owned());
+        }
+        for app in &allowed_apps {
+            let norm = normalize_cua_app(app);
+            if DEFAULT_CUA_DENIED_APPS.iter().any(|d| *d == norm) {
+                return Err(format!(
+                    "application `{app}` is unconditionally denied by CUA security policy (CUA-008)"
+                ));
+            }
+        }
+
+        let isolation = parse_cua_isolation(input.isolation.as_deref())?;
+        if isolation == CuaIsolationMode::LocalDesktop && !input.allow_local_desktop {
+            return Err(
+                "local_desktop isolation requires explicit allowLocalDesktop = true (CUA-008)"
+                    .to_owned(),
+            );
+        }
+        let driver = parse_computer_driver(input.driver.as_deref())?;
+        let denied_apps: Vec<String> = DEFAULT_CUA_DENIED_APPS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+
+        let spec = ComputerBranchSpec {
+            isolation,
+            driver,
+            allow_local_desktop: input.allow_local_desktop,
+            allowed_apps,
+            denied_apps,
+            sandbox_endpoint: None,
+            allow_screenshots: input.allow_screenshots,
+            max_screenshot_bytes: input
+                .max_screenshot_bytes
+                .unwrap_or(DEFAULT_CUA_MAX_SCREENSHOT_BYTES)
+                .clamp(1, MAX_CUA_MAX_SCREENSHOT_BYTES),
+            max_actions_per_session: input
+                .max_actions_per_session
+                .unwrap_or(DEFAULT_CUA_MAX_ACTIONS_PER_SESSION)
+                .clamp(1, MAX_CUA_MAX_ACTIONS_PER_SESSION),
+            allow_set_of_mark: input.allow_set_of_mark,
+            require_approval_for_destructive: true,
+            mask_sensitive_fields: true,
+            session_timeout_ms: input
+                .session_timeout_ms
+                .unwrap_or(DEFAULT_CUA_SESSION_TIMEOUT_MS)
+                .clamp(MIN_CUA_SESSION_TIMEOUT_MS, MAX_CUA_SESSION_TIMEOUT_MS),
+            auth: BranchAuthSpec::default(),
+        };
+
+        let kill_switch = gap_ngc_computer::KillSwitch::new();
+        let cfg = ComputerConnectorConfig {
+            connector_id: "computer".to_owned(),
+            connector_version: "0.1.0".to_owned(),
+            spec: spec.clone(),
+            profile: Profile::Dev,
+            trust_tier: Some(TrustTier::T2),
+            driver: None,
+            vault: None,
+            redactor: Arc::new(Redactor::new()),
+            kill_switch: kill_switch.clone(),
+            snapshot_generation: 1,
+        };
+        let connector = ComputerConnector::new(cfg)
+            .map_err(|e| format!("failed to build `computer` CUA connector: {e}"))?;
+
+        self.gateway
+            .register_branch("computer", connector, TrustTier::T2)
+            .await
+            .map_err(|e| format!("failed to hot-mount `computer` CUA branch: {e}"))?;
+
+        if let Ok(mut guard) = self.cua_state.write() {
+            guard.computer_spec = Some(spec);
+            guard.computer_kill_switch = Some(kill_switch);
+        }
+        if let Ok(raw) = serde_json::to_string(&input) {
+            let _ = crate::commands::knowledge_bank::set_setting(
+                "gap_cua_computer_config".to_owned(),
+                raw,
+            )
+            .await;
+        }
+        Ok(self.cua_status())
+    }
+
+    /// Trips the cooperative emergency kill switch for `browser`, `computer`, or `all` (`CUA-010`).
+    pub async fn trigger_cua_kill_switch(
+        &self,
+        target: &str,
+        unregister: bool,
+    ) -> Result<GapCuaStatusSummary, String> {
+        let mode = target.trim().to_ascii_lowercase();
+        if !matches!(mode.as_str(), "all" | "browser" | "computer") {
+            return Err(format!(
+                "invalid kill-switch target `{target}` (expected all, browser, or computer)"
+            ));
+        }
+        let hit_browser = mode == "all" || mode == "browser";
+        let hit_computer = mode == "all" || mode == "computer";
+
+        let (browser_ks, computer_ks) = {
+            let mut guard = self
+                .cua_state
+                .write()
+                .map_err(|_| "CUA state lock poisoned".to_owned())?;
+            let b_ks = if hit_browser {
+                let sw = guard
+                    .browser_kill_switch
+                    .get_or_insert_with(gap_ngc_browser::KillSwitch::new)
+                    .clone();
+                if unregister {
+                    guard.browser_spec = None;
+                }
+                Some(sw)
+            } else {
+                None
+            };
+            let c_ks = if hit_computer {
+                let sw = guard
+                    .computer_kill_switch
+                    .get_or_insert_with(gap_ngc_computer::KillSwitch::new)
+                    .clone();
+                if unregister {
+                    guard.computer_spec = None;
+                }
+                Some(sw)
+            } else {
+                None
+            };
+            (b_ks, c_ks)
+        };
+
+        if let Some(sw) = browser_ks {
+            sw.trip();
+            if unregister {
+                let _ = self.gateway.unregister_branch("browser").await;
+            }
+        }
+        if let Some(sw) = computer_ks {
+            sw.trigger();
+            if unregister {
+                let _ = self.gateway.unregister_branch("computer").await;
+            }
+        }
+        Ok(self.cua_status())
+    }
+
+    /// Validates, persists, and live hot-swaps System-1 Router v2 settings (`gap_router_config`, zero restart).
+    pub async fn set_router_config(
+        &self,
+        input: GapRouterSettings,
+    ) -> Result<GapRouterStatusSummary, String> {
+        let validated = validate_router_settings(&input)?;
+        let raw = serde_json::to_string(&validated)
+            .map_err(|e| format!("failed to serialize router config: {e}"))?;
+        crate::commands::knowledge_bank::set_setting("gap_router_config".to_owned(), raw)
+            .await
+            .map_err(|e| format!("failed to persist gap_router_config: {e}"))?;
+
+        let next_slot = build_decision_slot(&validated, &self.base_dir);
+        self.decision_router.swap(next_slot);
+        if let Ok(mut guard) = self.router_config.write() {
+            *guard = validated;
+        }
+        Ok(self.router_status())
+    }
+
+    /// Unregisters only optional dynamic CUA branches (`browser` or `computer`).
+    pub async fn unregister_dynamic_branch(&self, branch_id: &str) -> Result<u64, String> {
+        let id = branch_id.trim();
+        if !matches!(id, "browser" | "computer") {
+            return Err(format!(
+                "refusing to unregister core branch `{id}`; only `browser` and `computer` are removable"
+            ));
+        }
+        self.gateway
+            .unregister_branch(id)
+            .await
+            .map_err(|e| format!("failed to unregister `{id}` branch: {e}"))
     }
 
     /// Returns the Unix domain socket path used by `local_ipc` (`hub.sock`).
@@ -550,7 +1414,7 @@ impl ColimaGapGateway {
         self.base_dir.join("hub.sock")
     }
 
-    /// Returns live status across all 3 `GraphProtocol v1.4.0` transport modes (`OPS-050`).
+    /// Returns live status across all 3 `GraphProtocol v1.5.0` transport modes (`OPS-050`).
     pub fn transport_modes_status(&self) -> TransportModesStatusSnapshot {
         self.gateway.transport_controller().status()
     }
@@ -1051,6 +1915,13 @@ pub async fn global_gateway() -> Result<Arc<ColimaGapGateway>, String> {
                     .ok()
                     .flatten()
                     .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+            let router_config = crate::commands::knowledge_bank::get_setting("gap_router_config".to_owned())
+                .await
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<GapRouterSettings>(&raw).ok())
+                .and_then(|cfg| validate_router_settings(&cfg).ok())
+                .unwrap_or_default();
             #[cfg(unix)]
             let local_ipc_enabled =
                 crate::commands::knowledge_bank::get_setting("gap_local_ipc".to_owned())
@@ -1058,14 +1929,45 @@ pub async fn global_gateway() -> Result<Arc<ColimaGapGateway>, String> {
                     .ok()
                     .flatten()
                     .is_none_or(|v| !v.trim().eq_ignore_ascii_case("false"));
-            let gw = ColimaGapGateway::build_with_options_and_cache(
+            let gw = ColimaGapGateway::build_with_full_options(
                 &base_dir,
                 &[("colima-api-client", token.as_str())],
                 peer_inbound,
                 response_cache_enabled,
                 None,
+                router_config,
             )
             .await?;
+            if !crate::path_util::is_test_environment() {
+                if let Some(raw_browser) =
+                    crate::commands::knowledge_bank::get_setting("gap_cua_browser_config".to_owned())
+                        .await
+                        .ok()
+                        .flatten()
+                {
+                    if let Ok(input) = serde_json::from_str::<ConfigureBrowserCuaInput>(&raw_browser) {
+                        if input.enabled {
+                            if let Err(err) = gw.configure_browser_cua(input).await {
+                                eprintln!("[colima-ui] warning: failed to restore browser CUA branch: {err}");
+                            }
+                        }
+                    }
+                }
+                if let Some(raw_computer) =
+                    crate::commands::knowledge_bank::get_setting("gap_cua_computer_config".to_owned())
+                        .await
+                        .ok()
+                        .flatten()
+                {
+                    if let Ok(input) = serde_json::from_str::<ConfigureComputerCuaInput>(&raw_computer) {
+                        if input.enabled {
+                            if let Err(err) = gw.configure_computer_cua(input).await {
+                                eprintln!("[colima-ui] warning: failed to restore computer CUA branch: {err}");
+                            }
+                        }
+                    }
+                }
+            }
             #[cfg(unix)]
             if local_ipc_enabled && !crate::path_util::is_test_environment() {
                 if let Err(err) = gw.enable_local_ipc(true, None).await {
@@ -1076,6 +1978,18 @@ pub async fn global_gateway() -> Result<Arc<ColimaGapGateway>, String> {
         })
         .await
         .cloned()
+}
+
+/// Returns the active gateway ONLY if already initialized (never spawns a gateway).
+pub fn try_active_gateway() -> Option<Arc<ColimaGapGateway>> {
+    if let Ok(guard) = test_override_lock().read() {
+        if let Some(ref weak) = *guard {
+            if let Some(arc) = weak.upgrade() {
+                return Some(arc);
+            }
+        }
+    }
+    GLOBAL_GATEWAY.get().cloned()
 }
 
 /// Returns the active test override if installed, otherwise [`global_gateway`].

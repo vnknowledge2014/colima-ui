@@ -29,6 +29,13 @@ const {
   mockAcceptLanQr,
   mockPromoteLanPeer,
   mockRevokeLanPeer,
+  mockGetCuaStatus,
+  mockConfigureBrowserCua,
+  mockConfigureComputerCua,
+  mockTriggerCuaKillSwitch,
+  mockGetRouterConfig,
+  mockSetRouterConfig,
+  mockSubscribeGraphqlStream,
   mockGlobalToast,
   mockClipboardWrite,
 } = vi.hoisted(() => ({
@@ -53,6 +60,13 @@ const {
   mockAcceptLanQr: vi.fn(),
   mockPromoteLanPeer: vi.fn(),
   mockRevokeLanPeer: vi.fn(),
+  mockGetCuaStatus: vi.fn(),
+  mockConfigureBrowserCua: vi.fn(),
+  mockConfigureComputerCua: vi.fn(),
+  mockTriggerCuaKillSwitch: vi.fn(),
+  mockGetRouterConfig: vi.fn(),
+  mockSetRouterConfig: vi.fn(),
+  mockSubscribeGraphqlStream: vi.fn(),
   mockGlobalToast: vi.fn(),
   mockClipboardWrite: vi.fn(),
 }));
@@ -80,6 +94,13 @@ vi.mock("../../lib/api/gap", () => ({
     acceptLanQr: mockAcceptLanQr,
     promoteLanPeer: mockPromoteLanPeer,
     revokeLanPeer: mockRevokeLanPeer,
+    getCuaStatus: mockGetCuaStatus,
+    configureBrowserCua: mockConfigureBrowserCua,
+    configureComputerCua: mockConfigureComputerCua,
+    triggerCuaKillSwitch: mockTriggerCuaKillSwitch,
+    getRouterConfig: mockGetRouterConfig,
+    setRouterConfig: mockSetRouterConfig,
+    subscribeGraphqlStream: mockSubscribeGraphqlStream,
   },
 }));
 
@@ -97,7 +118,7 @@ import type {
 } from "../../lib/api/gap";
 
 const SAMPLE_STATUS: GapStatusSummary = {
-  protocolVersion: "1.4.0",
+  protocolVersion: "1.5.0",
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 3,
   branchSetHash: "bhash-0123456789abcd",
@@ -575,7 +596,7 @@ describe("GapExplorerModal", () => {
     );
   });
 
-  it("displays real branch count (not groupCount) and supports GAP v1.4.0 cost & executionReceipt", async () => {
+  it("displays real branch count (not groupCount) and supports GAP v1.5.0 cost & executionReceipt", async () => {
     mockGetMetaGraph.mockResolvedValue({
       ...SAMPLE_METAGRAPH,
       groupCount: 255, // Legacy server field; must not be shown as branch count
@@ -661,6 +682,66 @@ describe("GapExplorerModal", () => {
     await fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
     await waitFor(() =>
       expect(mockRevokeLanPeer).toHaveBeenCalledWith("peer-qr-1"),
+    );
+  });
+
+  it("opens the Computer-Use (CUA) tab and triggers the Emergency Kill Switch", async () => {
+    const cuaIdle = {
+      browser: {
+        enabled: true,
+        trustTier: "T2",
+        killSwitchTripped: false,
+        cdpEndpoint: "ws://127.0.0.1:9222/devtools/browser",
+        allowedHosts: ["example.com"],
+        webmcpEnabled: true,
+        allowScreenshots: false,
+        allowSetOfMark: false,
+        maxActionsPerSession: 100,
+        sessionTimeoutMs: 30000,
+      },
+      computer: {
+        enabled: false,
+        trustTier: "T2",
+        isolation: "sandboxed",
+        driver: "sandboxed",
+        killSwitchTripped: false,
+        allowedApps: ["Notes"],
+        deniedAppsCount: 23,
+        allowScreenshots: false,
+        allowSetOfMark: false,
+        maxActionsPerSession: 100,
+        sessionTimeoutMs: 30000,
+      },
+      responseCacheExcludesCua: true,
+      executionTierPriority: true,
+    };
+    mockGetCuaStatus.mockResolvedValue(cuaIdle);
+    mockGetRouterConfig.mockResolvedValue({
+      provider: "local",
+      endpoint: null,
+      model: null,
+      apiKeyEnv: null,
+      pqcTlsMode: "hybrid_preferred",
+      timeoutMs: 400,
+      minConfidence: null,
+      maxLen: null,
+      activeBackend: "local",
+    });
+    mockTriggerCuaKillSwitch.mockResolvedValue({
+      ...cuaIdle,
+      browser: { ...cuaIdle.browser, enabled: false, killSwitchTripped: true },
+    });
+
+    render(GapExplorerModal, {
+      props: { open: true, onClose: () => {} },
+    });
+
+    await fireEvent.click(screen.getByRole("tab", { name: /Computer-Use \(CUA\)/i }));
+    expect(await screen.findByTestId("gap-cua-panel")).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole("button", { name: /Emergency Kill Switch/i }));
+    await waitFor(() =>
+      expect(mockTriggerCuaKillSwitch).toHaveBeenCalledWith("all", true),
     );
   });
 });

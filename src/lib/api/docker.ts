@@ -26,6 +26,15 @@ export type QuickFixAction =
   | { kind: "viewFullLogs" }
   | { kind: "askAiAgent" };
 
+export interface S1TriageSummary {
+  category: string;
+  confidence: number;
+  model: string;
+  router: string;
+  outputTokens: number;
+  probabilities: Array<{ key: string; probability: number }>;
+}
+
 export interface StoppedDiagnosis {
   containerId: string;
   image: string;
@@ -36,6 +45,7 @@ export interface StoppedDiagnosis {
   evidenceLine?: string | null;
   exitCode: number;
   quickFixes: QuickFixAction[];
+  s1Triage?: S1TriageSummary | null;
 }
 
 export interface EnvNeed {

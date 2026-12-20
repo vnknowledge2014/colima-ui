@@ -1,4 +1,4 @@
-//! In-process zero-spawn GraphProtocol NGC (`gap.ngc.v1.Connector`) branches for ColimaUI (`v1.4.0`).
+//! In-process zero-spawn GraphProtocol NGC (`gap.ngc.v1.Connector`) branches for ColimaUI (`v1.5.0`).
 //!
 //! All 8 domain branches (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox`) share this
 //! module's schema generator, prost<->JSON converters, bounded idempotency replay cache (`FED-010`),

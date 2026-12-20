@@ -6,7 +6,7 @@ const E2E_TOKEN = "e2e-web-token-colimaui";
 const METAGRAPH_PAYLOAD = {
   generation: 1,
   branchSetHash: "bhash-e2e-123456",
-  groupCount: 303,
+  groupCount: 310,
   tokensEstimate: 100,
   branches: [
     {
@@ -41,9 +41,9 @@ const METAGRAPH_PAYLOAD = {
       synopsis: "System info, settings, TLS roots & GAP status",
       nodeCategories: ["Setting"],
       edgePredicates: ["CONFIGURES"],
-      operationCount: 65,
-      readOnlyCount: 42,
-      mutatingCount: 23,
+      operationCount: 72,
+      readOnlyCount: 44,
+      mutatingCount: 28,
     },
     {
       id: "kb",
@@ -109,14 +109,14 @@ const METAGRAPH_PAYLOAD = {
 };
 
 const GAP_STATUS_PAYLOAD = {
-  protocolVersion: "1.4.0",
+  protocolVersion: "1.5.0",
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 1,
   branchSetHash: "bhash-e2e-123456",
   branchCount: 8,
-  operationCount: 303,
-  readOnlyCount: 158,
-  mutatingCount: 145,
+  operationCount: 310,
+  readOnlyCount: 160,
+  mutatingCount: 150,
   policyVersionHex: "0xdeadbeef12345678",
   policyVersionU64: 1,
   ed25519KeyId: "colima-ed-1",
@@ -177,7 +177,7 @@ async function installWebBackendRoutes(page: Page) {
         contentType: "application/json",
         body: JSON.stringify({
           ok: true,
-          protocol: "gap-v1.4.0",
+          protocol: "gap-v1.5.0",
           service: "colima-ui",
         }),
       });
@@ -532,11 +532,11 @@ test.describe("ColimaUI Web Mode E2E", () => {
       expect(overflow, `Horizontal overflow detected on ${label}`).toBe(false);
     }
 
-    // Settings shows bumped version v0.4.0 & browser-only update text
-    await expect(page.getByText("About ColimaUI")).toBeVisible();
-    await expect(page.getByText(/v0\.4\.0/i)).toBeVisible();
+    // Settings shows bumped version v0.4.0 & GitHub Releases update checker text
+    await expect(page.locator("#settings-about").getByText("About ColimaUI")).toBeVisible();
+    await expect(page.locator("#settings-about").getByText(/v0\.4\.0/i)).toBeVisible();
     await expect(
-      page.getByText(/Automatic updates are available in the desktop app/i),
+      page.locator("#settings-updates").getByText(/Checks the latest ColimaUI release on GitHub Releases/i),
     ).toBeVisible();
 
     // GraphProtocol Explorer fixes (branch count, built-in Explain, Cost & Inspect Receipt)
@@ -544,9 +544,9 @@ test.describe("ColimaUI Web Mode E2E", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByText(/Gen #1 · 8 branches · 303 ops · ~100 tokens/i),
+      dialog.getByText(/Gen #1 · 8 branches · 310 ops · ~100 tokens/i),
     ).toBeVisible();
-    await expect(dialog.getByText(/303 branches/i)).toHaveCount(0);
+    await expect(dialog.getByText(/310 branches/i)).toHaveCount(0);
 
     await dialog.getByRole("button", { name: /^Explain$/i }).click();
     await expect(dialog.getByTestId("gap-explain-report")).toBeVisible();

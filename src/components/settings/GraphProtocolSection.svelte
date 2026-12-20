@@ -13,6 +13,15 @@
   let errorMsg = $state<string | null>(null);
   let explorerOpen = $state(false);
   let explorerTab = $state<GapExplorerTab>("playground");
+  let routerProviderDraft = $state("local");
+  let routerTlsDraft = $state("hybrid_preferred");
+
+  const cuaActiveCount = $derived(
+    (status?.cua?.browser?.enabled ? 1 : 0) + (status?.cua?.computer?.enabled ? 1 : 0),
+  );
+  const cuaKillTripped = $derived(
+    Boolean(status?.cua?.browser?.killSwitchTripped || status?.cua?.computer?.killSwitchTripped),
+  );
 
   const quickEndpoints = $derived([
     {
@@ -52,7 +61,10 @@
     loading = true;
     errorMsg = null;
     try {
-      status = await gapApi.getStatus();
+      const next = await gapApi.getStatus();
+      status = next;
+      if (next.router?.provider) routerProviderDraft = next.router.provider;
+      if (next.router?.pqcTlsMode) routerTlsDraft = next.router.pqcTlsMode;
     } catch (e) {
       errorMsg = String(e);
     } finally {
@@ -150,17 +162,45 @@
     }
   }
 
+  async function handleSaveRouter() {
+    if (!status) return;
+    togglingSetting = "router";
+    try {
+      const res = await gapApi.setRouterConfig({
+        provider: routerProviderDraft,
+        pqcTlsMode: routerTlsDraft,
+      });
+      status = { ...status, router: res.router };
+      globalToast(
+        "success",
+        res.restartRequired
+          ? t("gap.router_saved_toast", {
+              default: "System-1 Router v2 saved ({provider}) — restart ColimaUI to apply",
+              provider: res.router.provider,
+            })
+          : t("s1.applied_live_toast", {
+              default: "System-1 Decision switched live to {provider} (no restart required).",
+              provider: res.router.provider,
+            }),
+      );
+    } catch (e) {
+      globalToast("error", String(e));
+    } finally {
+      togglingSetting = null;
+    }
+  }
+
   onMount(() => {
     void loadStatus();
   });
 </script>
 
 <SettingsSection
-  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.4.0)" })}
+  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.5.0)" })}
   icon="Network"
   description={t("gap.section_desc", {
     default:
-      "Post-quantum verified GraphQL, SSE Subscriptions, MCP (2026-07-28), AG-UI v1.0, and Dual-Mode A2A v1.0 gateway over your local Colima runtime.",
+      "Post-quantum verified GraphQL, live SSE Subscriptions, MCP (2026-07-28), AG-UI v1.0, Dual-Mode A2A v1.0, System-1 Router v2, and opt-in Computer-Use (browser/computer).",
   })}
 >
   <div class="gap-section-body">
@@ -199,6 +239,23 @@
               {t("gap.fast_path_badge", { default: "LMAX Fast-Path · GAPB v1" })}
             </span>
           {/if}
+          <span class="badge {cuaKillTripped ? 'gap-badge-danger' : cuaActiveCount > 0 ? 'gap-badge-ipc' : 'gap-badge-cache'}">
+            <Icon name="Shield" size={12} />
+            {#if cuaKillTripped}
+              {t("gap.cua_badge_killed", { default: "CUA: Kill Switch Tripped" })}
+            {:else if cuaActiveCount > 0}
+              {t("gap.cua_badge_active", { default: "CUA: {count} active", count: cuaActiveCount })}
+            {:else}
+              {t("gap.cua_badge_ready", { default: "CUA: Off (Fail-Closed)" })}
+            {/if}
+          </span>
+          <span class="badge gap-badge-pqc">
+            <Icon name="Robot" size={12} />
+            {t("gap.router_badge", {
+              default: "S1: {provider}",
+              provider: status.router?.provider ?? "local",
+            })}
+          </span>
         {/if}
       </div>
 
@@ -211,6 +268,22 @@
         >
           <Icon name="Refresh" size={14} />
           {t("gap.refresh", { default: "Refresh" })}
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost"
+          onclick={() => openExplorer("decide")}
+        >
+          <Icon name="Bolt" size={14} />
+          {t("gap.open_decide_tab", { default: "System-1 Decide" })}
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost"
+          onclick={() => openExplorer("cua")}
+        >
+          <Icon name="Shield" size={14} />
+          {t("gap.open_cua_tab", { default: "Computer-Use (CUA)" })}
         </button>
         <button
           type="button"
@@ -377,6 +450,44 @@
               : t("gap.state_off", { default: "Off" })}
           </button>
         </div>
+
+        <div class="gap-control-row">
+          <div class="gap-control-copy">
+            <span class="gap-control-title">
+              {t("gap.router_label", { default: "System-1 Router v2" })}
+            </span>
+            <span class="gap-control-desc">
+              {t("gap.router_desc", {
+                default: "Select local calibrated or remote /v1/systemone & Gemini Decisions v2 router",
+              })}
+            </span>
+          </div>
+          <div class="gap-router-inline">
+            <select
+              class="input select gap-router-select"
+              aria-label={t("gap.router_label", { default: "System-1 Router v2" })}
+              bind:value={routerProviderDraft}
+            >
+              <option value="local">local</option>
+              <option value="laya_candle">laya_candle</option>
+              <option value="laya_serve">laya_serve</option>
+              <option value="jev">jev</option>
+              <option value="jev_lts">jev_lts</option>
+              <option value="gemini_decision_1">gemini_decision_1</option>
+              <option value="gemini_decisions">gemini_decisions</option>
+              <option value="receptron_laya">receptron_laya</option>
+              <option value="http_sidecar">http_sidecar</option>
+            </select>
+            <button
+              type="button"
+              class="btn btn-ghost gap-toggle-btn"
+              disabled={togglingSetting !== null}
+              onclick={() => void handleSaveRouter()}
+            >
+              {t("gap.router_save_btn", { default: "Save" })}
+            </button>
+          </div>
+        </div>
       </div>
     {/if}
 
@@ -462,6 +573,26 @@
     color: var(--accent-green);
     border: 1px solid var(--border-primary);
     text-transform: none;
+  }
+
+  .gap-badge-danger {
+    background: var(--bg-secondary);
+    color: var(--accent-red);
+    border: 1px solid var(--accent-red);
+    text-transform: none;
+  }
+
+  .gap-router-inline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .gap-router-select {
+    width: auto;
+    padding: 4px 8px;
+    font-size: var(--text-xs);
   }
 
   .gap-controls-strip {

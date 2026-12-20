@@ -1,4 +1,4 @@
-//! Native GraphProtocol (`GAP v1.4.0`) CLI handlers (`cui gap ...`).
+//! Native GraphProtocol (`GAP v1.5.0`) CLI handlers (`cui gap ...`).
 //!
 //! All operations execute exclusively through GraphQL (`/graphql`) when ColimaUI Desktop is
 //! running, or fall back to the embedded in-process `ColimaGapGateway`.
@@ -73,7 +73,7 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
         let proto = val
             .get("protocolVersion")
             .and_then(Value::as_str)
-            .unwrap_or("1.4.0");
+            .unwrap_or("1.5.0");
         let issuer = val
             .get("issuer")
             .and_then(Value::as_str)
@@ -159,6 +159,14 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
             "  Transports   : local_ipc={} | offline_lan={} | paired_peers={peers}",
             if ipc_on { "on" } else { "off" },
             if lan_on { "on" } else { "off" }
+        );
+        let b_on = val.pointer("/cua/browser/enabled").and_then(Value::as_bool).unwrap_or(false);
+        let c_on = val.pointer("/cua/computer/enabled").and_then(Value::as_bool).unwrap_or(false);
+        let r_prov = val.pointer("/router/provider").and_then(Value::as_str).unwrap_or("local");
+        println!(
+            "  CUA / Router : browser={} | computer={} | router={r_prov}",
+            if b_on { "on" } else { "off" },
+            if c_on { "on" } else { "off" }
         );
         println!("  Cedar Policy : {policy}");
         println!("  Signing Keys : Ed25519={ed_kid} | ML-DSA-65={pqc_kid}");
@@ -768,7 +776,7 @@ pub async fn handle_gap_modes(
             .pointer("/http_server/bound_endpoint")
             .and_then(Value::as_str)
             .unwrap_or("desktop-managed");
-        println!("GAP v1.4.0 Transport Modes ({active} controller doors active)");
+        println!("GAP v1.5.0 Transport Modes ({active} controller doors active)");
         println!("  local_ipc   : {ipc_ep}");
         println!("  offline_lan : {lan_ep}");
         println!("  http_server : {http_ep}");
@@ -860,6 +868,357 @@ pub async fn handle_gap_unpair(
     } else {
         let id = val.get("peerId").and_then(Value::as_str).unwrap_or("-");
         println!("Revoked offline LAN peer `{id}`.");
+    }
+    Ok(())
+}
+
+/// Handle `cui gap cua status`.
+pub async fn handle_gap_cua_status(
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let val = gap_call(
+        client,
+        "query",
+        "gapCuaStatus",
+        json!({}),
+        Duration::from_secs(10),
+    )
+    .await?;
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        let b_on = val.pointer("/browser/enabled").and_then(Value::as_bool).unwrap_or(false);
+        let b_kill = val.pointer("/browser/killSwitchTripped").and_then(Value::as_bool).unwrap_or(false);
+        let c_on = val.pointer("/computer/enabled").and_then(Value::as_bool).unwrap_or(false);
+        let c_kill = val.pointer("/computer/killSwitchTripped").and_then(Value::as_bool).unwrap_or(false);
+        println!("GAP v1.5.0 Computer-Use (M19 · TrustTier T2 · ResponseCache excluded)");
+        println!("  browser  : enabled={b_on} killSwitchTripped={b_kill}");
+        println!("  computer : enabled={c_on} killSwitchTripped={c_kill}");
+    }
+    Ok(())
+}
+
+/// Handle `cui gap cua browser`.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_gap_cua_browser(
+    enabled: bool,
+    cdp_endpoint: Option<String>,
+    allowed_hosts: Vec<String>,
+    webmcp: bool,
+    screenshots: bool,
+    max_actions: Option<u32>,
+    timeout_ms: Option<u32>,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let val = gap_call(
+        client,
+        "mutation",
+        "gapConfigureBrowserCua",
+        json!({
+            "enabled": enabled,
+            "cdpEndpoint": cdp_endpoint,
+            "allowedHosts": allowed_hosts,
+            "webmcpEnabled": webmcp,
+            "allowScreenshots": screenshots,
+            "maxActionsPerSession": max_actions,
+            "sessionTimeoutMs": timeout_ms,
+        }),
+        Duration::from_secs(15),
+    )
+    .await?;
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        println!(
+            "Browser CUA branch updated: enabled={}",
+            val.pointer("/browser/enabled").and_then(Value::as_bool).unwrap_or(false)
+        );
+    }
+    Ok(())
+}
+
+/// Handle `cui gap cua computer`.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_gap_cua_computer(
+    enabled: bool,
+    allowed_apps: Vec<String>,
+    isolation: String,
+    driver: String,
+    screenshots: bool,
+    max_actions: Option<u32>,
+    timeout_ms: Option<u32>,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let allow_local_desktop = isolation.trim() == "local_desktop";
+    let val = gap_call(
+        client,
+        "mutation",
+        "gapConfigureComputerCua",
+        json!({
+            "enabled": enabled,
+            "allowedApps": allowed_apps,
+            "isolation": isolation,
+            "driver": driver,
+            "allowLocalDesktop": allow_local_desktop,
+            "allowScreenshots": screenshots,
+            "maxActionsPerSession": max_actions,
+            "sessionTimeoutMs": timeout_ms,
+        }),
+        Duration::from_secs(15),
+    )
+    .await?;
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        println!(
+            "Computer CUA branch updated: enabled={}",
+            val.pointer("/computer/enabled").and_then(Value::as_bool).unwrap_or(false)
+        );
+    }
+    Ok(())
+}
+
+/// Handle `cui gap cua kill`.
+pub async fn handle_gap_cua_kill(
+    target: String,
+    unregister: bool,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let val = gap_call(
+        client,
+        "mutation",
+        "gapTriggerCuaKillSwitch",
+        json!({ "target": target, "unregister": unregister }),
+        Duration::from_secs(10),
+    )
+    .await?;
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        println!("CUA kill switch triggered for target `{target}` (unregister={unregister}).");
+    }
+    Ok(())
+}
+
+/// Handle `cui gap router status`.
+pub async fn handle_gap_router_status(
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let val = gap_call(
+        client,
+        "query",
+        "gapRouterConfig",
+        json!({}),
+        Duration::from_secs(10),
+    )
+    .await?;
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        println!(
+            "System-1 Router v2: provider={} active={} native_s1={} tls={}",
+            val.get("provider").and_then(Value::as_str).unwrap_or("local"),
+            val.get("activeBackend").and_then(Value::as_str).unwrap_or("local"),
+            val.get("usingNativeS1").and_then(Value::as_bool).unwrap_or(false),
+            val.get("pqcTlsMode").and_then(Value::as_str).unwrap_or("hybrid_preferred")
+        );
+        if let Some(warn) = val.get("degradedWarning").and_then(Value::as_str) {
+            println!("  Warning: {warn}");
+        }
+    }
+    Ok(())
+}
+
+/// Handle `cui gap router set`.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_gap_router_set(
+    provider: String,
+    endpoint: Option<String>,
+    model: Option<String>,
+    api_key_env: Option<String>,
+    pqc_tls_mode: String,
+    timeout_ms: u64,
+    min_confidence: Option<f64>,
+    max_len: Option<usize>,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let val = gap_call(
+        client,
+        "mutation",
+        "gapSetRouterConfig",
+        json!({
+            "provider": provider,
+            "endpoint": endpoint,
+            "model": model,
+            "apiKeyEnv": api_key_env,
+            "pqcTlsMode": pqc_tls_mode,
+            "timeoutMs": timeout_ms,
+            "minConfidence": min_confidence,
+            "maxLen": max_len,
+        }),
+        Duration::from_secs(10),
+    )
+    .await?;
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        let applied_live = val
+            .get("appliedLive")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let active = val
+            .pointer("/router/activeBackend")
+            .and_then(Value::as_str)
+            .unwrap_or(&provider);
+        if applied_live {
+            println!("Applied System-1 Router v2 provider `{provider}` live (active={active}, no restart required).");
+        } else {
+            println!("Saved System-1 Router v2 provider `{provider}` (restart ColimaUI to apply).");
+        }
+        if let Some(warn) = val.pointer("/router/degradedWarning").and_then(Value::as_str) {
+            println!("  Warning: {warn}");
+        }
+    }
+    Ok(())
+}
+
+/// Parse repeatable `KEY=DESC` criteria flags for `cui gap decide`.
+pub fn parse_decide_criteria(raw: &[String]) -> Result<Vec<Value>, String> {
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        let (k, d) = item.split_once('=').ok_or_else(|| {
+            format!("invalid --criteria entry `{item}` (expected KEY=DESCRIPTION)")
+        })?;
+        let key = k.trim();
+        let desc = d.trim();
+        if key.is_empty() || desc.is_empty() {
+            return Err(format!(
+                "invalid --criteria entry `{item}` (key and description must be non-empty)"
+            ));
+        }
+        out.push(json!({ "key": key, "description": desc }));
+    }
+    Ok(out)
+}
+
+/// Handle `cui gap decide --kind <noul|choice|score> --instructions ... --state ... --criteria KEY=DESC`.
+pub async fn handle_gap_decide(
+    kind: String,
+    instructions: String,
+    state: String,
+    criteria: Vec<String>,
+    key: String,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let kind_enum = match kind.trim().to_ascii_uppercase().as_str() {
+        "NOUL" => "NOUL",
+        "CHOICE" => "CHOICE",
+        "SCORE" => "SCORE",
+        other => {
+            return Err(format!(
+                "unsupported --kind `{other}` (expected noul, choice, or score)"
+            ));
+        }
+    };
+    let state_val: Value =
+        serde_json::from_str(&state).map_err(|e| format!("invalid --state JSON: {e}"))?;
+    let criteria_vals = parse_decide_criteria(&criteria)?;
+    let gql = r#"query System1DecideCli($input: DecideInput!) {
+        gap {
+            decide(input: $input) {
+                status
+                model
+                router
+                inputTokens
+                outputTokens
+                warning
+                answers {
+                    key
+                    kind
+                    choice
+                    score
+                    noul
+                    yes
+                    confidence
+                    probabilities {
+                        key
+                        probability
+                    }
+                }
+            }
+        }
+    }"#;
+    let envelope = gap_raw(
+        client,
+        gql,
+        Some(json!({
+            "input": {
+                "state": state_val,
+                "questions": [{
+                    "key": key,
+                    "kind": kind_enum,
+                    "instructions": instructions,
+                    "criteria": criteria_vals,
+                }],
+            }
+        })),
+        false,
+        false,
+        Duration::from_secs(15),
+    )
+    .await?;
+    check_gql_errors(&envelope)?;
+    let val = envelope
+        .pointer("/data/gap/decide")
+        .cloned()
+        .unwrap_or(Value::Null);
+
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        let status = val.get("status").and_then(Value::as_str).unwrap_or("UNKNOWN");
+        let model = val.get("model").and_then(Value::as_str).unwrap_or("-");
+        let router = val.get("router").and_then(Value::as_str).unwrap_or("-");
+        let in_tok = val.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
+        let out_tok = val.get("outputTokens").and_then(Value::as_u64).unwrap_or(0);
+        println!("Status : {status}");
+        println!("Model  : {model}");
+        println!("Router : {router}");
+        println!("Tokens : {in_tok} in / {out_tok} out");
+        if let Some(warn) = val.get("warning").and_then(Value::as_str) {
+            println!("Warn   : {warn}");
+        }
+        if let Some(answers) = val.get("answers").and_then(Value::as_array) {
+            for ans in answers {
+                let ak = ans.get("key").and_then(Value::as_str).unwrap_or("?");
+                let conf = ans.get("confidence").and_then(Value::as_f64).unwrap_or(0.0);
+                let verdict = if let Some(choice) = ans.get("choice").and_then(Value::as_str) {
+                    choice.to_owned()
+                } else if let Some(yes) = ans.get("yes").and_then(Value::as_bool) {
+                    let p = ans.get("noul").and_then(Value::as_f64).unwrap_or(0.0);
+                    format!("{} (noul={p:.3})", if yes { "YES" } else { "NO" })
+                } else if let Some(score) = ans.get("score").and_then(Value::as_f64) {
+                    format!("{score:.3}")
+                } else {
+                    "-".to_owned()
+                };
+                println!("Answer [{ak}]: {verdict} (confidence={:.1}%)", conf * 100.0);
+                if let Some(probs) = ans.get("probabilities").and_then(Value::as_array) {
+                    for p in probs {
+                        let pk = p.get("key").and_then(Value::as_str).unwrap_or("?");
+                        let pv = p.get("probability").and_then(Value::as_f64).unwrap_or(0.0);
+                        println!("  - {pk}: {:.1}%", pv * 100.0);
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }

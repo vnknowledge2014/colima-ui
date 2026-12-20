@@ -120,13 +120,16 @@ describe("Images.svelte table layout & row action controls", () => {
     expect(tagPills[0].getAttribute("title")).toBe("ubuntu24.04");
     expect(tagPills[1].getAttribute("title")).toBe("22-bookworm-slim");
 
-    const firstRowActionBtns = rowActionsCells[0].querySelectorAll("button");
+    const firstRowActionBtns = rowActionsCells[0].querySelectorAll(".vtable-actions > button");
     expect(firstRowActionBtns.length).toBe(4);
     for (const btn of Array.from(firstRowActionBtns)) {
       expect(btn.classList.contains("btn-icon")).toBe(true);
       expect(btn.getAttribute("data-tooltip")).toBeTruthy();
       expect(btn.getAttribute("aria-label")).toBeTruthy();
     }
+    const overflowTrigger = rowActionsCells[0].querySelector(".vtable-actions-overflow .action-overflow-trigger");
+    expect(overflowTrigger?.classList.contains("btn-icon")).toBe(true);
+    expect(overflowTrigger?.getAttribute("aria-label")).toBeTruthy();
   });
 
   it("opens inline tag editor, inspects details, and opens confirmation modal via action buttons", async () => {

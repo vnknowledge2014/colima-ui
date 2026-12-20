@@ -94,7 +94,9 @@
     <p class="none">{t("security.none_at_severity", { default: "Nothing at this severity." })}</p>
   {:else}
     <div class="table-wrap" tabindex="0" role="region" aria-label={t("security.findings_heading", { default: "Known vulnerabilities" })}>
-      <table>
+      <table
+        style={`--label-severity: "${t("security.col_severity", { default: "Severity" }).replace(/"/g, '\\"')}"; --label-id: "${t("security.col_id", { default: "Advisory" }).replace(/"/g, '\\"')}"; --label-package: "${t("security.col_package", { default: "Package" }).replace(/"/g, '\\"')}"; --label-installed: "${t("security.col_installed", { default: "Installed" }).replace(/"/g, '\\"')}"; --label-fixed: "${t("security.col_fixed", { default: "Fixed in" }).replace(/"/g, '\\"')}";`}
+      >
         <thead>
           <tr>
             <th>{t("security.col_severity", { default: "Severity" })}</th>
@@ -182,6 +184,7 @@
     max-block-size: 480px;
     scrollbar-gutter: stable;
     overscroll-behavior: contain;
+    container: findings-table / inline-size;
   }
   .table-wrap:focus-visible {
     outline: 2px solid var(--accent-blue);
@@ -227,5 +230,44 @@
     margin: 0;
     font-size: var(--text-sm);
     color: var(--text-secondary);
+  }
+  @container findings-table (inline-size < 620px) {
+    table,
+    tbody,
+    tr,
+    td {
+      display: block;
+      inline-size: 100%;
+    }
+    thead {
+      display: none;
+    }
+    tr {
+      padding: 10px 12px;
+      margin-block-end: 8px;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      background: var(--bg-secondary);
+    }
+    td {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 4px 0;
+      border-bottom: none;
+    }
+    td::before {
+      font-family: var(--font-sans);
+      font-size: var(--text-xs);
+      font-weight: 600;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+    td:nth-child(1)::before { content: var(--label-severity) ": "; }
+    td:nth-child(2)::before { content: var(--label-id) ": "; }
+    td:nth-child(3)::before { content: var(--label-package) ": "; }
+    td:nth-child(4)::before { content: var(--label-installed) ": "; }
+    td:nth-child(5)::before { content: var(--label-fixed) ": "; }
   }
 </style>

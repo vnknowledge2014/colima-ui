@@ -1,5 +1,12 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { computeShellLayout, layoutState, resetLayoutState, recomputeShellLayout } from "./layout.svelte";
+import {
+  computeShellLayout,
+  layoutState,
+  resetLayoutState,
+  recomputeShellLayout,
+  openSidebarDrawer,
+  closeSidebarDrawer,
+} from "./layout.svelte";
 import { uiState } from "../store.svelte";
 
 afterEach(() => {
@@ -97,5 +104,33 @@ describe("computeShellLayout adaptive rules", () => {
     recomputeShellLayout(false);
     expect(layoutState.manualSidebarOverride).toBeNull();
     expect(uiState.sidebarCollapsed).toBe(false);
+  });
+
+  it("switches sidebar to drawer mode below 620px and auto-closes drawer when widening", () => {
+    const res = computeShellLayout({
+      windowWidth: 520,
+      aiPanelOpen: false,
+      aiPanelWidth: 400,
+      userSidebarCollapsed: true,
+      manualSidebarOverride: null,
+    });
+    expect(res.shellTier).toBe("narrow");
+    expect(res.sidebarMode).toBe("drawer");
+    expect(res.aiPanelOverlay).toBe(true);
+    expect(res.shouldCollapseSidebar).toBe(false);
+
+    layoutState.windowWidth = 520;
+    recomputeShellLayout(false);
+    expect(layoutState.sidebarMode).toBe("drawer");
+    openSidebarDrawer();
+    expect(layoutState.sidebarDrawerOpen).toBe(true);
+    closeSidebarDrawer();
+    expect(layoutState.sidebarDrawerOpen).toBe(false);
+
+    openSidebarDrawer();
+    layoutState.windowWidth = 768;
+    recomputeShellLayout(false);
+    expect(layoutState.sidebarMode).toBe("rail");
+    expect(layoutState.sidebarDrawerOpen).toBe(false);
   });
 });

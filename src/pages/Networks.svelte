@@ -241,7 +241,7 @@
     <div style="padding: 16px; background: var(--bg-secondary); border-radius: 12px; margin-bottom: 16px; border: 1px solid var(--border-primary);">
       <h3 style="margin: 0 0 12px; font-size: var(--text-base);">{t('networks.create_title', { default: 'Create Network' })}</h3>
       <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
-        <div style="flex: 1; min-width: 180px;">
+        <div style="flex: 1; min-width: min(100%, 180px);">
           <label for="netName" style="display: block; font-size: var(--text-sm); color: var(--text-secondary); margin-bottom: 4px;">{t('networks.name', { default: 'Name' })}</label>
           <input id="netName" type="text" bind:value={newName} placeholder="my-network" style="width: 100%; padding: 8px 12px; background: var(--bg-primary); border: 1px solid var(--border-primary); border-radius: 6px; color: var(--text-primary); font-size: var(--text-sm);" onkeydown={(e) => e.key === 'Enter' && handleCreate()} />
         </div>
@@ -255,7 +255,7 @@
             <option value="ipvlan">ipvlan</option>
           </select>
         </div>
-        <div style="flex: 1; min-width: 180px;">
+        <div style="flex: 1; min-width: min(100%, 180px);">
           <label for="netSubnet" style="display: block; font-size: var(--text-sm); color: var(--text-secondary); margin-bottom: 4px;">{t('networks.subnet', { default: 'Subnet (optional)' })}</label>
           <input id="netSubnet" type="text" bind:value={newSubnet} placeholder="172.28.0.0/16" style="width: 100%; padding: 8px 12px; background: var(--bg-primary); border: 1px solid var(--border-primary); border-radius: 6px; color: var(--text-primary); font-size: var(--text-sm);" onkeydown={(e) => e.key === 'Enter' && handleCreate()} />
         </div>

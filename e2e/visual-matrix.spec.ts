@@ -4,11 +4,12 @@ const E2E_TOKEN = "e2e-visual-matrix-token";
 const API_ORIGIN = "http://127.0.0.1:11420";
 
 const VIEWPORTS = [
-  { name: "desktop-1440", width: 1440, height: 900, expectCollapsed: false, expectOverlayAi: false },
-  { name: "laptop-1280", width: 1280, height: 800, expectCollapsed: false, expectOverlayAi: false },
-  { name: "tablet-1024", width: 1024, height: 768, expectCollapsed: true, expectOverlayAi: false },
-  { name: "split-768", width: 768, height: 680, expectCollapsed: true, expectOverlayAi: true },
-  { name: "compact-640", width: 640, height: 640, expectCollapsed: true, expectOverlayAi: true },
+  { name: "desktop-1440", width: 1440, height: 900, expectCollapsed: false, expectOverlayAi: false, expectDrawer: false },
+  { name: "laptop-1280", width: 1280, height: 800, expectCollapsed: false, expectOverlayAi: false, expectDrawer: false },
+  { name: "tablet-1024", width: 1024, height: 768, expectCollapsed: true, expectOverlayAi: false, expectDrawer: false },
+  { name: "split-768", width: 768, height: 680, expectCollapsed: true, expectOverlayAi: true, expectDrawer: false },
+  { name: "compact-640", width: 640, height: 640, expectCollapsed: true, expectOverlayAi: true, expectDrawer: false },
+  { name: "drawer-520", width: 520, height: 760, expectCollapsed: false, expectOverlayAi: true, expectDrawer: true },
 ] as const;
 
 const MATRIX_OP_DATA: Record<string, unknown> = {
@@ -41,7 +42,7 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
       id: "gap-audit-pack",
       name: "GraphProtocol Audit Pack",
       version: "1.0.0",
-      description: "Inspect GAP v1.4.0 supergraph health and receipts.",
+      description: "Inspect GAP v1.5.0 supergraph health and receipts.",
       author: "ColimaUI",
       category: "security",
       actions: [
@@ -65,7 +66,7 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
   labsList: [
     {
       id: "lab-gap-pqc",
-      title: "GraphProtocol v1.4.0 & PQC Receipt Verification",
+      title: "GraphProtocol v1.5.0 & PQC Receipt Verification",
       summary: "Inspect the 8-branch supergraph and hybrid keys.",
       difficulty: "advanced",
       estimatedMinutes: 10,
@@ -91,19 +92,19 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
     labId: "lab-gap-pqc",
     stepId: "check-gap-supergraph",
     passed: true,
-    message: "Embedded 8-branch GAP v1.4.0 supergraph healthy.",
-    observedSummary: "protocol=1.4.0, branches=8, ops=303",
+    message: "Embedded 8-branch GAP v1.5.0 supergraph healthy.",
+    observedSummary: "protocol=1.5.0, branches=8, ops=310",
     verifiedAt: "2026-12-14T00:00:00Z",
   },
   gapStatus: {
-    protocolVersion: "1.4.0",
+    protocolVersion: "1.5.0",
     issuer: "did:web:localhost:colima-ui",
     snapshotGeneration: 1,
     branchSetHash: "bhash-visual-matrix",
     branchCount: 8,
-    operationCount: 303,
-    readOnlyCount: 158,
-    mutatingCount: 145,
+    operationCount: 310,
+    readOnlyCount: 160,
+    mutatingCount: 150,
     policyVersionHex: "0xdeadbeef01",
     policyVersionU64: 1,
     ed25519KeyId: "colimaui-ed25519-1",
@@ -113,6 +114,46 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
     peerInbound: false,
     snapshotCacheHit: true,
     responseCacheEnabled: true,
+    cua: {
+      browser: {
+        enabled: false,
+        trustTier: "T2",
+        killSwitchTripped: false,
+        cdpEndpoint: null,
+        allowedHosts: [],
+        webmcpEnabled: true,
+        allowScreenshots: false,
+        allowSetOfMark: false,
+        maxActionsPerSession: 100,
+        sessionTimeoutMs: 30000,
+      },
+      computer: {
+        enabled: false,
+        trustTier: "T2",
+        isolation: "sandboxed",
+        driver: "sandboxed",
+        killSwitchTripped: false,
+        allowedApps: [],
+        deniedAppsCount: 23,
+        allowScreenshots: false,
+        allowSetOfMark: false,
+        maxActionsPerSession: 100,
+        sessionTimeoutMs: 30000,
+      },
+      responseCacheExcludesCua: true,
+      executionTierPriority: true,
+    },
+    router: {
+      provider: "local",
+      endpoint: null,
+      model: null,
+      apiKeyEnv: null,
+      pqcTlsMode: "hybrid_preferred",
+      timeoutMs: 400,
+      minConfidence: null,
+      maxLen: null,
+      activeBackend: "local",
+    },
     warnings: [],
     endpoints: {
       graphql: `${API_ORIGIN}/graphql`,
@@ -124,6 +165,59 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
       agentCard: `${API_ORIGIN}/.well-known/agent-card.json`,
       jwks: `${API_ORIGIN}/.well-known/gap-jwks.json`,
     },
+  },
+  gapCuaStatus: {
+    browser: {
+      enabled: false,
+      trustTier: "T2",
+      killSwitchTripped: false,
+      cdpEndpoint: null,
+      allowedHosts: [],
+      webmcpEnabled: true,
+      allowScreenshots: false,
+      allowSetOfMark: false,
+      maxActionsPerSession: 100,
+      sessionTimeoutMs: 30000,
+    },
+    computer: {
+      enabled: false,
+      trustTier: "T2",
+      isolation: "sandboxed",
+      driver: "sandboxed",
+      killSwitchTripped: false,
+      allowedApps: [],
+      deniedAppsCount: 23,
+      allowScreenshots: false,
+      allowSetOfMark: false,
+      maxActionsPerSession: 100,
+      sessionTimeoutMs: 30000,
+    },
+    responseCacheExcludesCua: true,
+    executionTierPriority: true,
+  },
+  gapRouterConfig: {
+    provider: "local",
+    endpoint: null,
+    model: null,
+    apiKeyEnv: null,
+    pqcTlsMode: "hybrid_preferred",
+    timeoutMs: 400,
+    minConfidence: null,
+    maxLen: null,
+    activeBackend: "local:colima-s1-calibrated",
+    usingNativeS1: false,
+    degradedWarning: null,
+  },
+  checkReleaseUpdate: {
+    currentVersion: "0.4.0",
+    latestVersion: "0.4.0",
+    updateAvailable: false,
+    releaseUrl: "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.4.0",
+    releaseName: "v0.4.0",
+    releaseNotes: "",
+    hasSignedManifest: false,
+    noPublishedRelease: false,
+    source: "github_releases_api",
   },
   systemCheck: {
     os: "macos",
@@ -384,7 +478,7 @@ async function installMatrixRoutes(page: Page) {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ ok: true, protocol: "gap-v1.4.0", service: "colima-ui" }),
+        body: JSON.stringify({ ok: true, protocol: "gap-v1.5.0", service: "colima-ui" }),
       });
       return;
     }
@@ -408,6 +502,43 @@ async function installMatrixRoutes(page: Page) {
     const q = body.query ?? "";
     const vars = body.variables ?? {};
 
+    if (q.includes("gap {") && q.includes("decide(")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: {
+            gap: {
+              decide: {
+                status: "COMPLETED",
+                model: "laya-candle",
+                router: "s1:laya-candle",
+                inputTokens: 38,
+                outputTokens: 0,
+                warning: null,
+                answers: [
+                  {
+                    key: "safe_to_heal",
+                    kind: "NOUL",
+                    choice: null,
+                    score: null,
+                    noul: 0.84,
+                    yes: true,
+                    confidence: 0.84,
+                    probabilities: [
+                      { key: "yes", probability: 0.84 },
+                      { key: "no", probability: 0.16 },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      });
+      return;
+    }
+
     if (q.includes("__metaGraph")) {
       await route.fulfill({
         status: 200,
@@ -416,7 +547,7 @@ async function installMatrixRoutes(page: Page) {
           data: {
             __metaGraph: {
               generation: 1,
-              groupCount: 303,
+              groupCount: 310,
               tokensEstimate: 100,
               branches: [],
             },
@@ -456,6 +587,29 @@ async function installMatrixRoutes(page: Page) {
                 modified: "",
               },
             ];
+    } else if (opName === "gapSetRouterConfig") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: {
+            gapSetRouterConfig: {
+              ok: true,
+              data: {
+                restartRequired: false,
+                appliedLive: true,
+                router: {
+                  ...MATRIX_OP_DATA.gapRouterConfig,
+                  provider: "laya_candle",
+                  activeBackend: "s1:laya-candle",
+                  usingNativeS1: true,
+                },
+              },
+            },
+          },
+        }),
+      });
+      return;
     } else if (opName in MATRIX_OP_DATA) {
       payload = MATRIX_OP_DATA[opName];
     }
@@ -569,13 +723,23 @@ test.describe("Playwright Visual Matrix QA", () => {
       await installMatrixRoutes(page);
       await page.goto(`/#token=${E2E_TOKEN}`);
 
-      // 1. Dashboard / initial view + shell auto-collapse / icon geometry
-      await expect(page.locator('[data-tour-id="nav-dashboard"]')).toBeVisible({ timeout: 10_000 });
-      await page.locator('[data-tour-id="nav-dashboard"]').click();
-      await assertSidebarGeometry(page, `${vp.name}:dashboard`, vp.expectCollapsed);
-      await assertNoHorizontalOverflow(page, `${vp.name}:dashboard`);
+      // 1. Dashboard / initial view + shell auto-collapse / drawer / icon geometry
+      if (vp.expectDrawer) {
+        const navTrigger = page.getByRole("button", { name: /Open navigation/i });
+        await expect(navTrigger).toBeVisible({ timeout: 10_000 });
+        await navTrigger.click();
+        await expect(page.locator("aside.sidebar.drawer-open")).toBeVisible();
+        await page.locator('[data-tour-id="nav-dashboard"]').click();
+        await expect(page.locator("aside.sidebar.drawer-open")).toHaveCount(0);
+        await assertNoHorizontalOverflow(page, `${vp.name}:dashboard`);
+      } else {
+        await expect(page.locator('[data-tour-id="nav-dashboard"]')).toBeVisible({ timeout: 10_000 });
+        await page.locator('[data-tour-id="nav-dashboard"]').click();
+        await assertSidebarGeometry(page, `${vp.name}:dashboard`, vp.expectCollapsed);
+        await assertNoHorizontalOverflow(page, `${vp.name}:dashboard`);
+      }
 
-      if (vp.expectOverlayAi) {
+      if (vp.expectOverlayAi && !vp.expectDrawer) {
         await page.locator('[data-tour-id="nav-ai-chat"]').click();
         await expect(page.locator(".ai-panel.overlay")).toBeVisible();
         await expect(page.locator(".ai-panel-backdrop")).toBeVisible();
@@ -584,7 +748,15 @@ test.describe("Playwright Visual Matrix QA", () => {
         await expect(page.locator(".ai-panel.overlay")).toBeHidden();
       }
 
-      // 2. Images -> Adaptive vtable -> Image Inspector Drawer (Layers + Files) -> Buildx Builders
+      const openNavIfDrawer = async () => {
+        if (vp.expectDrawer) {
+          await page.getByRole("button", { name: /Open navigation/i }).click();
+          await expect(page.locator("aside.sidebar.drawer-open")).toBeVisible();
+        }
+      };
+
+      // 2. Images -> Adaptive vtable -> Priority+ overflow -> Image Inspector Drawer (Layers + Files) -> Buildx Builders
+      await openNavIfDrawer();
       await page.locator('[data-tour-id="nav-images"]').click();
       await expect(page.getByText("nginx")).toBeVisible();
       await assertNoHorizontalOverflow(page, `${vp.name}:images`);
@@ -594,6 +766,8 @@ test.describe("Playwright Visual Matrix QA", () => {
           return el ? el.scrollWidth <= el.clientWidth + 2 : false;
         });
         expect(vtableFits, `Images vtable card mode fits at ${vp.name}`).toBe(true);
+        const overflowBtn = page.locator(".content-header-actions .toolbar-overflow .action-overflow-trigger");
+        await expect(overflowBtn).toBeVisible();
       }
 
       await page.getByRole("button", { name: "Inspect nginx:latest", exact: true }).click();
@@ -612,6 +786,7 @@ test.describe("Playwright Visual Matrix QA", () => {
       await assertNoHorizontalOverflow(page, `${vp.name}:buildx`);
 
       // 3. Sandboxes
+      await openNavIfDrawer();
       await page.locator('[data-tour-id="nav-sandboxes"]').click();
       await expect(page.getByText("agent-fix")).toBeVisible();
       await assertConsistentCheckboxes(page, `${vp.name}:sandboxes`);
@@ -638,6 +813,7 @@ test.describe("Playwright Visual Matrix QA", () => {
       await assertNoHorizontalOverflow(page, `${vp.name}:sandboxes`);
 
       // 4. Kubernetes -> Deployments + Migrate Modal -> OpenShift Routes
+      await openNavIfDrawer();
       await page.locator('[data-tour-id="nav-kubernetes"]').click();
       await page.getByRole("button", { name: /^Deployments$/i }).click();
       await expect(page.getByText("web-api")).toBeVisible();
@@ -658,7 +834,8 @@ test.describe("Playwright Visual Matrix QA", () => {
       await expect(page.getByText(/OpenShift Route API/i)).toBeVisible();
       await assertNoHorizontalOverflow(page, `${vp.name}:k8s-routes`);
 
-      // 5. Settings -> Search Bar, CLI Installer & Registries/Proxy
+      // 5. Settings -> Search Bar, CLI Installer & Registries/Proxy + GAP v1.5.0 CUA tab
+      await openNavIfDrawer();
       await page.locator('[data-tour-id="nav-settings"]').click();
       const searchBox = page.getByRole("searchbox", { name: /Search settings/i });
       await expect(searchBox).toBeVisible();
@@ -669,8 +846,31 @@ test.describe("Playwright Visual Matrix QA", () => {
       }
       await expect(page.getByText("Registry Login (Keychain)")).toBeVisible();
       await expect(page.locator("option", { hasText: "Docker Hub (docker.io)" })).toHaveCount(1);
-      await expect(page.getByText("Declarative Extensions")).toBeVisible();
+      await expect(page.locator("#settings-extensions").getByText("Declarative Extensions")).toBeVisible();
       await expect(page.getByText("GraphProtocol Audit Pack")).toBeVisible();
+      await expect(page.locator("#settings-system1-decision").getByText(/System-1 Decision Engine/i)).toBeVisible();
+
+      // Verify wide-screen Settings TOC navigation rail adapts cleanly without empty left-pinning void
+      const toc = page.locator("nav.settings-toc");
+      if (vp.width >= 1440) {
+        await expect(toc).toBeVisible();
+        const layoutBox = await page.locator(".settings-layout").boundingBox();
+        expect(layoutBox).not.toBeNull();
+        if (layoutBox) {
+          expect(layoutBox.width).toBeGreaterThan(950);
+        }
+      } else if (vp.width <= 640) {
+        await expect(toc).toBeHidden();
+      }
+
+      // Run System-1 live test inside Settings card
+      await page.getByRole("button", { name: /Run System-1 Test/i }).click();
+      await expect(page.getByText(/38 in \/ 0 out tokens/i)).toBeVisible();
+
+      // Verify Updates checks cleanly via GitHub Releases fallback in browser mode
+      await page.getByRole("button", { name: /Check for updates/i }).click();
+      await expect(page.getByText(/You are on the latest version/i)).toBeVisible();
+
       await assertConsistentCheckboxes(page, `${vp.name}:settings`);
       const announcementsBox = page.getByRole("checkbox", {
         name: /Show release notes and security advisories/i,
@@ -686,11 +886,54 @@ test.describe("Playwright Visual Matrix QA", () => {
       );
       await assertNoHorizontalOverflow(page, `${vp.name}:settings`);
 
+      // Verify GAP Explorer CUA tab renders cleanly with zero overflow
+      await page.getByRole("button", { name: /Open GAP Explorer/i }).click();
+      const gapDialog = page.getByRole("dialog");
+      await expect(gapDialog).toBeVisible();
+      await gapDialog.getByRole("tab", { name: /System-1 Decide/i }).click();
+      await expect(gapDialog.getByTestId("gap-decide-panel")).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:gap-decide`);
+      await gapDialog.getByRole("tab", { name: /Computer-Use \(CUA\)/i }).click();
+      await expect(gapDialog.getByTestId("gap-cua-panel")).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:gap-cua`);
+      await gapDialog.getByRole("button", { name: /^Close$/i }).click();
+      await expect(gapDialog).toBeHidden();
+
+      // Verify simulated macOS Overlay traffic-light safe-area (x: 0..84, y: 0..38) on compact/drawer widths
+      if (vp.width <= 640) {
+        const overlaps = await page.evaluate(() => {
+          const shell = document.querySelector<HTMLElement>(".app-layout");
+          if (!shell) return ["missing .app-layout"];
+          const hadTauri = shell.classList.contains("tauri-app");
+          shell.classList.add("tauri-app");
+          void shell.offsetHeight;
+          const hits: string[] = [];
+          const candidates = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              ".drawer-nav-trigger, .sidebar-header button, .content-header button",
+            ),
+          );
+          for (const el of candidates) {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) continue;
+            const overlapsX = r.left < 84 && r.right > 0;
+            const overlapsY = r.top < 38 && r.bottom > 0;
+            if (overlapsX && overlapsY) {
+              hits.push(`${el.tagName}.${el.className}@(${Math.round(r.left)},${Math.round(r.top)})`);
+            }
+          }
+          if (!hadTauri) shell.classList.remove("tauri-app");
+          return hits;
+        });
+        expect(overlaps, `macOS traffic-light safe-area overlaps at ${vp.name}`).toEqual([]);
+      }
+
       // 6. Help -> Interactive Labs -> Verify Step
+      await openNavIfDrawer();
       await page.getByRole("button", { name: "Help", exact: true }).click();
       await page.getByRole("tab", { name: "Interactive Labs" }).click();
       await expect(
-        page.getByRole("heading", { name: "GraphProtocol v1.4.0 & PQC Receipt Verification" }),
+        page.getByRole("heading", { name: "GraphProtocol v1.5.0 & PQC Receipt Verification" }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Verify Step" }).first().click();
       await expect(page.getByText("PASSED")).toBeVisible();

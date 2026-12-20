@@ -448,6 +448,21 @@
   gap: 12px;
 }
 
+@container main-pane (inline-size < 620px) {
+  .resource-card-body {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .resource-card-body > :last-child:not(:first-child) {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+  }
+}
+
 .resource-card-main {
   display: flex;
   align-items: center;
@@ -515,6 +530,7 @@
   border-bottom: 1px solid var(--border-primary);
   font-weight: 600;
   font-size: var(--text-lg);
+  text-wrap: balance;
 }
 
 .settings-section-body {
@@ -525,6 +541,7 @@
   margin: 0 0 20px;
   font-size: var(--text-sm);
   color: var(--text-secondary);
+  text-wrap: pretty;
 }
 
 /* Recessed block inside a settings card: code samples, empty states, grouped
@@ -616,6 +633,10 @@
   white-space: nowrap;
 }
 
+.vtable-actions-overflow {
+  display: none;
+}
+
 /* Cells holding tooltip-bearing elements (action buttons, error badges) must
    not clip the tooltip, which is positioned above the element. */
 .vtable-cell:has([data-tooltip]) {
@@ -652,18 +673,26 @@
     display: none;
   }
 
+  .vtable-actions-secondary {
+    display: none !important;
+  }
+
+  .vtable-actions-overflow {
+    display: inline-flex;
+  }
+
   .vtable-compact-meta {
     display: block;
   }
 
   .vtable-adaptive-images .vtable-header,
   .vtable-adaptive-images .vtable-row:not(.vtable-expanded) {
-    grid-template-columns: 36px minmax(140px, 1.8fr) minmax(100px, 1fr) 84px minmax(144px, max-content);
+    grid-template-columns: 36px minmax(140px, 1.8fr) minmax(100px, 1fr) 84px minmax(92px, max-content);
   }
 
   .vtable-adaptive-containers .vtable-header,
   .vtable-adaptive-containers .vtable-row:not(.vtable-expanded) {
-    grid-template-columns: 36px minmax(130px, 1.4fr) minmax(100px, 1fr) minmax(115px, 145px) minmax(144px, max-content);
+    grid-template-columns: 36px minmax(130px, 1.4fr) minmax(100px, 1fr) minmax(115px, 145px) minmax(92px, max-content);
   }
 }
 

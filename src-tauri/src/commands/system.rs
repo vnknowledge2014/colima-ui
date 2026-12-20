@@ -774,6 +774,210 @@ pub fn start_resource_saver_daemon(state: Arc<RwLock<ResourceSaverState>>) {
     });
 }
 
+/// Summary of the latest ColimaUI GitHub release check (fallback when signed `latest.json` is absent).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseUpdateCheck {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub release_name: String,
+    pub release_notes: String,
+    pub published_at: Option<String>,
+    pub has_signed_manifest: bool,
+    pub no_published_release: bool,
+    pub source: String,
+}
+
+const GITHUB_RELEASES_PAGE_URL: &str = "https://github.com/vnknowledge2014/colima-ui/releases";
+const GITHUB_RELEASES_LATEST_API_URL: &str =
+    "https://api.github.com/repos/vnknowledge2014/colima-ui/releases/latest";
+
+fn parse_semver(raw: &str) -> (u64, u64, u64, Option<String>) {
+    let trimmed = raw
+        .trim()
+        .strip_prefix('v')
+        .or_else(|| raw.trim().strip_prefix('V'))
+        .unwrap_or_else(|| raw.trim());
+    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) => (c, Some(p.trim().to_owned()).filter(|s| !s.is_empty())),
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    (major, minor, patch, pre)
+}
+
+fn compare_prerelease(a: &str, b: &str) -> std::cmp::Ordering {
+    let a_parts: Vec<&str> = a.split('.').collect();
+    let b_parts: Vec<&str> = b.split('.').collect();
+    for (pa, pb) in a_parts.iter().zip(b_parts.iter()) {
+        let ord = match (pa.parse::<u64>(), pb.parse::<u64>()) {
+            (Ok(na), Ok(nb)) => na.cmp(&nb),
+            (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+            (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+            (Err(_), Err(_)) => pa.cmp(pb),
+        };
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    a_parts.len().cmp(&b_parts.len())
+}
+
+/// Compare two SemVer strings (with optional leading `v`/`V` and prerelease suffix).
+pub fn compare_semver(current: &str, latest: &str) -> std::cmp::Ordering {
+    let (cmaj, cmin, cpat, cpre) = parse_semver(current);
+    let (lmaj, lmin, lpat, lpre) = parse_semver(latest);
+    match (cmaj, cmin, cpat).cmp(&(lmaj, lmin, lpat)) {
+        std::cmp::Ordering::Equal => match (cpre, lpre) {
+            (None, None) => std::cmp::Ordering::Equal,
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (Some(a), Some(b)) => compare_prerelease(&a, &b),
+        },
+        other => other,
+    }
+}
+
+fn normalize_version_display(raw: &str) -> String {
+    let trimmed = raw.trim();
+    trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed)
+        .to_owned()
+}
+
+/// Check the latest published ColimaUI release via GitHub Releases API using merged TLS roots.
+pub async fn check_github_release_update() -> Result<ReleaseUpdateCheck, String> {
+    check_github_release_update_at(GITHUB_RELEASES_LATEST_API_URL, env!("CARGO_PKG_VERSION")).await
+}
+
+/// Testable helper that fetches a GitHub Releases JSON endpoint and compares against `current_version`.
+pub async fn check_github_release_update_at(
+    api_url: &str,
+    current_version: &str,
+) -> Result<ReleaseUpdateCheck, String> {
+    let current = normalize_version_display(current_version);
+    let client = crate::tls_roots::client_builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent(format!("ColimaUI/{current}"))
+        .build()
+        .map_err(|e| format!("failed to build update check HTTP client: {e}"))?;
+
+    let resp = client
+        .get(api_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("error sending request for url ({api_url}): {e}"))?;
+
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(ReleaseUpdateCheck {
+            current_version: current.clone(),
+            latest_version: current,
+            update_available: false,
+            release_url: GITHUB_RELEASES_PAGE_URL.to_owned(),
+            release_name: String::new(),
+            release_notes: String::new(),
+            published_at: None,
+            has_signed_manifest: false,
+            no_published_release: true,
+            source: "github_releases_api".to_owned(),
+        });
+    }
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "GitHub Releases API returned HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("invalid GitHub Releases JSON payload: {e}"))?;
+
+    let tag_name = body
+        .get("tag_name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if tag_name.is_empty() {
+        return Ok(ReleaseUpdateCheck {
+            current_version: current.clone(),
+            latest_version: current,
+            update_available: false,
+            release_url: GITHUB_RELEASES_PAGE_URL.to_owned(),
+            release_name: String::new(),
+            release_notes: String::new(),
+            published_at: None,
+            has_signed_manifest: false,
+            no_published_release: true,
+            source: "github_releases_api".to_owned(),
+        });
+    }
+
+    let latest = normalize_version_display(tag_name);
+    let release_url = body
+        .get("html_url")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.starts_with("https://"))
+        .unwrap_or(GITHUB_RELEASES_PAGE_URL)
+        .to_owned();
+    let release_name = body
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(tag_name)
+        .trim()
+        .to_owned();
+    let release_notes = body
+        .get("body")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(4000)
+        .collect::<String>();
+    let published_at = body
+        .get("published_at")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let has_signed_manifest = body
+        .get("assets")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|assets| {
+            assets.iter().any(|a| {
+                a.get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|n| n == "latest.json")
+            })
+        });
+
+    let update_available = compare_semver(&current, &latest) == std::cmp::Ordering::Less;
+
+    Ok(ReleaseUpdateCheck {
+        current_version: current,
+        latest_version: latest,
+        update_available,
+        release_url,
+        release_name,
+        release_notes,
+        published_at,
+        has_signed_manifest,
+        no_published_release: false,
+        source: "github_releases_api".to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1030,6 +1234,21 @@ mod tests {
         let cached = cache.lock().unwrap().get_fresh().expect("should be cached");
         assert!(cached.colima_installed);
         assert_eq!(cached.colima_version, "colima version 0.10.3");
+    }
+
+    #[test]
+    fn compare_semver_handles_prefixes_bumps_and_prereleases() {
+        use std::cmp::Ordering;
+        assert_eq!(compare_semver("0.4.0", "0.4.0"), Ordering::Equal);
+        assert_eq!(compare_semver("0.4.0", "v0.4.0"), Ordering::Equal);
+        assert_eq!(compare_semver("v0.4.0", "V0.4.0"), Ordering::Equal);
+        assert_eq!(compare_semver("0.4.0", "0.4.1"), Ordering::Less);
+        assert_eq!(compare_semver("0.4.0", "v0.5.0"), Ordering::Less);
+        assert_eq!(compare_semver("0.4.0", "1.0.0"), Ordering::Less);
+        assert_eq!(compare_semver("0.4.0", "0.3.13"), Ordering::Greater);
+        assert_eq!(compare_semver("0.4.0-rc.1", "0.4.0"), Ordering::Less);
+        assert_eq!(compare_semver("0.4.0", "0.4.0-beta.1"), Ordering::Greater);
+        assert_eq!(compare_semver("0.4.0-rc.2", "0.4.0-rc.10"), Ordering::Less);
     }
 }
 

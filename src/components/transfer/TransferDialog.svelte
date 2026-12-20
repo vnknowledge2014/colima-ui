@@ -323,7 +323,8 @@
     flex-direction: column;
     gap: 12px;
     padding: 16px;
-    min-width: 380px;
+    min-width: 0;
+    width: 100%;
   }
 
   .context {

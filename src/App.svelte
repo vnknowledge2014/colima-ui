@@ -43,7 +43,14 @@
   import ToastContainer from "./components/ToastContainer.svelte";
   import ErrorDetailPanel from "./components/ErrorDetailPanel.svelte";
   import { isRunningInTauri } from "./lib/env";
-  import { layoutState, observeShellLayout, recomputeShellLayout } from "./lib/layout.svelte";
+  import { t } from "./lib/i18n.svelte";
+  import {
+    layoutState,
+    observeShellLayout,
+    recomputeShellLayout,
+    toggleSidebarDrawer,
+    closeSidebarDrawer,
+  } from "./lib/layout.svelte";
 
   let isTauri = $state(isRunningInTauri());
 
@@ -162,15 +169,45 @@
 <div
   class="app-layout {isTauri ? 'tauri-app' : ''}"
   data-shell-tier={layoutState.shellTier}
+  data-sidebar-mode={layoutState.sidebarMode}
   use:windowDragRegion
   use:observeShellLayout
 >
+  {#if layoutState.sidebarMode === "drawer" && layoutState.sidebarDrawerOpen}
+    <button
+      type="button"
+      class="sidebar-drawer-backdrop"
+      aria-label={t("sidebar.close_navigation", { default: "Close navigation" })}
+      onclick={closeSidebarDrawer}
+    ></button>
+  {/if}
+
   <Sidebar 
     systemInfo={dashboardState.systemInfo} 
     onStartTour={() => { showTour = true; setAppSetting("colimaui_tour_complete", "false"); }} 
   />
 
   <main class="main-content">
+    {#if layoutState.sidebarMode === "drawer"}
+      <div class="drawer-nav-bar" data-tauri-drag-region>
+        <button
+          type="button"
+          class="drawer-nav-trigger"
+          aria-label={layoutState.sidebarDrawerOpen
+            ? t("sidebar.close_navigation", { default: "Close navigation" })
+            : t("sidebar.open_navigation", { default: "Open navigation" })}
+          aria-expanded={layoutState.sidebarDrawerOpen}
+          onclick={toggleSidebarDrawer}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="6" x2="20" y2="6" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="18" x2="20" y2="18" />
+          </svg>
+        </button>
+        <span class="drawer-nav-brand" data-tauri-drag-region>ColimaUI</span>
+      </div>
+    {/if}
     {#if uiState.globalError}
       <div style="padding: 8px 24px; background: rgba(248, 81, 73, 0.1); color: var(--accent-red); font-size: var(--text-sm); border-bottom: 1px solid var(--border-primary); display: flex; align-items: center; justify-content: space-between;">
         <span style="display: flex; align-items: center; gap: 6px;">{@html Icons.Warning} {uiState.globalError}</span>

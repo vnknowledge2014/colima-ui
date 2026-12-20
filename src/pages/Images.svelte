@@ -13,6 +13,7 @@
   import TransferDialog from "../components/transfer/TransferDialog.svelte";
   import BuildxBuildersPanel from "../components/images/BuildxBuildersPanel.svelte";
   import ImageInspectorDrawer from "../components/images/ImageInspectorDrawer.svelte";
+  import ActionOverflowMenu from "../components/ActionOverflowMenu.svelte";
   import type { TransferMode } from "../lib/api/transfer";
 
   let activeView = $state<"images" | "buildx">("images");
@@ -303,11 +304,34 @@
     </div>
     {#if activeView === "images"}
       <input class="input header-search" placeholder={t('images.search', { default: 'Search images...' })} bind:value={searchTerm} />
-      <button class="btn btn-ghost" onclick={handlePrune} disabled={actionLoading === "prune"}>{actionLoading === "prune" ? t('images.pruning', { default: 'Pruning...' }) : t('images.prune', { default: 'Prune' })}</button>
-      <button class="btn btn-ghost" onclick={() => transfer = { mode: "import", images: [] }}>{t('images.import', { default: 'Import TAR' })}</button>
+      <button class="btn btn-ghost toolbar-secondary" onclick={handlePrune} disabled={actionLoading === "prune"}>{actionLoading === "prune" ? t('images.pruning', { default: 'Pruning...' }) : t('images.prune', { default: 'Prune' })}</button>
+      <button class="btn btn-ghost toolbar-secondary" onclick={() => transfer = { mode: "import", images: [] }}>{t('images.import', { default: 'Import TAR' })}</button>
       <!-- Export needs a selection: exporting "whatever is on screen" would be a
            surprising several-gigabyte write. -->
-      <button class="btn btn-ghost" disabled={selected.size === 0} onclick={() => transfer = { mode: "export", images: exportTargets() }}>{t('images.export', { default: 'Export TAR' })}</button>
+      <button class="btn btn-ghost toolbar-secondary" disabled={selected.size === 0} onclick={() => transfer = { mode: "export", images: exportTargets() }}>{t('images.export', { default: 'Export TAR' })}</button>
+      <ActionOverflowMenu
+        class="toolbar-overflow"
+        label={t("common.more_actions", { default: "More actions" })}
+        items={[
+          {
+            id: "prune",
+            label: actionLoading === "prune" ? t('images.pruning', { default: 'Pruning...' }) : t('images.prune', { default: 'Prune' }),
+            disabled: actionLoading === "prune",
+            onSelect: () => { void handlePrune(); },
+          },
+          {
+            id: "import",
+            label: t('images.import', { default: 'Import TAR' }),
+            onSelect: () => { transfer = { mode: "import", images: [] }; },
+          },
+          {
+            id: "export",
+            label: t('images.export', { default: 'Export TAR' }),
+            disabled: selected.size === 0,
+            onSelect: () => { transfer = { mode: "export", images: exportTargets() }; },
+          },
+        ]}
+      />
       <button class="btn btn-primary" onclick={() => showPull = !showPull}>{t('images.pull', { default: 'Pull Image' })}</button>
     {/if}
   </div>
@@ -381,7 +405,7 @@
                 <!-- The graph keys image nodes by the reference a container
                      reports, which is repository:tag rather than the image id. -->
                 <button
-                  class="btn btn-ghost btn-icon"
+                  class="btn btn-ghost btn-icon vtable-actions-secondary"
                   data-tooltip={t("common.view_in_topology", { default: "View in topology" })}
                   aria-label="{t("common.view_in_topology", { default: "View in topology" })} {img.Repository}:{img.Tag}"
                   onclick={() => viewInTopology("image", `${img.Repository}:${img.Tag}`)}
@@ -394,19 +418,47 @@
                   onclick={() => handleInspect(img.Id)}
                 >{@html Icons.Search}</button>
                 <button
-                  class="btn btn-ghost btn-icon"
+                  class="btn btn-ghost btn-icon vtable-actions-secondary"
                   class:active-action={showTag === img.Id}
                   data-tooltip={t("images.tag_action", { default: "Tag image" })}
                   aria-label="{t("images.tag_action", { default: "Tag image" })} {img.Repository}:{img.Tag}"
                   onclick={() => { showTag = showTag === img.Id ? null : img.Id; tagTarget = ''; }}
                 >{@html Icons.Tag}</button>
                 <button
-                  class="btn btn-ghost btn-icon danger-action"
+                  class="btn btn-ghost btn-icon danger-action vtable-actions-secondary"
                   data-tooltip={t("images.remove", { default: "Remove image" })}
                   aria-label="{t("images.remove", { default: "Remove image" })} {img.Repository}:{img.Tag}"
                   onclick={() => handleRemove(img.Id, `${img.Repository}:${img.Tag}`)}
                   disabled={actionLoading === img.Id}
                 >{@html Icons.Trash}</button>
+                <ActionOverflowMenu
+                  class="vtable-actions-overflow"
+                  compact
+                  label="{t('common.more_actions', { default: 'More actions' })} {img.Repository}:{img.Tag}"
+                  items={[
+                    {
+                      id: "topology",
+                      label: t("common.view_in_topology", { default: "View in topology" }),
+                      icon: "Topology",
+                      onSelect: () => viewInTopology("image", `${img.Repository}:${img.Tag}`),
+                    },
+                    {
+                      id: "tag",
+                      label: t("images.tag_action", { default: "Tag image" }),
+                      icon: "Tag",
+                      active: showTag === img.Id,
+                      onSelect: () => { showTag = showTag === img.Id ? null : img.Id; tagTarget = ''; },
+                    },
+                    {
+                      id: "remove",
+                      label: t("images.remove", { default: "Remove image" }),
+                      icon: "Trash",
+                      danger: true,
+                      disabled: actionLoading === img.Id,
+                      onSelect: () => { void handleRemove(img.Id, `${img.Repository}:${img.Tag}`); },
+                    },
+                  ]}
+                />
               </div>
             </div>
           </div>
@@ -415,7 +467,7 @@
             <div class="vtable-expanded" style="padding: 8px 16px; background: var(--bg-secondary); border-bottom: 1px solid var(--border-subtle);">
               <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                 <span style="font-size: var(--text-sm); color: var(--text-secondary);">Tag {img.Repository}:{img.Tag} as:</span>
-                <input class="input" bind:value={tagTarget} placeholder="myrepo/myimage:v1.0" style="flex: 1; min-width: 180px;" onkeydown={(e) => e.key === 'Enter' && handleTag(`${img.Repository}:${img.Tag}`)} autofocus />
+                <input class="input" bind:value={tagTarget} placeholder="myrepo/myimage:v1.0" style="flex: 1; min-width: min(100%, 180px);" onkeydown={(e) => e.key === 'Enter' && handleTag(`${img.Repository}:${img.Tag}`)} autofocus />
                 <button class="btn btn-primary" onclick={() => handleTag(`${img.Repository}:${img.Tag}`)} disabled={actionLoading === 'tag' || !tagTarget.trim()} style="font-size: var(--text-sm);">{actionLoading === 'tag' ? '...' : 'Tag'}</button>
                 <button class="btn btn-ghost" onclick={() => showTag = null} style="font-size: var(--text-sm);">Cancel</button>
               </div>

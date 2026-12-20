@@ -14,6 +14,7 @@
   import RegistrySettings from "../components/settings/RegistrySettings.svelte";
   import SettingsSearchBar from "../components/settings/SettingsSearchBar.svelte";
   import SettingsSection from "../components/settings/SettingsSection.svelte";
+  import System1DecisionSection from "../components/settings/System1DecisionSection.svelte";
   import UpdateSettings from "../components/settings/UpdateSettings.svelte";
   import ResourceSaverSettings from "../components/settings/ResourceSaverSettings.svelte";
   import TraySettings from "../components/settings/TraySettings.svelte";
@@ -28,18 +29,20 @@
   let tlsLoading = $state(false);
   let tlsError = $state<string | null>(null);
   let highlightedSection = $state<string | null>(null);
+  let activeTocSection = $state<string>("appearance");
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 
   function jumpToSection(id: string) {
+    activeTocSection = id;
     highlightedSection = id;
     if (highlightTimer) clearTimeout(highlightTimer);
     highlightTimer = setTimeout(() => {
       highlightedSection = null;
     }, 2000);
     if (typeof document !== "undefined") {
-      document
-        .getElementById(`settings-${id}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      const targetEl = document.getElementById(`settings-${id}`);
+      targetEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+      targetEl?.focus({ preventScroll: true });
     }
   }
 
@@ -108,9 +111,14 @@
       keywords: ["ai", "ollama", "anthropic", "openai", "gemini", "model", "keychain", "assistant"],
     },
     {
+      id: "system1-decision",
+      title: t("settings.system1_title", { default: "System-1 Decision Engine" }),
+      keywords: ["system-1", "system1", "decide", "decision", "laya", "laya_candle", "jev", "gemini", "noul", "choice", "score", "zero tokens", "router"],
+    },
+    {
       id: "graphprotocol",
-      title: t("gap.section_title", { default: "GraphProtocol (GAP v1.4.0)" }),
-      keywords: ["graphprotocol", "gap", "mcp", "a2a", "ag-ui", "pqc", "ml-dsa-65", "uds", "hub.sock", "lan", "qr", "responsecache", "snapshotcache", "operationcache", "gapb", "lmax"],
+      title: t("gap.section_title", { default: "GraphProtocol (GAP v1.5.0)" }),
+      keywords: ["graphprotocol", "gap", "mcp", "a2a", "ag-ui", "pqc", "ml-dsa-65", "uds", "hub.sock", "lan", "qr", "responsecache", "snapshotcache", "operationcache", "gapb", "lmax", "cua", "browser", "computer", "webmcp", "axtree", "kill switch", "router", "system-1"],
     },
     {
       id: "extensions",
@@ -166,6 +174,49 @@
 
   onMount(() => {
     void refreshTlsTrustSummary();
+    if (typeof window === "undefined") return;
+    const supportsScrollTargetGroup =
+      typeof CSS !== "undefined" &&
+      typeof CSS.supports === "function" &&
+      CSS.supports("scroll-target-group: auto");
+    let observer: IntersectionObserver | null = null;
+    if (!supportsScrollTargetGroup && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              const id = entry.target.getAttribute("id") ?? "";
+              if (id.startsWith("settings-")) {
+                activeTocSection = id.slice("settings-".length);
+              }
+            }
+          }
+        },
+        { rootMargin: "-25% 0px -60% 0px", threshold: 0 },
+      );
+      for (const sec of searchableSections) {
+        const el = document.getElementById(`settings-${sec.id}`);
+        if (el) observer.observe(el);
+      }
+    }
+    const syncAria = () => {
+      if (!supportsScrollTargetGroup) return;
+      const current = document.querySelector(".settings-toc a:target-current");
+      const href = current?.getAttribute("href") ?? "";
+      if (href.startsWith("#settings-")) {
+        activeTocSection = href.slice("#settings-".length);
+      }
+    };
+    if (supportsScrollTargetGroup) {
+      document.addEventListener("scrollend", syncAria, true);
+    }
+    return () => {
+      observer?.disconnect();
+      if (supportsScrollTargetGroup) {
+        document.removeEventListener("scrollend", syncAria, true);
+      }
+      if (highlightTimer) clearTimeout(highlightTimer);
+    };
   });
 
   // Fix: use version string presence as fallback for installed status in case backend boolean is unreliable
@@ -183,12 +234,33 @@
   </div>
 </div>
 
-<div class="content-body">
-  <div style="max-width: 800px; padding-bottom: 60px;">
-    <SettingsSearchBar sections={searchableSections} onSelect={jumpToSection} />
+<div class="content-body settings-scroll-root">
+  <div class="settings-layout">
+    <nav
+      class="settings-toc"
+      aria-label={t("settings.nav_label", { default: "Settings sections" })}
+    >
+      {#each searchableSections as sec (sec.id)}
+        <a
+          href={`#settings-${sec.id}`}
+          class="settings-toc-link"
+          class:target-current={activeTocSection === sec.id}
+          aria-current={activeTocSection === sec.id ? "true" : undefined}
+          onclick={(e) => {
+            e.preventDefault();
+            jumpToSection(sec.id);
+          }}
+        >
+          {sec.title}
+        </a>
+      {/each}
+    </nav>
 
-    <!-- Appearance Settings -->
-    <div id="settings-appearance" class:settings-highlight={highlightedSection === "appearance"}>
+    <div class="settings-main">
+      <SettingsSearchBar sections={searchableSections} onSelect={jumpToSection} />
+
+      <!-- Appearance Settings -->
+      <div id="settings-appearance" tabindex="-1" class:settings-highlight={highlightedSection === "appearance"}>
     <SettingsSection title={t('settings.appearance', { default: 'Appearance' })} icon="Settings">
       <div style="display: flex; flex-direction: column; gap: 16px;">
         <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -210,7 +282,7 @@
     </div>
 
   <!-- System Dependencies -->
-  <div id="settings-dependencies" class:settings-highlight={highlightedSection === "dependencies"}>
+  <div id="settings-dependencies" tabindex="-1" class:settings-highlight={highlightedSection === "dependencies"}>
   <SettingsSection title="System Dependencies">
     <div style="display: flex; flex-direction: column; gap: 0;">
       {#each deps as dep, i (dep.name)}
@@ -236,19 +308,19 @@
   </SettingsSection>
   </div>
 
-  <div id="settings-colima-config" class:settings-highlight={highlightedSection === "colima-config"}>
+  <div id="settings-colima-config" tabindex="-1" class:settings-highlight={highlightedSection === "colima-config"}>
     <ColimaConfig />
   </div>
 
-  <div id="settings-cli-installer" class:settings-highlight={highlightedSection === "cli-installer"}>
+  <div id="settings-cli-installer" tabindex="-1" class:settings-highlight={highlightedSection === "cli-installer"}>
     <CliInstallerSection />
   </div>
 
-  <div id="settings-registries" class:settings-highlight={highlightedSection === "registries"}>
+  <div id="settings-registries" tabindex="-1" class:settings-highlight={highlightedSection === "registries"}>
     <RegistrySettings />
   </div>
 
-  <div id="settings-migration-domains" class:settings-highlight={highlightedSection === "migration-domains"}>
+  <div id="settings-migration-domains" tabindex="-1" class:settings-highlight={highlightedSection === "migration-domains"}>
   <SettingsSection title={t('settings.migration_domains_title', { default: 'Migration & Local Domains' })}>
     <div style="display: flex; flex-direction: column; gap: 16px;">
       <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;">
@@ -278,29 +350,32 @@
   </SettingsSection>
   </div>
 
-  <div id="settings-tray" class:settings-highlight={highlightedSection === "tray"}>
+  <div id="settings-tray" tabindex="-1" class:settings-highlight={highlightedSection === "tray"}>
     <TraySettings />
   </div>
 
-  <div id="settings-notifications" class:settings-highlight={highlightedSection === "notifications"}>
+  <div id="settings-notifications" tabindex="-1" class:settings-highlight={highlightedSection === "notifications"}>
     <NotificationSettings />
   </div>
-  <div id="settings-self-healing" class:settings-highlight={highlightedSection === "self-healing"}>
+  <div id="settings-self-healing" tabindex="-1" class:settings-highlight={highlightedSection === "self-healing"}>
     <SelfHealing />
   </div>
-  <div id="settings-resource-saver" class:settings-highlight={highlightedSection === "resource-saver"}>
+  <div id="settings-resource-saver" tabindex="-1" class:settings-highlight={highlightedSection === "resource-saver"}>
     <ResourceSaverSettings />
   </div>
-  <div id="settings-ai-panel" class:settings-highlight={highlightedSection === "ai-panel"}>
+  <div id="settings-ai-panel" tabindex="-1" class:settings-highlight={highlightedSection === "ai-panel"}>
     <AIPanelSettings />
   </div>
-  <div id="settings-graphprotocol" class:settings-highlight={highlightedSection === "graphprotocol"}>
+  <div id="settings-system1-decision" tabindex="-1" class:settings-highlight={highlightedSection === "system1-decision"}>
+    <System1DecisionSection />
+  </div>
+  <div id="settings-graphprotocol" tabindex="-1" class:settings-highlight={highlightedSection === "graphprotocol"}>
     <GraphProtocolSection />
   </div>
-  <div id="settings-extensions" class:settings-highlight={highlightedSection === "extensions"}>
+  <div id="settings-extensions" tabindex="-1" class:settings-highlight={highlightedSection === "extensions"}>
     <ExtensionsSettings />
   </div>
-  <div id="settings-tls-trust" class:settings-highlight={highlightedSection === "tls-trust"}>
+  <div id="settings-tls-trust" tabindex="-1" class:settings-highlight={highlightedSection === "tls-trust"}>
   <SettingsSection title={t('settings.tls_trust_title', { default: 'TLS Trust Store' })}>
     <div style="display: flex; flex-direction: column; gap: 12px;">
       <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
@@ -350,15 +425,15 @@
     </div>
   </SettingsSection>
   </div>
-  <div id="settings-privacy" class:settings-highlight={highlightedSection === "privacy"}>
+  <div id="settings-privacy" tabindex="-1" class:settings-highlight={highlightedSection === "privacy"}>
     <PrivacySettings />
   </div>
-  <div id="settings-updates" class:settings-highlight={highlightedSection === "updates"}>
+  <div id="settings-updates" tabindex="-1" class:settings-highlight={highlightedSection === "updates"}>
     <UpdateSettings />
   </div>
 
   <!-- About -->
-  <div id="settings-about" class:settings-highlight={highlightedSection === "about"}>
+  <div id="settings-about" tabindex="-1" class:settings-highlight={highlightedSection === "about"}>
   <SettingsSection title="About ColimaUI">
     <p style="font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.7; margin: 0;">
       ColimaUI is a cross-platform graphical interface for managing Colima instances,
@@ -372,13 +447,14 @@
       <span class="badge" style="background: color-mix(in srgb, var(--accent-purple) 12%, transparent); color: var(--accent-purple);">Tauri v2</span>
       <span class="badge" style="background: color-mix(in srgb, #ff3e00 12%, transparent); color: #ff3e00;">Svelte 5</span>
       <span class="badge" style="background: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--accent-green);">Rust</span>
+      <span class="badge" style="background: color-mix(in srgb, var(--accent-purple) 12%, transparent); color: var(--accent-purple);">GAP v1.5.0</span>
     </div>
   </SettingsSection>
   </div>
 
   <!-- Third-party notices. EPL-2.0 obliges us to name the component, state the
        licence, and point at the source we redistribute. -->
-  <div id="settings-licenses" class:settings-highlight={highlightedSection === "licenses"}>
+  <div id="settings-licenses" tabindex="-1" class:settings-highlight={highlightedSection === "licenses"}>
   <SettingsSection title="Open Source Licenses">
     <p style="font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.7; margin: 0;">
       ColimaUI bundles third-party components. Their licenses apply to those components only.
@@ -396,6 +472,7 @@
     </ul>
   </SettingsSection>
   </div>
+    </div>
   </div>
 </div>
 
@@ -406,6 +483,79 @@
 />
 
 <style>
+  .settings-scroll-root {
+    container-type: inline-size;
+    container-name: settings-pane;
+  }
+
+  .settings-layout {
+    width: 100%;
+    max-width: 920px;
+    margin-inline: auto;
+  }
+
+  .settings-toc {
+    display: none;
+  }
+
+  .settings-main {
+    width: 100%;
+    min-width: 0;
+    padding-bottom: 60px;
+  }
+
+  @container settings-pane (min-width: 1020px) {
+    .settings-layout {
+      display: grid;
+      grid-template-columns: 224px minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+      max-width: 1280px;
+    }
+
+    .settings-toc {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      position: sticky;
+      top: 0;
+      max-height: calc(100dvh - 120px);
+      overflow-y: auto;
+      scroll-target-group: auto;
+      padding: 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .settings-toc-link {
+      display: block;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-xs);
+      color: var(--text-secondary);
+      text-decoration: none;
+      border-left: 2px solid transparent;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .settings-toc-link:hover {
+      background: var(--bg-primary);
+      color: var(--text-primary);
+    }
+
+    .settings-toc-link:is(:target-current, .target-current) {
+      color: var(--accent-blue);
+      background: var(--bg-primary);
+      border-left-color: var(--accent-blue);
+      font-weight: 600;
+    }
+
+    .settings-main {
+      max-width: 980px;
+    }
+  }
+
   .settings-highlight {
     border-radius: var(--radius-md);
     box-shadow: 0 0 0 2px var(--accent-blue);

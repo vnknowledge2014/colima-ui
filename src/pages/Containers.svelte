@@ -22,6 +22,7 @@
   import { reportError } from "../lib/errorReporter";
   import { t } from "../lib/i18n.svelte";
   import * as Icons from "../components/Icons.svelte";
+  import ActionOverflowMenu from "../components/ActionOverflowMenu.svelte";
   import { viewInTopology, consumeFocus } from "../lib/topology-link";
 
   import {
@@ -87,6 +88,12 @@
         icon: Icons.Terminal,
         disabled: busy || c.State !== 'running' || !desktop,
         action: () => openContainerShell(c),
+      },
+      {
+        label: t('containers.restart', { default: 'Restart' }),
+        icon: Icons.Refresh,
+        disabled: busy,
+        action: () => handleAction(c.Id, c.Names, 'restart'),
       },
       {
         label: t('containers.copy_in', { default: 'Copy file into container' }),
@@ -972,20 +979,38 @@
   <div class="content-header-actions">
     <input class="input header-search" placeholder={t('containers.search', { default: 'Search containers...' })} bind:value={searchTerm} />
     <button
-      class="btn"
+      class="btn toolbar-secondary"
       style="background: {grouped ? 'var(--bg-card-hover)' : 'transparent'}; color: {grouped ? 'var(--text-primary)' : 'var(--text-muted)'}; border: none; font-size: var(--text-xs); padding: 4px 10px;"
       aria-pressed={grouped}
       onclick={toggleGrouped}
     >
       {t('containers.group_by_project', { default: 'Group by project' })}
     </button>
-    <div style="display: flex; gap: 2px; background: var(--bg-card); border-radius: var(--radius-md); padding: 2px;">
+    <div class="toolbar-secondary" style="display: flex; gap: 2px; background: var(--bg-card); border-radius: var(--radius-md); padding: 2px;">
       {#each containerFilters as f (f)}
         <button class="btn" style="background: {filter === f ? 'var(--bg-card-hover)' : 'transparent'}; color: {filter === f ? 'var(--text-primary)' : 'var(--text-muted)'}; border: none; font-size: var(--text-xs); padding: 4px 10px; text-transform: capitalize;" onclick={() => filter = f}>
           {t(`containers.filter_${f}`, { default: f })}
         </button>
       {/each}
     </div>
+    <ActionOverflowMenu
+      class="toolbar-overflow"
+      label={t("common.more_actions", { default: "More actions" })}
+      items={[
+        {
+          id: "group",
+          label: t('containers.group_by_project', { default: 'Group by project' }),
+          active: grouped,
+          onSelect: toggleGrouped,
+        },
+        ...containerFilters.map((f) => ({
+          id: `filter-${f}`,
+          label: t(`containers.filter_${f}`, { default: f }),
+          active: filter === f,
+          onSelect: () => { filter = f; },
+        })),
+      ]}
+    />
     <button class="btn btn-primary" style="display: flex; align-items: center; gap: 4px;" onclick={() => showRunModal = true}>
       {t('containers.run', { default: 'Run' })}
     </button>
@@ -1117,14 +1142,14 @@
                 {/if}
                 {#if isRunning}
                   <button
-                    class="btn btn-ghost btn-icon"
+                    class="btn btn-ghost btn-icon vtable-actions-secondary"
                     data-tooltip={isTauri() ? t('containers.open_terminal', { default: 'Open terminal' }) : t('containers.terminal_desktop_only', { default: 'Interactive PTY terminal requires the ColimaUI Desktop app.' })}
                     aria-label="{t('containers.open_terminal', { default: 'Open terminal' })} {c.Names}"
                     disabled={!!isLoading}
                     onclick={() => openContainerShell(c)}
                   >{@html Icons.Terminal}</button>
                 {/if}
-                <button class="btn btn-ghost btn-icon" data-tooltip={t('containers.restart', { default: 'Restart' })} aria-label="{t('containers.restart', { default: 'Restart' })} {c.Names}" disabled={!!isLoading} onclick={() => handleAction(c.Id, c.Names, 'restart')}>{@html Icons.Refresh}</button>
+                <button class="btn btn-ghost btn-icon vtable-actions-secondary" data-tooltip={t('containers.restart', { default: 'Restart' })} aria-label="{t('containers.restart', { default: 'Restart' })} {c.Names}" disabled={!!isLoading} onclick={() => handleAction(c.Id, c.Names, 'restart')}>{@html Icons.Refresh}</button>
                 <button class="btn btn-ghost btn-icon" data-tooltip={t('common.more_actions', { default: 'More actions' })} aria-label="{t('common.more_actions', { default: 'More actions' })} {c.Names}" aria-haspopup="menu" onclick={(e) => openRowMenu(e, c)}>{@html Icons.More}</button>
               </div>
             </div>

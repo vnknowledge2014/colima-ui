@@ -777,7 +777,7 @@
 
   .st-field-grow {
     flex: 1;
-    min-width: 180px;
+    min-width: min(100%, 180px);
   }
 
   .st-field-port {

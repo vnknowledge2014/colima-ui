@@ -33,6 +33,8 @@
     "expand": "展开侧栏",
     "colima_missing": "未检测到 Colima",
     "colima_missing_hint": "打开帮助进行安装",
+    "open_navigation": "打开导航栏",
+    "close_navigation": "关闭导航栏",
     "colima_running": "{count} 个运行中",
     "colima_starting": "{count} 个启动中",
     "colima_unhealthy": "{count} 个异常",
@@ -179,7 +181,9 @@
       "logged_in_toast": "已认证 {server}（已保存至钥匙串）",
       "logged_out_toast": "已从 {server} 退出登录",
       "proxy_saved_toast": "已保存仓库代理模式（{mode}）"
-    }
+    },
+    "nav_label": "设置导航",
+    "system1_title": "System-1 决策引擎"
   },
   "errors": {
     "panel_title": "错误详情",
@@ -325,7 +329,8 @@
       "ask_ai": "询问 AI 助手",
       "prefilled_fix": "已在运行容器表单中预填 {key}",
       "prefilled_port": "已在运行容器表单中预填端口 {port}",
-      "switch_platform_hint": "推荐平台: {platform}"
+      "switch_platform_hint": "推荐平台: {platform}",
+      "s1_pill": "S1: {category} ({pct}%) · {out} 输出 token"
     },
     "image_needs": {
       "inspecting": "正在检测镜像运行需求...",
@@ -879,7 +884,15 @@
     "check_failed": "无法检查更新。",
     "network_hint": "无法连接到 GitHub。请检查网络连接或代理设置（HTTPS_PROXY / SSL_CERT_FILE），或前往 GitHub Releases 手动下载。",
     "unsigned_hint": "当前版本尚未发布已签名的自动更新清单 (latest.json)。您可以前往 GitHub Releases 手动查看并下载最新版本。",
-    "open_releases": "打开 GitHub Releases"
+    "open_releases": "打开 GitHub Releases",
+    "browser_github_desc": "通过 GitHub Releases 检查最新 ColimaUI 版本。应用内自动安装仅在桌面端提供。",
+    "new_signed_version": "发现新签名版本: v{version}",
+    "new_release_github": "发现可用更新: v{version}",
+    "github_manual_hint": "已在 GitHub Releases 找到新版本。该版本尚未发布签名清单 (latest.json)，请前往 GitHub 手动下载。",
+    "download_github": "从 GitHub Releases 下载",
+    "up_to_date_version": "当前已是最新版本 (v{version})。",
+    "no_published_release": "已检查 GitHub Releases — 暂无更新的发布标签。",
+    "checked_via_github": "已通过 GitHub Releases 检查（最新标签: v{version}）。"
   },
   "topology": {
     "title": "拓扑图",
@@ -1674,10 +1687,19 @@
     "stop_button": "停止"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.4.0)",
-    "section_desc": "基于本地 Colima 运行时的后量子验证 GraphQL、SSE 订阅、MCP (2026-07-28)、AG-UI v1.0 与双模 A2A v1.0 网关。",
+    "section_title": "GraphProtocol (GAP v1.5.0)",
+    "section_desc": "支持后量子验证的 GraphQL、实时 SSE 订阅、MCP (2026-07-28)、AG-UI v1.0、双模 A2A v1.0、System-1 Router v2 与可选 Computer-Use 网关。",
     "open_explorer": "打开 GAP 浏览器",
     "open_mesh_tab": "Mesh 与 LAN",
+    "open_cua_tab": "Computer-Use (CUA)",
+    "cua_badge_ready": "CUA: 关闭 (Fail-Closed)",
+    "cua_badge_active": "CUA: {count} 个启用",
+    "cua_badge_killed": "CUA: 紧急急停已触发",
+    "router_badge": "S1: {provider}",
+    "router_label": "System-1 Router v2",
+    "router_desc": "选择本地校准或远程 /v1/systemone 与 Gemini Decisions v2 路由器",
+    "router_save_btn": "保存",
+    "router_saved_toast": "已保存 System-1 Router v2 ({provider}) — 重启 ColimaUI 后生效",
     "refresh": "刷新",
     "loading_status": "正在加载 GraphProtocol 网关状态…",
     "status_unavailable": "GAP 网关状态不可用。",
@@ -1709,14 +1731,16 @@
     "copied_toast": "已复制 {label} 到剪贴板",
     "modal": {
       "title": "GraphProtocol 浏览器",
-      "subtitle": "GAP v1.4.0 超级图演练场、四眼审批队列、PQC 回执验证器与代理配置",
+      "subtitle": "GAP v1.5.0 超级图演练场、Computer-Use (CUA)、四眼审批队列、PQC 回执验证器与代理配置",
       "close": "关闭",
       "tabs_label": "GraphProtocol 浏览器标签页",
       "tab_playground": "演练场",
+      "tab_cua": "Computer-Use (CUA)",
       "tab_approvals": "审批队列",
       "tab_receipts": "回执与验证",
       "tab_mesh": "Mesh 与 LAN",
-      "tab_clients": "代理与客户端"
+      "tab_clients": "代理与客户端",
+      "tab_decide": "System-1 Decide"
     },
     "playground": {
       "search_label": "搜索操作",
@@ -1732,6 +1756,11 @@
       "preset_traverse": "实时容器快照",
       "preset_resolve": "解析容器意图",
       "preset_decide": "System-1 决策",
+      "preset_browser_ax": "Browser AXTree",
+      "preset_computer_windows": "Computer 窗口",
+      "stream_btn": "实时流 (SSE)",
+      "stop_stream_btn": "停止流",
+      "streaming_label": "实时 SSE 流（{count} 条事件）",
       "query_label": "GAP-QL 查询 / 变更",
       "attach_receipt": "附加 W3C VC v2.0 + ML-DSA-65 回执",
       "explain_btn": "分析",
@@ -1751,7 +1780,9 @@
       "inspect_receipt": "检查回执",
       "pending_approval_notice": "变更已进入四眼审批队列（{id}）。",
       "open_approvals_tab": "前往审批队列",
-      "result_label": "响应结果"
+      "result_label": "响应结果",
+      "preset_browser_macro": "浏览器宏",
+      "preset_computer_macro": "桌面宏"
     },
     "approvals": {
       "title": "四眼审批队列",
@@ -1811,8 +1842,45 @@
       "a2a_desc": "支持确定性 GAP-QL ({ gapql }) 与自然语言 AI 代理任务 ({ text })，附带已签名 AgentCard 与 JWKS。",
       "cli_title": "CLI 回执查询 (cui gap query --receipt)",
       "cli_desc": "从终端执行 GAP 查询并输出混合签名回执。",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.4.0)",
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.0)",
       "uds_ipc_desc": "通过 Unix 域套接字面向 cui CLI 与本地进程的零拷贝 GAPB v1 二进制及 NDJSON。"
+    },
+    "cua": {
+      "title": "Computer-Use 适配器 (M19 · GAP v1.5.0)",
+      "subtitle": "以 TrustTier T2 热挂载可选的语义优先浏览器 (CDP/WebMCP) 与桌面无障碍 (AX) 分支。",
+      "guard_banner": "TrustTier T2 · 排除 ResponseCache (CUA-014) · 破坏性操作四眼审批 (CUA-006) · 仅限 SecretRef (CUA-005)",
+      "kill_switch_btn": "紧急急停开关",
+      "kill_switch_active": "急停已触发 — 所有 CUA 会话已终止",
+      "kill_switch_toast": "已触发 {target} 的 CUA 紧急急停",
+      "browser_heading": "浏览器自动化 (gap-ngc-browser)",
+      "browser_enabled": "启用浏览器分支",
+      "cdp_endpoint": "CDP 端点",
+      "allowed_hosts": "允许域名（逗号分隔）",
+      "webmcp_enabled": "启用 W3C WebMCP 工具",
+      "allow_screenshots": "允许有界截图",
+      "allow_som": "允许 Set-of-Mark 覆盖层",
+      "max_actions": "单会话最大操作数",
+      "timeout_ms": "会话超时 (ms)",
+      "apply_browser": "应用 Browser CUA",
+      "browser_updated_toast": "已更新 Browser CUA 分支",
+      "computer_heading": "桌面无障碍控制 (gap-ngc-computer)",
+      "computer_enabled": "启用桌面分支",
+      "isolation_label": "隔离模式",
+      "driver_label": "系统驱动",
+      "allowed_apps": "允许应用（必填，逗号分隔）",
+      "denied_apps_note": "无条件禁止：密码管理器与交互式终端（内置 {count} 项）。",
+      "apply_computer": "应用 Computer CUA",
+      "computer_updated_toast": "已更新 Computer CUA 分支",
+      "router_heading": "System-1 Router v2 ([router])",
+      "router_provider": "提供方",
+      "router_endpoint": "端点 URL",
+      "router_model": "覆盖模型",
+      "router_api_key_env": "API 密钥环境变量名 (INV-15)",
+      "router_pqc_tls": "PQC TLS 模式",
+      "router_min_confidence": "最低置信度 (0–1)",
+      "router_max_len": "最大 Token 长度",
+      "router_save": "保存路由配置",
+      "router_note": "切勿在此粘贴原始 API 密钥 — 仅填写环境变量名（如 LAYA_API_KEY）。"
     },
     "mesh": {
       "title": "传输模式与 PQC 网格",
@@ -1847,6 +1915,21 @@
       "peer_promoted_toast": "已将节点 {id} 提升至 T1",
       "peer_revoked_toast": "已吊销节点 {id} 并清除固定密钥",
       "lan_toggled_toast": "已更新 GAP 传输模式"
+    },
+    "open_decide_tab": "System-1 Decide",
+    "decide": {
+      "title": "System-1 决策工作台（0 输出 Token）",
+      "subtitle": "通过 Query.gap.decide 在原生 gap-s1 后端上直接评估校准后的 CHOICE、SCORE 和 NOUL 标准。",
+      "scenarios": "预设场景",
+      "key_label": "问题键",
+      "kind_label": "问题类型",
+      "instructions_label": "评估指令",
+      "state_label": "状态 JSON",
+      "criteria_label": "评估标准",
+      "add_criterion": "+ 添加标准",
+      "remove_criterion": "删除标准",
+      "evaluating": "评估中…",
+      "evaluate_btn": "执行评估 (Query.gap.decide)"
     }
   },
   "sandboxes": {
@@ -1916,5 +1999,33 @@
       "applied_ok": "已将 {name} 迁移至 {ns}",
       "copied": "已复制纯净 YAML 到剪贴板"
     }
+  },
+  "s1": {
+    "section_title": "System-1 决策引擎 (GAP v1.5.0)",
+    "section_desc": "严格 0 输出 Token 的校准 CHOICE / SCORE / NOUL 快速决策。驱动停止原因分诊、自愈安全门控与 A2A 快速路由。",
+    "zero_tokens_badge": "0 输出 Token",
+    "hot_swap_badge": "实时热切换",
+    "native_gap_s1_badge": "原生 gap-s1",
+    "active_backend": "当前后端:",
+    "provider_label": "决策提供商",
+    "safetensors_label": "可选 .safetensors 权重路径",
+    "safetensors_placeholder": "留空以使用内置 F16 LayaCandle 内存校准权重",
+    "endpoint_label": "端点 URL",
+    "model_label": "模型（可选）",
+    "api_key_env_label": "API 密钥环境变量 (INV-15)",
+    "api_key_env_hint": "仅填写环境变量名 (^[A-Z][A-Z0-9_]*$) — 切勿粘贴原始密钥。",
+    "pqc_tls_label": "PQC TLS 模式",
+    "timeout_label": "超时 (ms)",
+    "min_conf_label": "最小置信度 (0–1)",
+    "max_len_label": "最大长度 (64–131072)",
+    "applying": "正在应用…",
+    "apply_live": "实时应用",
+    "open_workbench": "打开 System-1 工作台",
+    "tester_title": "快速实时测试 (Query.gap.decide)",
+    "tester_preset_label": "决策测试场景",
+    "running_test": "评估中…",
+    "run_test": "运行 System-1 测试",
+    "confidence_label": "置信度 {pct}%",
+    "applied_live_toast": "System-1 Decision 已实时切换为 {provider}（无需重启）。"
   }
 }

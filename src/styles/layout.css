@@ -196,13 +196,6 @@
   background: var(--bg-content);
 }
 
-.content-header-subtitle {
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  margin-top: 2px;
-  overflow-wrap: break-word;
-}
-
 .content-header h1 {
   font-size: 1.0625rem;
   font-weight: 600;
@@ -211,6 +204,15 @@
   align-items: center;
   overflow: hidden;
   white-space: nowrap;
+  text-wrap: balance;
+}
+
+.content-header-subtitle {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  margin-top: 2px;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
 }
 
 /* The runtime badge (Docker/Podman) must survive any window width — keep it
@@ -281,7 +283,98 @@
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-top: 16px;
   padding: clamp(12px, 2cqi, 20px) clamp(12px, 2.4cqi, 24px);
+}
+
+/* ===== Priority+ Header Toolbar & Drawer Navigation ===== */
+
+.toolbar-overflow {
+  display: none;
+}
+
+@container main-pane (inline-size < 820px) {
+  .toolbar-secondary {
+    display: none !important;
+  }
+
+  .toolbar-overflow {
+    display: inline-flex;
+  }
+}
+
+.drawer-nav-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--target-size, 28px);
+  min-block-size: var(--target-size, 28px);
+  padding: 4px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.drawer-nav-trigger:hover {
+  background: var(--bg-card-hover);
+}
+
+.drawer-nav-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--header-height);
+  padding: var(--header-pad-top) 12px var(--header-pad-bottom);
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-primary);
+  flex-shrink: 0;
+}
+
+.app-layout[data-sidebar-mode="drawer"] .content-header {
+  padding-top: 12px;
+  min-height: 52px;
+}
+
+.drawer-nav-brand {
+  font-weight: 700;
+  font-size: var(--text-base);
+  color: var(--text-primary);
+}
+
+.sidebar-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(7, 11, 20, 0.62);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 85;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.sidebar.drawer-mode {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: min(var(--sidebar-width), 82vw);
+  z-index: 90;
+  transform: translateX(-100%);
+  transition: transform var(--transition-normal);
+  box-shadow: var(--shadow-xl);
+}
+
+.sidebar.drawer-mode.drawer-open {
+  transform: translateX(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar.drawer-mode {
+    transition: none;
+  }
 }
 
 /* ===== Scrollbar ===== */

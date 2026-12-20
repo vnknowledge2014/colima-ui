@@ -638,6 +638,53 @@ pub struct Firing {
     pub detail: String,
 }
 
+/// Optional fail-open System-1 safety gate (`Query.gap.decide`, `output_tokens == 0`).
+///
+/// Only runs when a GAP gateway is already active in-process (`try_active_gateway`), so
+/// isolated unit tests never spawn a gateway.
+async fn evaluate_self_heal_s1_gate(firing: &Firing) -> Option<(bool, f32, String)> {
+    let gw = crate::gap::try_active_gateway()?;
+    let state_json = serde_json::json!({
+        "containerName": firing.container_name,
+        "action": firing.rule.action.as_str(),
+        "ruleName": firing.rule.name,
+        "detail": firing.detail,
+        "healthy": false,
+    });
+    let state_jcs = serde_json::to_string(&state_json).ok()?;
+    let req = gap_core::decision::DecideBatchRequest {
+        state_jcs,
+        questions: vec![gap_core::decision::DecisionQuestionInput {
+            key: "safe_to_heal".to_owned(),
+            kind: gap_core::decision::DecisionQuestionKind::Noul,
+            instructions: "Is it safe to automatically execute this container self-healing action right now?".to_owned(),
+            criteria: vec![
+                gap_core::decision::DecisionCriterionInput {
+                    key: "true".to_owned(),
+                    description: "Safe, recoverable unhealthy container action with low risk of data loss".to_owned(),
+                },
+                gap_core::decision::DecisionCriterionInput {
+                    key: "false".to_owned(),
+                    description: "High risk, irreversible, production critical, or potential data corruption — defer for human review".to_owned(),
+                },
+            ],
+        }],
+    };
+    let batch = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        gw.decide_local(req),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if batch.status != gap_core::decision::DecisionStatus::Completed || batch.output_tokens != 0 {
+        return None;
+    }
+    let ans = batch.answers.first()?;
+    let yes = ans.yes?;
+    Some((yes, ans.confidence, batch.model))
+}
+
 /// Runs a firing through the same path whether it acts or only advises.
 ///
 /// The gates are ordered by what they protect: the kill switch first because a
@@ -646,6 +693,7 @@ pub struct Firing {
 /// limits how often something already permitted may happen.
 pub async fn execute(firing: Firing) -> HealOutcome {
     let rule = &firing.rule;
+    let mut s1_note: Option<String> = None;
 
     let outcome = if !is_enabled() {
         HealOutcome::SwitchedOff
@@ -658,21 +706,44 @@ pub async fn execute(firing: Firing) -> HealOutcome {
     } else if quota_spent(rule) {
         HealOutcome::QuotaBlocked
     } else {
-        match perform(rule.action, &firing.container_id).await {
-            Ok(()) => HealOutcome::Executed,
-            Err(_) => HealOutcome::Failed,
+        match evaluate_self_heal_s1_gate(&firing).await {
+            Some((false, conf, model)) if conf >= 0.80 => {
+                s1_note = Some(format!(
+                    "deferred by System-1 ({model}, confidence={:.0}%, 0 out tok)",
+                    conf * 100.0
+                ));
+                HealOutcome::Suggested
+            }
+            Some((true, conf, model)) => {
+                s1_note = Some(format!(
+                    "S1 verified: {model}, p={:.0}%, 0 out tok",
+                    conf * 100.0
+                ));
+                match perform(rule.action, &firing.container_id).await {
+                    Ok(()) => HealOutcome::Executed,
+                    Err(_) => HealOutcome::Failed,
+                }
+            }
+            _ => match perform(rule.action, &firing.container_id).await {
+                Ok(()) => HealOutcome::Executed,
+                Err(_) => HealOutcome::Failed,
+            },
         }
     };
 
-    let detail = match outcome {
-        HealOutcome::QuotaBlocked => format!(
+    let detail = match (outcome, s1_note) {
+        (HealOutcome::QuotaBlocked, _) => format!(
             "{} — blocked, already acted {} times this hour",
             firing.detail, rule.max_per_hour
         ),
-        HealOutcome::NotEntitled => {
+        (HealOutcome::NotEntitled, _) => {
             format!("{} — not run, subscription is not active", firing.detail)
         }
-        HealOutcome::SwitchedOff => format!("{} — not run, self-healing is off", firing.detail),
+        (HealOutcome::SwitchedOff, _) => {
+            format!("{} — not run, self-healing is off", firing.detail)
+        }
+        (HealOutcome::Suggested, Some(note)) => format!("{} — {note}", firing.detail),
+        (_, Some(note)) => format!("{} [{note}]", firing.detail),
         _ => firing.detail.clone(),
     };
 

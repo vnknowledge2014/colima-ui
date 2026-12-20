@@ -121,7 +121,7 @@
   <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
     <input
       class="input"
-      style="flex: 1; min-width: 140px;"
+      style="flex: 1; min-width: min(100%, 140px);"
       placeholder={t("security.policy.name_placeholder", { default: "Rule name" })}
       bind:value={draftName}
     />

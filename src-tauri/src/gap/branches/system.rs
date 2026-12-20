@@ -76,6 +76,9 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("gapTransportStatus", "SystemPayload!", "Inspect active multi-mode transport listeners (local_ipc UDS, offline_lan PQC, http_server)."),
     BranchOpSpec::query("gapLanIdentity", "SystemPayload!", "Return this gateway's RFC 10073 hybrid ML-DSA-65 + Ed25519 LAN identity and fingerprint."),
     BranchOpSpec::query("gapLanPeers", "SystemPayload!", "List TOFU-paired offline LAN peers and trust tiers."),
+    BranchOpSpec::query("gapCuaStatus", "SystemPayload!", "Inspect opt-in M19 Computer-Use (browser/computer) branch status and kill-switch state."),
+    BranchOpSpec::query("gapRouterConfig", "SystemPayload!", "Inspect active System-1 Router v2 configuration (INV-15 env var names only)."),
+    BranchOpSpec::query("checkReleaseUpdate", "SystemPayload!", "Check latest ColimaUI release on GitHub Releases API using merged TLS roots and SemVer comparison."),
     BranchOpSpec::query("cliInstallStatus", "SystemPayload!", "Inspect bundled `cui` CLI symlink status and AppTranslocation safety."),
     BranchOpSpec::query("extensionsList", "SystemPayload!", "List built-in and user declarative extension packs."),
     BranchOpSpec::query("extensionValidate", "SystemPayload!", "Validate a declarative YAML/JSON extension manifest without executing it."),
@@ -98,6 +101,11 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("gapLanAcceptQr", SideEffectHint::SeNone, "SystemPayload!", "Verify and accept a signed gap-pair://v1/... QR pairing URI (defaults peer to T2)."),
     BranchOpSpec::mutation("gapLanPromotePeer", SideEffectHint::SeNone, "SystemPayload!", "Promote a paired TOFU LAN peer from T2 quarantine to T1."),
     BranchOpSpec::mutation("gapLanRevokePeer", SideEffectHint::SeNone, "SystemPayload!", "Revoke a paired LAN peer and purge its pinned hybrid fingerprint."),
+    BranchOpSpec::mutation("gapConfigureBrowserCua", SideEffectHint::SeReversible, "SystemPayload!", "Configure and hot-mount or unmount the M19 browser CUA branch at TrustTier T2."),
+    BranchOpSpec::mutation("gapConfigureComputerCua", SideEffectHint::SeReversible, "SystemPayload!", "Configure and hot-mount or unmount the M19 computer CUA branch at TrustTier T2."),
+    BranchOpSpec::mutation("gapTriggerCuaKillSwitch", SideEffectHint::SeNone, "SystemPayload!", "Trip the emergency cooperative CUA kill switch for browser, computer, or all."),
+    BranchOpSpec::mutation("gapSetRouterConfig", SideEffectHint::SeNone, "SystemPayload!", "Validate and persist System-1 Router v2 settings using env var names only (INV-15)."),
+    BranchOpSpec::mutation("gapUnregisterBranch", SideEffectHint::SeNone, "SystemPayload!", "Unregister an optional dynamic CUA branch (browser or computer)."),
     BranchOpSpec::mutation("cliInstall", SideEffectHint::SeNone, "SystemPayload!", "Install or update the bundled `cui` CLI symlink onto PATH safely."),
     BranchOpSpec::mutation("extensionInstall", SideEffectHint::SeNone, "SystemPayload!", "Validate and persist a user declarative extension manifest."),
     BranchOpSpec::mutation("extensionSetEnabled", SideEffectHint::SeNone, "SystemPayload!", "Enable or disable a declarative extension pack."),
@@ -385,6 +393,20 @@ impl Connector for SystemConnector {
                 let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
                 gw.lan_list_peers()
             }
+            "gapCuaStatus" => {
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                serde_json::to_value(gw.cua_status()).map_err(to_ngc_err)?
+            }
+            "gapRouterConfig" => {
+                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                serde_json::to_value(gw.router_status()).map_err(to_ngc_err)?
+            }
+            "checkReleaseUpdate" => serde_json::to_value(
+                system::check_github_release_update()
+                    .await
+                    .map_err(to_ngc_err)?,
+            )
+            .map_err(to_ngc_err)?,
             "cliInstallStatus" => serde_json::to_value(
                 run_blocking(cli_install::cli_install_status)
                     .await
@@ -604,6 +626,81 @@ impl Connector for SystemConnector {
                         let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
                         let peer_id = arg_req_str(&raw, &["peerId", "peer_id"], "peerId")?;
                         gw.lan_revoke_peer(&peer_id).map_err(to_ngc_err)?
+                    }
+                    "gapConfigureBrowserCua" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let input = crate::gap::ConfigureBrowserCuaInput {
+                            enabled: arg_bool(&raw, &["enabled"], false),
+                            cdp_endpoint: arg_opt_str(&raw, &["cdpEndpoint", "cdp_endpoint"]).map(str::to_owned),
+                            allowed_hosts: arg_vec_str(&raw, &["allowedHosts", "allowed_hosts"]),
+                            webmcp_enabled: arg_bool(&raw, &["webmcpEnabled", "webmcp_enabled"], true),
+                            allow_screenshots: arg_bool(&raw, &["allowScreenshots", "allow_screenshots"], false),
+                            allow_set_of_mark: arg_bool(&raw, &["allowSetOfMark", "allow_set_of_mark"], false),
+                            max_actions_per_session: arg_u64(&raw, &["maxActionsPerSession", "max_actions_per_session"]).map(|n| n as u32),
+                            session_timeout_ms: arg_u64(&raw, &["sessionTimeoutMs", "session_timeout_ms"]).map(|n| n as u32),
+                            max_screenshot_bytes: arg_u64(&raw, &["maxScreenshotBytes", "max_screenshot_bytes"]).map(|n| n as u32),
+                        };
+                        let status = gw.configure_browser_cua(input).await.map_err(to_ngc_err)?;
+                        serde_json::to_value(status).map_err(to_ngc_err)?
+                    }
+                    "gapConfigureComputerCua" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let input = crate::gap::ConfigureComputerCuaInput {
+                            enabled: arg_bool(&raw, &["enabled"], false),
+                            isolation: arg_opt_str(&raw, &["isolation"]).map(str::to_owned),
+                            driver: arg_opt_str(&raw, &["driver"]).map(str::to_owned),
+                            allow_local_desktop: arg_bool(&raw, &["allowLocalDesktop", "allow_local_desktop"], false),
+                            allowed_apps: arg_vec_str(&raw, &["allowedApps", "allowed_apps"]),
+                            allow_screenshots: arg_bool(&raw, &["allowScreenshots", "allow_screenshots"], false),
+                            allow_set_of_mark: arg_bool(&raw, &["allowSetOfMark", "allow_set_of_mark"], false),
+                            max_actions_per_session: arg_u64(&raw, &["maxActionsPerSession", "max_actions_per_session"]).map(|n| n as u32),
+                            session_timeout_ms: arg_u64(&raw, &["sessionTimeoutMs", "session_timeout_ms"]).map(|n| n as u32),
+                            max_screenshot_bytes: arg_u64(&raw, &["maxScreenshotBytes", "max_screenshot_bytes"]).map(|n| n as u32),
+                        };
+                        let status = gw.configure_computer_cua(input).await.map_err(to_ngc_err)?;
+                        serde_json::to_value(status).map_err(to_ngc_err)?
+                    }
+                    "gapTriggerCuaKillSwitch" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let target = arg_opt_str(&raw, &["target"]).unwrap_or("all");
+                        let unregister = arg_bool(&raw, &["unregister"], true);
+                        let status = gw
+                            .trigger_cua_kill_switch(target, unregister)
+                            .await
+                            .map_err(to_ngc_err)?;
+                        serde_json::to_value(status).map_err(to_ngc_err)?
+                    }
+                    "gapSetRouterConfig" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let min_confidence = raw
+                            .get("minConfidence")
+                            .or_else(|| raw.get("min_confidence"))
+                            .or_else(|| raw.get("input").and_then(|i| i.get("minConfidence").or_else(|| i.get("min_confidence"))))
+                            .and_then(Value::as_f64);
+                        let max_len = arg_u64(&raw, &["maxLen", "max_len"]).map(|n| n as usize);
+                        let settings = crate::gap::GapRouterSettings {
+                            provider: arg_opt_str(&raw, &["provider"]).unwrap_or("local").to_owned(),
+                            endpoint: arg_opt_str(&raw, &["endpoint"]).map(str::to_owned),
+                            model: arg_opt_str(&raw, &["model"]).map(str::to_owned),
+                            api_key_env: arg_opt_str(&raw, &["apiKeyEnv", "api_key_env"]).map(str::to_owned),
+                            pqc_tls_mode: arg_opt_str(&raw, &["pqcTlsMode", "pqc_tls_mode"])
+                                .unwrap_or("hybrid_preferred")
+                                .to_owned(),
+                            timeout_ms: arg_u64(&raw, &["timeoutMs", "timeout_ms"]).unwrap_or(400),
+                            min_confidence,
+                            max_len,
+                        };
+                        let router = gw.set_router_config(settings).await.map_err(to_ngc_err)?;
+                        json!({ "router": router, "restartRequired": false, "appliedLive": true })
+                    }
+                    "gapUnregisterBranch" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let branch_id = arg_req_str(&raw, &["branchId", "branch_id"], "branchId")?;
+                        let generation = gw
+                            .unregister_dynamic_branch(&branch_id)
+                            .await
+                            .map_err(to_ngc_err)?;
+                        json!({ "unregistered": branch_id, "snapshotGeneration": generation })
                     }
                     "cliInstall" => serde_json::to_value(
                         run_blocking(cli_install::cli_install)

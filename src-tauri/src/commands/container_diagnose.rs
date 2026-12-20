@@ -85,8 +85,28 @@ pub struct ContainerDiagnoseInput {
     pub platform: Option<String>,
 }
 
+/// Probability entry emitted by System-1 (`Query.gap.decide`, 0 output tokens).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct S1TriageProb {
+    pub key: String,
+    pub probability: f32,
+}
+
+/// Optional calibrated System-1 classification enriching a stopped-container diagnosis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct S1TriageSummary {
+    pub category: String,
+    pub confidence: f32,
+    pub model: String,
+    pub router: String,
+    pub output_tokens: u64,
+    pub probabilities: Vec<S1TriageProb>,
+}
+
 /// Diagnostic verdict returned to the UI, CLI, and HTTP API.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoppedDiagnosis {
     pub container_id: String,
@@ -98,6 +118,8 @@ pub struct StoppedDiagnosis {
     pub evidence_line: Option<String>,
     pub exit_code: i64,
     pub quick_fixes: Vec<QuickFixAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub s1_triage: Option<S1TriageSummary>,
 }
 
 static RE_ENV_NAMED: LazyLock<Regex> = LazyLock::new(|| {
@@ -327,6 +349,7 @@ fn detect_oom(input: &ContainerDiagnoseInput, lines: &[LineEntry<'_>]) -> Option
             QuickFixAction::ViewFullLogs,
             QuickFixAction::AskAiAgent,
         ],
+        s1_triage: None,
     })
 }
 
@@ -441,6 +464,7 @@ fn detect_port_conflict(
             QuickFixAction::ViewFullLogs,
             QuickFixAction::AskAiAgent,
         ],
+        s1_triage: None,
     })
 }
 
@@ -499,6 +523,7 @@ fn detect_platform_mismatch(
             QuickFixAction::ViewFullLogs,
             QuickFixAction::AskAiAgent,
         ],
+        s1_triage: None,
     })
 }
 
@@ -522,6 +547,7 @@ fn detect_disk_full(input: &ContainerDiagnoseInput, lines: &[LineEntry<'_>]) -> 
         evidence_line: Some(sanitize_evidence(matched)),
         exit_code: input.exit_code,
         quick_fixes: vec![QuickFixAction::ViewFullLogs, QuickFixAction::AskAiAgent],
+        s1_triage: None,
     })
 }
 
@@ -656,6 +682,7 @@ fn detect_missing_env_var(
             QuickFixAction::ViewFullLogs,
             QuickFixAction::AskAiAgent,
         ],
+        s1_triage: None,
     })
 }
 
@@ -698,6 +725,7 @@ fn detect_permission_denied(
             QuickFixAction::ViewFullLogs,
             QuickFixAction::AskAiAgent,
         ],
+        s1_triage: None,
     })
 }
 
@@ -749,6 +777,7 @@ fn detect_config_syntax_error(
         evidence_line: Some(sanitize_evidence(matched)),
         exit_code: input.exit_code,
         quick_fixes: vec![QuickFixAction::ViewFullLogs, QuickFixAction::AskAiAgent],
+        s1_triage: None,
     })
 }
 
@@ -795,6 +824,7 @@ fn detect_missing_command(
         evidence_line: evidence,
         exit_code: input.exit_code,
         quick_fixes: vec![QuickFixAction::ViewFullLogs, QuickFixAction::AskAiAgent],
+        s1_triage: None,
     })
 }
 
@@ -827,6 +857,7 @@ fn detect_dependency_unreachable(
         evidence_line: Some(sanitize_evidence(matched)),
         exit_code: input.exit_code,
         quick_fixes: vec![QuickFixAction::ViewFullLogs, QuickFixAction::AskAiAgent],
+        s1_triage: None,
     })
 }
 
@@ -888,6 +919,7 @@ pub fn diagnose_container_state(input: &ContainerDiagnoseInput) -> StoppedDiagno
         evidence_line: fallback_line,
         exit_code: input.exit_code,
         quick_fixes: vec![QuickFixAction::ViewFullLogs, QuickFixAction::AskAiAgent],
+        s1_triage: None,
     }
 }
 
@@ -1035,7 +1067,104 @@ pub async fn diagnose_stopped_container(container_id: String) -> Result<StoppedD
 
     let inspect_json = String::from_utf8_lossy(&inspect_out.stdout);
     let input = parse_inspect_to_input(&container_id, &inspect_json, last_logs)?;
-    Ok(diagnose_container_state(&input))
+    let mut diag = diagnose_container_state(&input);
+    attach_s1_triage(&input, &mut diag).await;
+    Ok(diag)
+}
+
+async fn attach_s1_triage(input: &ContainerDiagnoseInput, diag: &mut StoppedDiagnosis) {
+    let Ok(gw) = crate::gap::active_gateway().await else {
+        return;
+    };
+    let tail: String = input
+        .last_logs
+        .lines()
+        .rev()
+        .take(12)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n")
+        .chars()
+        .take(1200)
+        .collect();
+    let state_json = serde_json::json!({
+        "exitCode": input.exit_code,
+        "oomKilled": input.oom_killed,
+        "dockerError": input.docker_error.chars().take(400).collect::<String>(),
+        "ruleCategory": format!("{:?}", diag.cause),
+        "logTail": tail,
+    });
+    let Ok(state_jcs) = serde_json::to_string(&state_json) else {
+        return;
+    };
+    let req = gap_core::decision::DecideBatchRequest {
+        state_jcs,
+        questions: vec![gap_core::decision::DecisionQuestionInput {
+            key: "root_cause".to_owned(),
+            kind: gap_core::decision::DecisionQuestionKind::Choice,
+            instructions: "Classify the primary root cause of this stopped container.".to_owned(),
+            criteria: vec![
+                gap_core::decision::DecisionCriterionInput {
+                    key: "oom_killed".to_owned(),
+                    description: "Killed due to out-of-memory, exit 137, SIGKILL, or OOM killer".to_owned(),
+                },
+                gap_core::decision::DecisionCriterionInput {
+                    key: "port_conflict".to_owned(),
+                    description: "Host port already allocated or address already in use".to_owned(),
+                },
+                gap_core::decision::DecisionCriterionInput {
+                    key: "config_error".to_owned(),
+                    description: "Missing env var, syntax error, invalid config, or permission denied".to_owned(),
+                },
+                gap_core::decision::DecisionCriterionInput {
+                    key: "dependency_failure".to_owned(),
+                    description: "Database, upstream service, or network endpoint unreachable".to_owned(),
+                },
+                gap_core::decision::DecisionCriterionInput {
+                    key: "crash_loop".to_owned(),
+                    description: "Non-zero exit crash or missing entrypoint binary".to_owned(),
+                },
+                gap_core::decision::DecisionCriterionInput {
+                    key: "graceful_exit".to_owned(),
+                    description: "Clean exit code 0 stop without runtime failure".to_owned(),
+                },
+            ],
+        }],
+    };
+    let Ok(Ok(batch)) = tokio::time::timeout(
+        std::time::Duration::from_millis(250),
+        gw.decide_local(req),
+    )
+    .await
+    else {
+        return;
+    };
+    if batch.status != gap_core::decision::DecisionStatus::Completed || batch.output_tokens != 0 {
+        return;
+    }
+    let Some(ans) = batch.answers.first() else {
+        return;
+    };
+    let Some(category) = ans.choice.clone() else {
+        return;
+    };
+    diag.s1_triage = Some(S1TriageSummary {
+        category,
+        confidence: ans.confidence,
+        model: batch.model,
+        router: batch.router,
+        output_tokens: batch.output_tokens,
+        probabilities: ans
+            .probabilities
+            .iter()
+            .map(|p| S1TriageProb {
+                key: p.key.clone(),
+                probability: p.probability,
+            })
+            .collect(),
+    });
 }
 
 #[cfg(test)]

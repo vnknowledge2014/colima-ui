@@ -642,11 +642,11 @@
           <div class="card k8s-table-wrap" tabindex="0" role="region" aria-label={activeInfo?.label || 'Kubernetes resources'}>
             <div
               class="k8s-table-grid"
-              style="grid-template-columns: {columns.map(col => col.key === 'name' ? 'minmax(160px, 2fr)' : col.key === 'namespace' || col.key === 'node' ? 'minmax(100px, 1fr)' : 'minmax(88px, auto)').join(' ')} minmax(max-content, auto);"
+              style="--k8s-cols: {columns.map(col => col.key === 'name' ? 'minmax(160px, 2fr)' : col.key === 'namespace' || col.key === 'node' ? 'minmax(100px, 1fr)' : 'minmax(88px, auto)').join(' ')} minmax(max-content, auto);"
             >
               <!-- Header row -->
               {#each columns as col (col.key)}
-                <div class="k8s-header-cell">
+                <div class="k8s-header-cell" class:k8s-col-secondary={col.key !== 'name' && col.key !== 'status' && col.key !== 'type'}>
                   {col.label}
                 </div>
               {/each}
@@ -656,6 +656,7 @@
 
               <!-- Data rows -->
               {#each filtered as item (item.namespace + '/' + item.name)}
+                <div class="k8s-row-group">
                 {#each columns as col (col.key)}
                   {@const val = (col.key === 'age' || (col.key === 'lastSchedule' && item[col.key] !== 'Never')) ? timeAgo(item[col.key] || '') : String(item[col.key as keyof K8sResource] || '')}
                   {@const color = (col.key === 'status' || col.key === 'type' || col.key === 'restarts' || col.key === 'replicas') ? statusColor(val) : ''}
@@ -663,6 +664,8 @@
                     role="button"
                     tabindex="0"
                     class="k8s-cell"
+                    class:k8s-col-primary={col.key === 'name'}
+                    class:k8s-col-secondary={col.key !== 'name' && col.key !== 'status' && col.key !== 'type'}
                     style="font-family: {col.mono ? 'var(--font-mono)' : 'inherit'}; color: {col.key === 'namespace' || col.key === 'age' ? 'var(--text-muted)' : 'var(--text-primary)'}; font-weight: {col.key === 'name' ? 500 : 'inherit'};"
                     onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()}
                     onclick={() => openDetail(item)}
@@ -678,10 +681,17 @@
                       " title={val}>{val}</span>
                     {:else if col.key === 'restarts' || col.key === 'replicas'}
                       <span class="k8s-cell-text" style="color: {val.startsWith('0/') || parseInt(val) > 0 ? 'var(--accent-yellow)' : 'inherit'};" title={val}>{val}</span>
+                    {:else if col.key === 'name'}
+                      <div class="vtable-primary-stack">
+                        <span class="k8s-cell-text" title={val}>
+                          {#if item.warnings?.length}
+                            <span title={item.warnings.join('\n')} style="margin-right: 6px; cursor: help; flex-shrink: 0;">⚠️</span>
+                          {/if}
+                          {val}
+                        </span>
+                        <span class="k8s-compact-meta">{[item.namespace, item.node, item.age ? timeAgo(item.age) : ''].filter(Boolean).join(' · ')}</span>
+                      </div>
                     {:else}
-                      {#if col.key === 'name' && item.warnings?.length}
-                        <span title={item.warnings.join('\n')} style="margin-right: 6px; cursor: help; flex-shrink: 0;">⚠️</span>
-                      {/if}
                       <span class="k8s-cell-text" title={val}>{val}</span>
                     {/if}
                   </div>
@@ -718,6 +728,7 @@
                   <button class="btn btn-ghost k8s-action-btn" style="font-size: var(--text-xs); color: var(--accent-red);" onclick={() => handleDelete(item)} aria-label="Delete Resource" title="Delete Resource">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                   </button>
+                </div>
                 </div>
               {/each}
             </div>
@@ -1042,6 +1053,7 @@
     max-block-size: calc(100dvh - 250px);
     scrollbar-gutter: stable;
     overscroll-behavior: contain;
+    container: k8s-table / inline-size;
   }
   .k8s-table-wrap:focus-visible {
     outline: 2px solid var(--accent-blue);
@@ -1049,8 +1061,73 @@
   }
   .k8s-table-grid {
     display: grid;
+    grid-template-columns: var(--k8s-cols);
     inline-size: 100%;
     min-inline-size: min-content;
+  }
+  .k8s-row-group {
+    display: contents;
+  }
+  .k8s-compact-meta {
+    display: none;
+    font-size: var(--text-xs);
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @container k8s-table (inline-size < 760px) {
+    .k8s-table-grid {
+      grid-template-columns: minmax(140px, 2fr) minmax(90px, 1fr) minmax(max-content, auto);
+      min-inline-size: 0;
+    }
+    .k8s-col-secondary {
+      display: none !important;
+    }
+    .k8s-compact-meta {
+      display: block;
+    }
+  }
+  @container k8s-table (inline-size < 580px) {
+    .k8s-table-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px;
+      min-inline-size: 0;
+    }
+    .k8s-header-cell {
+      display: none;
+    }
+    .k8s-row-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      background: var(--bg-secondary);
+    }
+    .k8s-cell {
+      padding: 0;
+      border-bottom: none;
+    }
+    .k8s-col-primary {
+      flex: 1 1 160px;
+      min-inline-size: 0;
+    }
+    .k8s-cell-actions {
+      position: static;
+      inline-size: 100%;
+      justify-content: flex-end;
+      padding: 6px 0 0;
+      border-bottom: none;
+      border-top: 1px solid var(--border-subtle);
+      box-shadow: none;
+      background: transparent;
+    }
   }
   .k8s-header-cell {
     text-align: left;
@@ -1126,7 +1203,7 @@
 
   .k8s-sidebar {
     width: 180px;
-    min-width: 180px;
+    min-width: min(100%, 180px);
     border-right: 1px solid var(--border-primary);
     padding: 8px 0 16px;
     margin-right: 16px;

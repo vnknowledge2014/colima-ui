@@ -20,14 +20,14 @@ describe("gapApi", () => {
 
   it("calls system.gapStatus via gapOp and normalizes endpoints", async () => {
     const status = {
-      protocolVersion: "1.4.0",
+      protocolVersion: "1.5.0",
       issuer: "did:web:localhost:colima-ui",
       snapshotGeneration: 2,
       branchSetHash: "hash-branches-2",
       branchCount: 8,
-      operationCount: 303,
-      readOnlyCount: 158,
-      mutatingCount: 145,
+      operationCount: 310,
+      readOnlyCount: 160,
+      mutatingCount: 150,
       policyVersionHex: "0x1234567890abcdef",
       policyVersionU64: 42,
       ed25519KeyId: "colimaui-ed25519-aaa",
@@ -58,7 +58,7 @@ describe("gapApi", () => {
     const res = await gapApi.getStatus();
 
     expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapStatus");
-    expect(res.protocolVersion).toBe("1.4.0");
+    expect(res.protocolVersion).toBe("1.5.0");
     expect(res.snapshotCacheHit).toBe(true);
     expect(res.responseCacheEnabled).toBe(true);
     expect(res.operationCacheEnabled).toBe(true);
@@ -263,7 +263,7 @@ describe("gapApi", () => {
     expect(builtinExplain.operations).toEqual(["__metaGraph"]);
   });
 
-  it("supports v1.4.0 transport mode toggles, caching settings, and LAN QR pairing ops", async () => {
+  it("supports v1.5.0 transport mode toggles, caching settings, and LAN QR pairing ops", async () => {
     vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
       local_ipc: { mode: "local_ipc", enabled: true, bound_endpoint: "unix:///tmp/hub.sock", auxiliary_endpoint: null, active_connections: 0 },
       offline_lan: { mode: "offline_lan", enabled: false, bound_endpoint: null, auxiliary_endpoint: null, active_connections: 0 },
@@ -329,6 +329,64 @@ describe("gapApi", () => {
     expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapLanRevokePeer", {
       peerId: "peer-1",
     });
+  });
+
+  it("supports v1.5.0 CUA and System-1 Router v2 ops", async () => {
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
+      browser: { enabled: false, trustTier: "T2", killSwitchTripped: false },
+      computer: { enabled: false, trustTier: "T2", killSwitchTripped: false },
+      responseCacheExcludesCua: true,
+      executionTierPriority: true,
+    });
+    const cua = await gapApi.getCuaStatus();
+    expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapCuaStatus");
+    expect(cua.responseCacheExcludesCua).toBe(true);
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
+      browser: { enabled: true, trustTier: "T2", killSwitchTripped: false },
+      computer: { enabled: false, trustTier: "T2", killSwitchTripped: false },
+      responseCacheExcludesCua: true,
+      executionTierPriority: true,
+    });
+    await gapApi.configureBrowserCua({
+      enabled: true,
+      cdpEndpoint: "ws://127.0.0.1:9222/devtools/browser",
+      allowedHosts: ["example.com"],
+    });
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapConfigureBrowserCua", {
+      enabled: true,
+      cdpEndpoint: "ws://127.0.0.1:9222/devtools/browser",
+      allowedHosts: ["example.com"],
+    });
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
+      browser: { enabled: false, trustTier: "T2", killSwitchTripped: true },
+      computer: { enabled: false, trustTier: "T2", killSwitchTripped: true },
+      responseCacheExcludesCua: true,
+      executionTierPriority: true,
+    });
+    const killed = await gapApi.triggerCuaKillSwitch("all", true);
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapTriggerCuaKillSwitch", {
+      target: "all",
+      unregister: true,
+    });
+    expect(killed.browser.killSwitchTripped).toBe(true);
+
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
+      router: { provider: "gemini_decisions", pqcTlsMode: "hybrid_strict" },
+      restartRequired: true,
+    });
+    const routerRes = await gapApi.setRouterConfig({
+      provider: "gemini_decisions",
+      apiKeyEnv: "GEMINI_API_KEY",
+      pqcTlsMode: "hybrid_strict",
+    });
+    expect(gapClient.gapOp).toHaveBeenCalledWith("mutation", "gapSetRouterConfig", {
+      provider: "gemini_decisions",
+      apiKeyEnv: "GEMINI_API_KEY",
+      pqcTlsMode: "hybrid_strict",
+    });
+    expect(routerRes.router.provider).toBe("gemini_decisions");
   });
 });
 
