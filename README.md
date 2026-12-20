@@ -33,6 +33,17 @@ Grab the latest release from [**GitHub Releases**](https://github.com/vnknowledg
 | **Standalone Unified CLI, A2A & MCP (`cui`)** | `cui-{aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu}.tar.gz` | macOS ARM64 / Intel, Linux x86_64 |
 | **Backward-Compatible CLI Alias (`colimaui`)** | `colimaui-{aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu}.tar.gz` | macOS ARM64 / Intel, Linux x86_64 |
 
+### 🍺 macOS (Apple Silicon) — Community-Signed Homebrew Cask
+
+Official GitHub Release DMGs are currently unsigned. For a signed and Apple-notarized Apple Silicon build (including the bundled `cui` CLI), you can use the community-maintained tap by [@georgeharker](https://github.com/georgeharker/homebrew-colima-ui):
+
+```bash
+brew install --cask georgeharker/colima-ui/colima-ui
+```
+
+- Builds unmodified upstream release tags pinned by commit SHA using a split no-secrets build + isolated sign/notarize workflow, with GitHub build-provenance attestations verifiable via `gh attestation verify ColimaUI_<version>_aarch64.dmg -R georgeharker/homebrew-colima-ui`.
+- Apple Silicon (`arm64`) only; updates are managed by Homebrew (`brew upgrade --cask colima-ui`). Intel Macs and Linux users should use the direct downloads above.
+
 > **macOS Gatekeeper:** Pre-built DMGs are currently unsigned. If macOS shows
 > *"ColimaUI.app is damaged and can't be opened"*, open **System Settings →
 > Privacy & Security** and click **Open Anyway**, or run
