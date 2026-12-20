@@ -31,8 +31,8 @@ use std::sync::Once;
 use clap::{CommandFactory, FromArgMatches};
 
 use self::args::{
-    ChatArgs, Cli, Commands, GapApprovalsCommand, GapCommand, GapReceiptsCommand, SandboxCommand,
-    DEFAULT_A2A_SESSION_ID, KNOWN_TOP_SUBCOMMANDS,
+    ChatArgs, Cli, Commands, GapApprovalsCommand, GapCommand, GapCuaCommand, GapReceiptsCommand,
+    GapRouterCommand, SandboxCommand, DEFAULT_A2A_SESSION_ID, KNOWN_TOP_SUBCOMMANDS,
 };
 use self::client::DesktopClient;
 use self::output::{print_json_err, I18n};
@@ -624,6 +624,106 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
             GapCommand::Peers => handlers_gap::handle_gap_peers(client_ref, use_json).await,
             GapCommand::Unpair { peer_id } => {
                 handlers_gap::handle_gap_unpair(peer_id, client_ref, use_json).await
+            }
+            GapCommand::Cua { action } => match action {
+                GapCuaCommand::Status => {
+                    handlers_gap::handle_gap_cua_status(client_ref, use_json).await
+                }
+                GapCuaCommand::Browser {
+                    enabled,
+                    cdp_endpoint,
+                    allowed_hosts,
+                    webmcp,
+                    screenshots,
+                    max_actions,
+                    timeout_ms,
+                } => {
+                    handlers_gap::handle_gap_cua_browser(
+                        enabled,
+                        cdp_endpoint,
+                        allowed_hosts,
+                        webmcp,
+                        screenshots,
+                        max_actions,
+                        timeout_ms,
+                        client_ref,
+                        use_json,
+                    )
+                    .await
+                }
+                GapCuaCommand::Computer {
+                    enabled,
+                    allowed_apps,
+                    isolation,
+                    driver,
+                    screenshots,
+                    max_actions,
+                    timeout_ms,
+                } => {
+                    handlers_gap::handle_gap_cua_computer(
+                        enabled,
+                        allowed_apps,
+                        isolation,
+                        driver,
+                        screenshots,
+                        max_actions,
+                        timeout_ms,
+                        client_ref,
+                        use_json,
+                    )
+                    .await
+                }
+                GapCuaCommand::Kill { target, unregister } => {
+                    handlers_gap::handle_gap_cua_kill(target, unregister, client_ref, use_json)
+                        .await
+                }
+            },
+            GapCommand::Router { action } => match action {
+                GapRouterCommand::Status => {
+                    handlers_gap::handle_gap_router_status(client_ref, use_json).await
+                }
+                GapRouterCommand::Set {
+                    provider,
+                    endpoint,
+                    model,
+                    api_key_env,
+                    pqc_tls_mode,
+                    timeout_ms,
+                    min_confidence,
+                    max_len,
+                } => {
+                    handlers_gap::handle_gap_router_set(
+                        provider,
+                        endpoint,
+                        model,
+                        api_key_env,
+                        pqc_tls_mode,
+                        timeout_ms,
+                        min_confidence,
+                        max_len,
+                        client_ref,
+                        use_json,
+                    )
+                    .await
+                }
+            },
+            GapCommand::Decide {
+                kind,
+                instructions,
+                state,
+                criteria,
+                key,
+            } => {
+                handlers_gap::handle_gap_decide(
+                    kind,
+                    instructions,
+                    state,
+                    criteria,
+                    key,
+                    client_ref,
+                    use_json,
+                )
+                .await
             }
         },
         Commands::Sandbox { action } => {

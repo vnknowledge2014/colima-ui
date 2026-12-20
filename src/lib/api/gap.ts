@@ -1,3 +1,4 @@
+import { getApiToken, resolveApiBase } from "./client";
 import {
   gapDecide,
   gapExecute,
@@ -22,7 +23,7 @@ export type {
   GapExecuteResponse,
 } from "./gapClient";
 
-/** Discovery endpoints exposed by the native `GraphProtocol v1.4.0` gateway. */
+/** Discovery endpoints exposed by the native `GraphProtocol v1.5.0` gateway. */
 export interface GapEndpoints {
   graphql: string;
   graphqlStream: string;
@@ -34,7 +35,7 @@ export interface GapEndpoints {
   jwks: string;
 }
 
-/** Single GAP v1.4.0 transport door status (`local_ipc`, `offline_lan`, `http_server`). */
+/** Single GAP v1.5.0 transport door status (`local_ipc`, `offline_lan`, `http_server`). */
 export interface GapTransportModeStatus {
   mode: string;
   enabled: boolean;
@@ -93,6 +94,116 @@ export interface GapSetTransportModesInput {
   offlineLanCidrs?: string[];
 }
 
+/** Live status of the opt-in `M19` Browser (`gap-ngc-browser`) CUA branch. */
+export interface GapBrowserCuaStatus {
+  enabled: boolean;
+  trustTier: string;
+  killSwitchTripped: boolean;
+  cdpEndpoint: string | null;
+  allowedHosts: string[];
+  webmcpEnabled: boolean;
+  allowScreenshots: boolean;
+  allowSetOfMark: boolean;
+  maxActionsPerSession: number;
+  sessionTimeoutMs: number;
+}
+
+/** Live status of the opt-in `M19` Computer (`gap-ngc-computer`) CUA branch. */
+export interface GapComputerCuaStatus {
+  enabled: boolean;
+  trustTier: string;
+  isolation: string;
+  driver: string;
+  killSwitchTripped: boolean;
+  allowedApps: string[];
+  deniedAppsCount: number;
+  allowScreenshots: boolean;
+  allowSetOfMark: boolean;
+  maxActionsPerSession: number;
+  sessionTimeoutMs: number;
+}
+
+/** Combined `M19` Computer-Use governance summary (`CUA-001`..`CUA-016`). */
+export interface GapCuaStatusSummary {
+  browser: GapBrowserCuaStatus;
+  computer: GapComputerCuaStatus;
+  responseCacheExcludesCua: boolean;
+  executionTierPriority: boolean;
+}
+
+/** System-1 Router v2 (`[router]`, `M18`) configuration and active mode summary. */
+export interface GapRouterStatusSummary {
+  provider: string;
+  endpoint: string | null;
+  model: string | null;
+  apiKeyEnv: string | null;
+  pqcTlsMode: string;
+  timeoutMs: number;
+  minConfidence: number | null;
+  maxLen: number | null;
+  activeBackend: string;
+  usingNativeS1?: boolean;
+  degradedWarning?: string | null;
+  supportedProviders?: string[];
+}
+
+/** GitHub Releases API fallback payload returned by `system.checkReleaseUpdate`. */
+export interface ReleaseUpdateCheck {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  releaseName: string;
+  releaseNotes: string;
+  publishedAt?: string | null;
+  hasSignedManifest: boolean;
+  noPublishedRelease: boolean;
+  source: string;
+}
+
+/** Input payload for `gapApi.configureBrowserCua`. */
+export interface ConfigureBrowserCuaInput {
+  enabled: boolean;
+  cdpEndpoint?: string;
+  allowedHosts?: string[];
+  webmcpEnabled?: boolean;
+  allowScreenshots?: boolean;
+  allowSetOfMark?: boolean;
+  maxActionsPerSession?: number;
+  sessionTimeoutMs?: number;
+}
+
+/** Input payload for `gapApi.configureComputerCua`. */
+export interface ConfigureComputerCuaInput {
+  enabled: boolean;
+  isolation?: string;
+  driver?: string;
+  allowLocalDesktop?: boolean;
+  allowedApps?: string[];
+  allowScreenshots?: boolean;
+  allowSetOfMark?: boolean;
+  maxActionsPerSession?: number;
+  sessionTimeoutMs?: number;
+}
+
+/** Input payload for `gapApi.setRouterConfig`. */
+export interface ConfigureGapRouterInput {
+  provider: string;
+  endpoint?: string | null;
+  model?: string | null;
+  apiKeyEnv?: string | null;
+  pqcTlsMode?: string;
+  timeoutMs?: number;
+  minConfidence?: number | null;
+  maxLen?: number | null;
+}
+
+/** Single parsed event frame from `/graphql/stream` SSE subscriptions. */
+export interface GapSseEvent {
+  event: string;
+  data: string;
+}
+
 /** Gateway status summary returned by `system.gapStatus`. */
 export interface GapStatusSummary {
   protocolVersion: string;
@@ -114,9 +225,12 @@ export interface GapStatusSummary {
   responseCacheEnabled?: boolean;
   operationCacheEnabled?: boolean;
   preParseResponseCache?: boolean;
+  microBatchEnabled?: boolean;
   ipcFraming?: string;
   ipcSocketPath?: string | null;
   transportModes?: GapTransportModesStatus;
+  cua?: GapCuaStatusSummary;
+  router?: GapRouterStatusSummary;
   warnings: string[];
   endpoints: GapEndpoints;
 }
@@ -402,12 +516,12 @@ function normalizeTransportModes(
   };
 }
 
-/** Native GraphProtocol (`GAP v1.4.0`) client spanning Tauri IPC (`gap_execute`/`gap_decide`) and `/graphql`. */
+/** Native GraphProtocol (`GAP v1.5.0`) client spanning Tauri IPC (`gap_execute`/`gap_decide`), `/graphql`, and SSE `/graphql/stream`. */
 export const gapApi = {
   getStatus: async (): Promise<GapStatusSummary> => {
     const raw = await gapOp<Partial<GapStatusSummary>>("query", "gapStatus");
     return {
-      protocolVersion: raw?.protocolVersion ?? "1.4.0",
+      protocolVersion: raw?.protocolVersion ?? "1.5.0",
       issuer: raw?.issuer ?? "",
       snapshotGeneration: raw?.snapshotGeneration ?? 0,
       branchSetHash: raw?.branchSetHash ?? "",
@@ -426,9 +540,12 @@ export const gapApi = {
       responseCacheEnabled: Boolean(raw?.responseCacheEnabled),
       operationCacheEnabled: Boolean(raw?.operationCacheEnabled),
       preParseResponseCache: Boolean(raw?.preParseResponseCache),
+      microBatchEnabled: Boolean(raw?.microBatchEnabled),
       ipcFraming: raw?.ipcFraming ?? "gapb-v1+ndjson",
       ipcSocketPath: raw?.ipcSocketPath ?? null,
       transportModes: normalizeTransportModes(raw?.transportModes),
+      cua: raw?.cua,
+      router: raw?.router,
       warnings: Array.isArray(raw?.warnings) ? raw.warnings : [],
       endpoints: {
         graphql: raw?.endpoints?.graphql ?? "/graphql",
@@ -735,4 +852,83 @@ export const gapApi = {
       endpoint: string;
       purgedFingerprint: string;
     }>("mutation", "gapLanRevokePeer", { peerId }),
+
+  getCuaStatus: () => gapOp<GapCuaStatusSummary>("query", "gapCuaStatus"),
+
+  configureBrowserCua: (input: ConfigureBrowserCuaInput) =>
+    gapOp<GapCuaStatusSummary>("mutation", "gapConfigureBrowserCua", { ...input }),
+
+  configureComputerCua: (input: ConfigureComputerCuaInput) =>
+    gapOp<GapCuaStatusSummary>("mutation", "gapConfigureComputerCua", { ...input }),
+
+  triggerCuaKillSwitch: (target: "all" | "browser" | "computer" = "all", unregister = true) =>
+    gapOp<GapCuaStatusSummary>("mutation", "gapTriggerCuaKillSwitch", { target, unregister }),
+
+  getRouterConfig: () => gapOp<GapRouterStatusSummary>("query", "gapRouterConfig"),
+
+  setRouterConfig: (input: ConfigureGapRouterInput) =>
+    gapOp<{
+      router: GapRouterStatusSummary;
+      restartRequired: boolean;
+      appliedLive?: boolean;
+    }>("mutation", "gapSetRouterConfig", { ...input }),
+
+  checkReleaseUpdate: () => gapOp<ReleaseUpdateCheck>("query", "checkReleaseUpdate"),
+
+  /** Stream live GraphQL subscription events over `/graphql/stream` (`GQLX-001`). */
+  subscribeGraphqlStream: async (
+    query: string,
+    variables: Record<string, unknown>,
+    onEvent: (event: GapSseEvent) => void,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const [base, token] = await Promise.all([resolveApiBase(), getApiToken()]);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    };
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    const resp = await fetch(`${base}/graphql/stream`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ query, variables }),
+      signal,
+    });
+    if (!resp.ok || !resp.body) {
+      const text = await resp.text().catch(() => "");
+      throw new Error(text || `SSE stream failed with HTTP ${resp.status}`);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (!signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary !== -1) {
+          const chunk = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          let eventName = "message";
+          const dataLines: string[] = [];
+          for (const rawLine of chunk.split(/\r?\n/)) {
+            if (rawLine.startsWith("event:")) {
+              eventName = rawLine.slice(6).trim();
+            } else if (rawLine.startsWith("data:")) {
+              dataLines.push(rawLine.slice(5).trimStart());
+            }
+          }
+          if (dataLines.length > 0) {
+            onEvent({ event: eventName, data: dataLines.join("\n") });
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  },
 };

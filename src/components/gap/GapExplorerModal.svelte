@@ -2,7 +2,11 @@
   import { untrack } from "svelte";
   import {
     gapApi,
+    type DecisionBatchView,
+    type DecisionCriterionInput,
+    type DecisionQuestionKind,
     type GapApprovalDecisionResponse,
+    type GapCuaStatusSummary,
     type GapExecuteResponse,
     type GapExplainReport,
     type GapLanIdentity,
@@ -10,8 +14,10 @@
     type GapLanQrToken,
     type GapMetaBranch,
     type GapMetaGraph,
+    type GapRouterStatusSummary,
     type GapSearchHit,
     type GapSearchResult,
+    type GapSseEvent,
     type GapStatusSummary,
     type GapTransportModesStatus,
     type PendingApprovalItem,
@@ -24,6 +30,8 @@
 
   export type GapExplorerTab =
     | "playground"
+    | "decide"
+    | "cua"
     | "approvals"
     | "receipts"
     | "mesh"
@@ -91,6 +99,10 @@
             key: "restart_ok"
             kind: NOUL
             instructions: "Should the container be restarted safely?"
+            criteria: [
+              { key: "true", description: "Container is unhealthy and safe to restart" }
+              { key: "false", description: "Avoid restart due to active corruption or risk" }
+            ]
           }
         ]
       }
@@ -108,6 +120,30 @@
         confidence
       }
     }
+  }
+}`,
+    browser_ax: `query BrowserAxSnapshot {
+  browserSnapshotTree {
+    ok
+    data
+  }
+}`,
+    computer_windows: `query ComputerWindowsList {
+  computerListWindows {
+    ok
+    data
+  }
+}`,
+    browser_compile_macro: `mutation BrowserCompileMacro {
+  browserCompileMacro(input: { name: "check_docs", steps: [] }) {
+    ok
+    data
+  }
+}`,
+    computer_compile_macro: `mutation ComputerCompileMacro {
+  computerCompileMacro(input: { name: "inspect_window", steps: [] }) {
+    ok
+    data
   }
 }`,
   } as const;
@@ -129,6 +165,159 @@
   let explainReport = $state<GapExplainReport | null>(null);
   let executeResult = $state<GapExecuteResponse | null>(null);
   let playgroundError = $state("");
+  let streaming = $state(false);
+  let streamEvents = $state<GapSseEvent[]>([]);
+  let streamAbort: AbortController | null = null;
+
+  // Tab 1a: Interactive System-1 Decide Workbench
+  type DecideScenarioId = "self_heal" | "why_stopped" | "risk_score" | "a2a_route";
+  const DECIDE_SCENARIOS: Record<
+    DecideScenarioId,
+    {
+      label: string;
+      key: string;
+      kind: DecisionQuestionKind;
+      instructions: string;
+      stateJson: string;
+      criteria: DecisionCriterionInput[];
+    }
+  > = {
+    self_heal: {
+      label: "Self-Heal NOUL",
+      key: "safe_to_heal",
+      kind: "NOUL",
+      instructions: "Is it safe to automatically restart this unhealthy container?",
+      stateJson: JSON.stringify({ containerName: "api-gw", action: "restart_container", healthy: false, oom: false }, null, 2),
+      criteria: [
+        { key: "true", description: "Safe, recoverable unhealthy container restart with low risk" },
+        { key: "false", description: "High risk, irreversible, or data corruption — defer for review" },
+      ],
+    },
+    why_stopped: {
+      label: "Why-Stopped CHOICE",
+      key: "root_cause",
+      kind: "CHOICE",
+      instructions: "Classify the primary root cause of this stopped container.",
+      stateJson: JSON.stringify({ exitCode: 137, oomKilled: true, dockerError: "OOM killed", logTail: "out of memory" }, null, 2),
+      criteria: [
+        { key: "oom_killed", description: "Out of memory, exit 137, or SIGKILL" },
+        { key: "port_conflict", description: "Host port already allocated" },
+        { key: "config_error", description: "Missing env var or invalid config" },
+        { key: "dependency_failure", description: "Upstream database unreachable" },
+      ],
+    },
+    risk_score: {
+      label: "Risk Score Rubric SCORE",
+      key: "risk_level",
+      kind: "SCORE",
+      instructions: "Rate the operational risk of applying this change right now.",
+      stateJson: JSON.stringify({ production: true, action: "imagePrune", irreversible: true }, null, 2),
+      criteria: [
+        { key: "low", description: "Harmless read-only or reversible action" },
+        { key: "medium", description: "Localized container restart" },
+        { key: "high", description: "Potential downtime or state change" },
+        { key: "critical", description: "Irreversible production deletion or taint risk" },
+      ],
+    },
+    a2a_route: {
+      label: "A2A Fast-Path Route CHOICE",
+      key: "a2a_route",
+      kind: "CHOICE",
+      instructions: "Route this incoming A2A message to deterministic schema resolution or the generative agent loop.",
+      stateJson: JSON.stringify({ intent: "list running containers and describe docker branch schema" }, null, 2),
+      criteria: [
+        { key: "schema_resolve", description: "Discover, search, list, or resolve GraphQL schema operations" },
+        { key: "agent_loop", description: "Multi-step troubleshooting or natural language LLM synthesis" },
+      ],
+    },
+  };
+
+  let decideKey = $state("safe_to_heal");
+  let decideKind = $state<DecisionQuestionKind>("NOUL");
+  let decideInstructions = $state(DECIDE_SCENARIOS.self_heal.instructions);
+  let decideStateText = $state(DECIDE_SCENARIOS.self_heal.stateJson);
+  let decideCriteria = $state<DecisionCriterionInput[]>(
+    DECIDE_SCENARIOS.self_heal.criteria.map((c) => ({ ...c })),
+  );
+  let decideBusy = $state(false);
+  let decideError = $state("");
+  let decideResult = $state<DecisionBatchView | null>(null);
+  let decideLatencyMs = $state<number | null>(null);
+
+  function loadDecideScenario(id: DecideScenarioId) {
+    const s = DECIDE_SCENARIOS[id];
+    decideKey = s.key;
+    decideKind = s.kind;
+    decideInstructions = s.instructions;
+    decideStateText = s.stateJson;
+    decideCriteria = s.criteria.map((c) => ({ ...c }));
+    decideError = "";
+  }
+
+  function addDecideCriterion() {
+    decideCriteria = [...decideCriteria, { key: `opt_${decideCriteria.length + 1}`, description: "" }];
+  }
+
+  function removeDecideCriterion(index: number) {
+    decideCriteria = decideCriteria.filter((_, i) => i !== index);
+  }
+
+  async function runDecideWorkbench() {
+    decideBusy = true;
+    decideError = "";
+    const started = typeof performance !== "undefined" ? performance.now() : Date.now();
+    try {
+      const parsedState = JSON.parse(decideStateText || "{}");
+      const cleanCriteria = decideCriteria
+        .map((c) => ({ key: c.key.trim(), description: c.description.trim() }))
+        .filter((c) => c.key && c.description);
+      const batch = await gapApi.decide(parsedState, [
+        {
+          key: decideKey.trim() || "q1",
+          kind: decideKind,
+          instructions: decideInstructions.trim(),
+          criteria: cleanCriteria,
+        },
+      ]);
+      const ended = typeof performance !== "undefined" ? performance.now() : Date.now();
+      decideResult = batch;
+      decideLatencyMs = Math.max(0, Math.round(ended - started));
+    } catch (e) {
+      decideError = String(e);
+      decideResult = null;
+      decideLatencyMs = null;
+    } finally {
+      decideBusy = false;
+    }
+  }
+
+  // Tab 1b: Computer-Use (M19) & System-1 Router v2
+  let cuaStatus = $state<GapCuaStatusSummary | null>(null);
+  let routerStatus = $state<GapRouterStatusSummary | null>(null);
+  let cuaBusy = $state(false);
+  let cuaError = $state("");
+  let browserEnabledInput = $state(false);
+  let browserCdpInput = $state("ws://127.0.0.1:9222/devtools/browser");
+  let browserHostsInput = $state("127.0.0.1,localhost");
+  let browserWebmcpInput = $state(true);
+  let browserScreenshotsInput = $state(false);
+  let browserSomInput = $state(false);
+  let browserMaxActionsInput = $state(100);
+  let browserTimeoutMsInput = $state(30000);
+  let computerEnabledInput = $state(false);
+  let computerIsolationInput = $state("sandboxed");
+  let computerDriverInput = $state("sandboxed");
+  let computerAppsInput = $state("Notes");
+  let computerScreenshotsInput = $state(false);
+  let computerMaxActionsInput = $state(100);
+  let computerTimeoutMsInput = $state(30000);
+  let routerProviderInput = $state("local");
+  let routerEndpointInput = $state("");
+  let routerModelInput = $state("");
+  let routerApiKeyEnvInput = $state("");
+  let routerPqcTlsInput = $state("hybrid_preferred");
+  let routerMinConfInput = $state("");
+  let routerMaxLenInput = $state("");
 
   // Tab 2: Approvals
   let approvals = $state<PendingApprovalItem[]>([]);
@@ -367,7 +556,7 @@
     {
       id: "uds-ipc",
       title: t("gap.clients.uds_ipc_title", {
-        default: "Local UDS IPC (hub.sock · GAP v1.4.0)",
+        default: "Local UDS IPC (hub.sock · GAP v1.5.0)",
       }),
       desc: t("gap.clients.uds_ipc_desc", {
         default:
@@ -393,8 +582,223 @@
       });
     } else if (!open && wasOpen) {
       wasOpen = false;
+      stopStream();
     }
   });
+
+  function syncCuaDrafts(nextCua: GapCuaStatusSummary | null | undefined, nextRouter: GapRouterStatusSummary | null | undefined) {
+    if (nextCua) {
+      cuaStatus = nextCua;
+      browserEnabledInput = nextCua.browser.enabled;
+      if (nextCua.browser.cdpEndpoint) browserCdpInput = nextCua.browser.cdpEndpoint;
+      if (nextCua.browser.allowedHosts.length > 0) {
+        browserHostsInput = nextCua.browser.allowedHosts.join(", ");
+      }
+      browserWebmcpInput = nextCua.browser.webmcpEnabled;
+      browserScreenshotsInput = nextCua.browser.allowScreenshots;
+      browserSomInput = nextCua.browser.allowSetOfMark;
+      browserMaxActionsInput = nextCua.browser.maxActionsPerSession;
+      browserTimeoutMsInput = nextCua.browser.sessionTimeoutMs;
+      computerEnabledInput = nextCua.computer.enabled;
+      computerIsolationInput = nextCua.computer.isolation;
+      computerDriverInput = nextCua.computer.driver;
+      if (nextCua.computer.allowedApps.length > 0) {
+        computerAppsInput = nextCua.computer.allowedApps.join(", ");
+      }
+      computerScreenshotsInput = nextCua.computer.allowScreenshots;
+      computerMaxActionsInput = nextCua.computer.maxActionsPerSession;
+      computerTimeoutMsInput = nextCua.computer.sessionTimeoutMs;
+    }
+    if (nextRouter) {
+      routerStatus = nextRouter;
+      routerProviderInput = nextRouter.provider;
+      routerEndpointInput = nextRouter.endpoint ?? "";
+      routerModelInput = nextRouter.model ?? "";
+      routerApiKeyEnvInput = nextRouter.apiKeyEnv ?? "";
+      routerPqcTlsInput = nextRouter.pqcTlsMode;
+      routerMinConfInput =
+        typeof nextRouter.minConfidence === "number" ? String(nextRouter.minConfidence) : "";
+      routerMaxLenInput =
+        typeof nextRouter.maxLen === "number" ? String(nextRouter.maxLen) : "";
+    }
+  }
+
+  function openCuaTab() {
+    activeTab = "cua";
+    void refreshCua();
+  }
+
+  async function refreshCua() {
+    cuaError = "";
+    try {
+      const [cuaRes, routerRes] = await Promise.allSettled([
+        typeof gapApi.getCuaStatus === "function" ? gapApi.getCuaStatus() : Promise.resolve(null),
+        typeof gapApi.getRouterConfig === "function" ? gapApi.getRouterConfig() : Promise.resolve(null),
+      ]);
+      syncCuaDrafts(
+        cuaRes.status === "fulfilled" ? cuaRes.value : null,
+        routerRes.status === "fulfilled" ? routerRes.value : null,
+      );
+    } catch (e) {
+      cuaError = String(e);
+    }
+  }
+
+  async function handleApplyBrowserCua() {
+    cuaBusy = true;
+    cuaError = "";
+    try {
+      const allowedHosts = browserHostsInput
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const updated = await gapApi.configureBrowserCua({
+        enabled: browserEnabledInput,
+        cdpEndpoint: browserCdpInput.trim(),
+        allowedHosts,
+        webmcpEnabled: browserWebmcpInput,
+        allowScreenshots: browserScreenshotsInput,
+        allowSetOfMark: browserSomInput,
+        maxActionsPerSession: Number(browserMaxActionsInput) || 100,
+        sessionTimeoutMs: Number(browserTimeoutMsInput) || 30000,
+      });
+      syncCuaDrafts(updated, null);
+      globalToast(
+        "success",
+        t("gap.cua.browser_updated_toast", { default: "Browser CUA branch updated" }),
+      );
+      void loadAll();
+    } catch (e) {
+      cuaError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      cuaBusy = false;
+    }
+  }
+
+  async function handleApplyComputerCua() {
+    cuaBusy = true;
+    cuaError = "";
+    try {
+      const allowedApps = computerAppsInput
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const updated = await gapApi.configureComputerCua({
+        enabled: computerEnabledInput,
+        isolation: computerIsolationInput,
+        driver: computerDriverInput,
+        allowLocalDesktop: computerIsolationInput === "local_desktop",
+        allowedApps,
+        allowScreenshots: computerScreenshotsInput,
+        maxActionsPerSession: Number(computerMaxActionsInput) || 100,
+        sessionTimeoutMs: Number(computerTimeoutMsInput) || 30000,
+      });
+      syncCuaDrafts(updated, null);
+      globalToast(
+        "success",
+        t("gap.cua.computer_updated_toast", { default: "Computer CUA branch updated" }),
+      );
+      void loadAll();
+    } catch (e) {
+      cuaError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      cuaBusy = false;
+    }
+  }
+
+  async function handleKillCua(target: "all" | "browser" | "computer" = "all") {
+    cuaBusy = true;
+    cuaError = "";
+    try {
+      const updated = await gapApi.triggerCuaKillSwitch(target, true);
+      syncCuaDrafts(updated, null);
+      globalToast(
+        "success",
+        t("gap.cua.kill_switch_toast", {
+          default: "CUA kill switch triggered for {target}",
+          target,
+        }),
+      );
+      void loadAll();
+    } catch (e) {
+      cuaError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      cuaBusy = false;
+    }
+  }
+
+  async function handleSaveRouterConfig() {
+    cuaBusy = true;
+    cuaError = "";
+    try {
+      const minConfidence =
+        routerMinConfInput.trim() === "" ? null : Number(routerMinConfInput.trim());
+      const maxLen =
+        routerMaxLenInput.trim() === "" ? null : Number.parseInt(routerMaxLenInput.trim(), 10);
+      const res = await gapApi.setRouterConfig({
+        provider: routerProviderInput,
+        endpoint: routerEndpointInput.trim() || null,
+        model: routerModelInput.trim() || null,
+        apiKeyEnv: routerApiKeyEnvInput.trim() || null,
+        pqcTlsMode: routerPqcTlsInput,
+        minConfidence: Number.isFinite(minConfidence) ? minConfidence : null,
+        maxLen: Number.isFinite(maxLen) ? maxLen : null,
+      });
+      syncCuaDrafts(null, res.router);
+      globalToast(
+        "success",
+        t("gap.router_saved_toast", {
+          default: "System-1 Router v2 saved ({provider}) — restart ColimaUI to apply",
+          provider: res.router.provider,
+        }),
+      );
+    } catch (e) {
+      cuaError = String(e);
+      globalToast("error", String(e));
+    } finally {
+      cuaBusy = false;
+    }
+  }
+
+  function stopStream() {
+    if (streamAbort) {
+      streamAbort.abort();
+      streamAbort = null;
+    }
+    streaming = false;
+  }
+
+  async function handleStream() {
+    if (!queryText.trim()) return;
+    stopStream();
+    const ctrl = new AbortController();
+    streamAbort = ctrl;
+    streaming = true;
+    streamEvents = [];
+    playgroundError = "";
+    try {
+      await gapApi.subscribeGraphqlStream(
+        queryText,
+        {},
+        (evt) => {
+          streamEvents = [...streamEvents.slice(-49), evt];
+        },
+        ctrl.signal,
+      );
+    } catch (e) {
+      if (!ctrl.signal.aborted) {
+        playgroundError = String(e);
+      }
+    } finally {
+      if (streamAbort === ctrl) {
+        streamAbort = null;
+        streaming = false;
+      }
+    }
+  }
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (open && e.key === "Escape") {
@@ -419,6 +823,7 @@
       if (statusRes.value.transportModes) {
         transportModes = statusRes.value.transportModes;
       }
+      syncCuaDrafts(statusRes.value.cua, statusRes.value.router);
     } else {
       modalError = String(statusRes.reason);
     }
@@ -437,6 +842,8 @@
 
     if (activeTab === "mesh") {
       await refreshMesh();
+    } else if (activeTab === "cua") {
+      await refreshCua();
     }
 
     loadingOverview = false;
@@ -946,7 +1353,7 @@
               {t("gap.modal.title", { default: "GraphProtocol Explorer" })}
             </h2>
             <span class="badge gap-badge-blue">
-              GAP v{status?.protocolVersion ?? "1.4.0"}
+              GAP v{status?.protocolVersion ?? "1.5.0"}
             </span>
             {#if status}
               <span class="badge gap-badge-purple">
@@ -957,7 +1364,7 @@
           <p class="gap-modal-subtitle">
             {t("gap.modal.subtitle", {
               default:
-                "GAP v1.4.0 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
+                "GAP v1.5.0 Supergraph Playground, Computer-Use (CUA), Four-Eyes Approvals, PQC Verifier & Agent Configs",
             })}
           </p>
         </div>
@@ -1000,6 +1407,30 @@
         >
           <Icon name="Terminal" size={14} />
           <span>{t("gap.modal.tab_playground", { default: "Playground" })}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "decide"}
+          class="gap-tab"
+          class:active={activeTab === "decide"}
+          onclick={() => (activeTab = "decide")}
+        >
+          <Icon name="Bolt" size={14} />
+          <span>{t("gap.modal.tab_decide", { default: "System-1 Decide" })}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "cua"}
+          class="gap-tab"
+          class:active={activeTab === "cua"}
+          onclick={openCuaTab}
+        >
+          <Icon name="Shield" size={14} />
+          <span>{t("gap.modal.tab_cua", { default: "Computer-Use (CUA)" })}</span>
         </button>
 
         <button
@@ -1223,6 +1654,42 @@
                   default: "System-1 Decide",
                 })}
               </button>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                onclick={() => applyPreset("browser_ax")}
+              >
+                {t("gap.playground.preset_browser_ax", {
+                  default: "Browser AXTree",
+                })}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                onclick={() => applyPreset("computer_windows")}
+              >
+                {t("gap.playground.preset_computer_windows", {
+                  default: "Computer Windows",
+                })}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                onclick={() => applyPreset("browser_compile_macro")}
+              >
+                {t("gap.playground.preset_browser_macro", {
+                  default: "Browser Macro",
+                })}
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost gap-btn-sm"
+                onclick={() => applyPreset("computer_compile_macro")}
+              >
+                {t("gap.playground.preset_computer_macro", {
+                  default: "Computer Macro",
+                })}
+              </button>
             </div>
 
             <!-- GraphQL textarea -->
@@ -1255,6 +1722,24 @@
               </label>
 
               <div class="gap-exec-buttons">
+                {#if streaming}
+                  <button
+                    type="button"
+                    class="btn btn-danger"
+                    onclick={stopStream}
+                  >
+                    {t("gap.playground.stop_stream_btn", { default: "Stop Stream" })}
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="btn btn-ghost"
+                    disabled={explaining || executing || !queryText.trim()}
+                    onclick={handleStream}
+                  >
+                    {t("gap.playground.stream_btn", { default: "Stream (SSE)" })}
+                  </button>
+                {/if}
                 <button
                   type="button"
                   class="btn btn-ghost"
@@ -1340,6 +1825,20 @@
                     {/each}
                   </div>
                 {/if}
+              </div>
+            {/if}
+
+            {#if streamEvents.length > 0}
+              <div class="gap-panel" data-testid="gap-stream-events">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {t("gap.playground.streaming_label", {
+                      default: "Live SSE Stream ({count} event(s))",
+                      count: streamEvents.length,
+                    })}
+                  </span>
+                </div>
+                <pre class="gap-pre">{streamEvents.map((e) => `[${e.event}] ${e.data}`).join("\n")}</pre>
               </div>
             {/if}
 
@@ -1432,6 +1931,384 @@
                 <pre class="gap-pre">{JSON.stringify(executeResult, null, 2)}</pre>
               </div>
             {/if}
+          </div>
+        {:else if activeTab === "decide"}
+          <div class="gap-section-stack" data-testid="gap-decide-panel">
+            <div class="gap-panel-header">
+              <div>
+                <h3 class="gap-subheading">
+                  {t("gap.decide.title", { default: "System-1 Decision Workbench (0 Output Tokens)" })}
+                </h3>
+                <p class="gap-muted-text">
+                  {t("gap.decide.subtitle", {
+                    default: "Evaluate calibrated CHOICE, SCORE, and NOUL criteria directly through Query.gap.decide on the active native gap-s1 backend.",
+                  })}
+                </p>
+              </div>
+              <span class="badge gap-badge-green">0 output tokens</span>
+            </div>
+
+            <div class="gap-presets-row">
+              <span class="gap-muted-text">{t("gap.decide.scenarios", { default: "Scenarios" })}:</span>
+              {#each Object.entries(DECIDE_SCENARIOS) as [id, s] (id)}
+                <button
+                  type="button"
+                  class="btn btn-ghost gap-btn-sm"
+                  onclick={() => loadDecideScenario(id as DecideScenarioId)}
+                >
+                  {s.label}
+                </button>
+              {/each}
+            </div>
+
+            <div class="gap-cua-grid">
+              <div class="form-group">
+                <label class="form-label" for="gap-decide-key">{t("gap.decide.key_label", { default: "Question Key" })}</label>
+                <input id="gap-decide-key" class="input gap-mono" type="text" bind:value={decideKey} />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="gap-decide-kind">{t("gap.decide.kind_label", { default: "Question Kind" })}</label>
+                <select id="gap-decide-kind" class="input select" bind:value={decideKind}>
+                  <option value="NOUL">NOUL (Yes / No Probability)</option>
+                  <option value="CHOICE">CHOICE (Categorical Pick)</option>
+                  <option value="SCORE">SCORE (Ordinal Rubric)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="gap-decide-instr">{t("gap.decide.instructions_label", { default: "Instructions" })}</label>
+              <input id="gap-decide-instr" class="input" type="text" bind:value={decideInstructions} />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="gap-decide-state">{t("gap.decide.state_label", { default: "State JSON" })}</label>
+              <textarea id="gap-decide-state" class="input gap-textarea" rows={4} bind:value={decideStateText}></textarea>
+            </div>
+
+            <div class="gap-panel">
+              <div class="gap-panel-header">
+                <span class="gap-panel-title">{t("gap.decide.criteria_label", { default: "Criteria" })}</span>
+                <button type="button" class="btn btn-ghost gap-btn-sm" onclick={addDecideCriterion}>
+                  {t("gap.decide.add_criterion", { default: "+ Add Criterion" })}
+                </button>
+              </div>
+              <div class="gap-decide-criteria">
+                {#each decideCriteria as row, idx (idx)}
+                  <div class="gap-decide-crit-row">
+                    <input
+                      class="input gap-mono"
+                      type="text"
+                      placeholder="key"
+                      bind:value={row.key}
+                    />
+                    <input
+                      class="input"
+                      type="text"
+                      placeholder="description"
+                      bind:value={row.description}
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-ghost gap-btn-sm"
+                      onclick={() => removeDecideCriterion(idx)}
+                      aria-label={t("gap.decide.remove_criterion", { default: "Remove criterion" })}
+                    >
+                      ×
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            </div>
+
+            <div class="gap-presets-row">
+              <button
+                type="button"
+                class="btn btn-primary"
+                disabled={decideBusy}
+                onclick={() => void runDecideWorkbench()}
+              >
+                <Icon name="Bolt" size={14} />
+                {decideBusy
+                  ? t("gap.decide.evaluating", { default: "Evaluating…" })
+                  : t("gap.decide.evaluate_btn", { default: "Evaluate (Query.gap.decide)" })}
+              </button>
+            </div>
+
+            {#if decideError}
+              <div class="gap-alert gap-alert-error" role="alert">{decideError}</div>
+            {/if}
+
+            {#if decideResult}
+              {@const ans = decideResult.answers[0]}
+              <div class="gap-panel">
+                <div class="gap-panel-header">
+                  <div class="gap-presets-row">
+                    <span class="badge gap-badge-green">{decideResult.status}</span>
+                    <span class="gap-mono">{decideResult.model}</span>
+                    <span class="gap-muted-text">{decideResult.router}</span>
+                  </div>
+                  <span class="gap-muted-text">
+                    {decideResult.inputTokens} in / {decideResult.outputTokens} out tokens
+                    {#if decideLatencyMs !== null} · {decideLatencyMs} ms{/if}
+                  </span>
+                </div>
+                {#if decideResult.warning}
+                  <div class="gap-alert">{decideResult.warning}</div>
+                {/if}
+                {#if ans}
+                  <div class="gap-decide-verdict">
+                    <strong>
+                      {#if ans.choice}
+                        {ans.choice}
+                      {:else if ans.yes !== null && ans.yes !== undefined}
+                        {ans.yes ? "YES" : "NO"} (noul={ans.noul?.toFixed(3) ?? "—"})
+                      {:else if ans.score !== null && ans.score !== undefined}
+                        Score {ans.score.toFixed(3)}
+                      {:else}
+                        —
+                      {/if}
+                    </strong>
+                    <span class="gap-muted-text">
+                      {Math.round(ans.confidence * 100)}% confidence
+                    </span>
+                  </div>
+                  <div class="gap-decide-probs">
+                    {#each ans.probabilities as p (p.key)}
+                      <div class="gap-decide-prob-row">
+                        <span class="gap-mono">{p.key}</span>
+                        <div class="gap-decide-prob-track">
+                          <div
+                            class="gap-decide-prob-fill"
+                            style={`width: ${Math.max(0, Math.min(100, Math.round(p.probability * 100)))}%`}
+                          ></div>
+                        </div>
+                        <span class="gap-mono">{Math.round(p.probability * 100)}%</span>
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {:else if activeTab === "cua"}
+          <div class="gap-section-stack" data-testid="gap-cua-panel">
+            <div class="gap-panel-header">
+              <div>
+                <h3 class="gap-subheading">
+                  {t("gap.cua.title", { default: "Computer-Use Adapters (M19 · GAP v1.5.0)" })}
+                </h3>
+                <p class="gap-muted-text">
+                  {t("gap.cua.subtitle", {
+                    default: "Opt-in semantic-first browser (CDP/WebMCP) and desktop accessibility (AX) branches mounted hot at TrustTier T2.",
+                  })}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-danger gap-btn-sm"
+                disabled={cuaBusy}
+                onclick={() => void handleKillCua("all")}
+              >
+                {t("gap.cua.kill_switch_btn", { default: "Emergency Kill Switch" })}
+              </button>
+            </div>
+
+            <div class="gap-alert gap-alert-warn">
+              <Icon name="Shield" size={14} />
+              <span>
+                {t("gap.cua.guard_banner", {
+                  default: "TrustTier T2 · ResponseCache Excluded (CUA-014) · Four-Eyes Destructive Gate (CUA-006) · SecretRef Only (CUA-005)",
+                })}
+              </span>
+            </div>
+
+            {#if cuaStatus?.browser?.killSwitchTripped || cuaStatus?.computer?.killSwitchTripped}
+              <div class="gap-alert gap-alert-error" role="alert">
+                <Icon name="Warning" size={14} />
+                <span>{t("gap.cua.kill_switch_active", { default: "Kill switch tripped — CUA sessions halted" })}</span>
+              </div>
+            {/if}
+
+            {#if cuaError}
+              <div class="gap-alert gap-alert-error" role="alert">
+                <Icon name="Warning" size={14} />
+                <span>{cuaError}</span>
+              </div>
+            {/if}
+
+            <div class="gap-cua-grid">
+              <div class="gap-panel">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {t("gap.cua.browser_heading", { default: "Browser Automation (gap-ngc-browser)" })}
+                  </span>
+                  <span class="badge {cuaStatus?.browser?.enabled ? 'gap-badge-green' : 'gap-badge-muted'}">
+                    {cuaStatus?.browser?.trustTier ?? "T2"}
+                  </span>
+                </div>
+                <label class="gap-checkbox-row">
+                  <input type="checkbox" class="checkbox" bind:checked={browserEnabledInput} />
+                  <span>{t("gap.cua.browser_enabled", { default: "Enable browser branch" })}</span>
+                </label>
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="cua-browser-cdp">{t("gap.cua.cdp_endpoint", { default: "CDP Endpoint" })}</label>
+                  <input id="cua-browser-cdp" class="input" type="text" bind:value={browserCdpInput} placeholder="ws://127.0.0.1:9222/devtools/browser" />
+                </div>
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="cua-browser-hosts">{t("gap.cua.allowed_hosts", { default: "Allowed Hosts (comma-separated)" })}</label>
+                  <input id="cua-browser-hosts" class="input" type="text" bind:value={browserHostsInput} placeholder="127.0.0.1, localhost" />
+                </div>
+                <div class="gap-cua-checks">
+                  <label class="gap-checkbox-row">
+                    <input type="checkbox" class="checkbox" bind:checked={browserWebmcpInput} />
+                    <span>{t("gap.cua.webmcp_enabled", { default: "Enable W3C WebMCP tools" })}</span>
+                  </label>
+                  <label class="gap-checkbox-row">
+                    <input type="checkbox" class="checkbox" bind:checked={browserScreenshotsInput} />
+                    <span>{t("gap.cua.allow_screenshots", { default: "Allow bounded screenshots" })}</span>
+                  </label>
+                  <label class="gap-checkbox-row">
+                    <input type="checkbox" class="checkbox" bind:checked={browserSomInput} />
+                    <span>{t("gap.cua.allow_som", { default: "Allow Set-of-Mark overlays" })}</span>
+                  </label>
+                </div>
+                <div class="gap-cua-pair">
+                  <div class="form-group gap-editor-group">
+                    <label class="form-label" for="cua-browser-max">{t("gap.cua.max_actions", { default: "Max Actions / Session" })}</label>
+                    <input id="cua-browser-max" class="input" type="number" min="1" max="10000" bind:value={browserMaxActionsInput} />
+                  </div>
+                  <div class="form-group gap-editor-group">
+                    <label class="form-label" for="cua-browser-timeout">{t("gap.cua.timeout_ms", { default: "Session Timeout (ms)" })}</label>
+                    <input id="cua-browser-timeout" class="input" type="number" min="1000" max="300000" bind:value={browserTimeoutMsInput} />
+                  </div>
+                </div>
+                <button type="button" class="btn btn-primary gap-btn-sm" disabled={cuaBusy} onclick={() => void handleApplyBrowserCua()}>
+                  {t("gap.cua.apply_browser", { default: "Apply Browser CUA" })}
+                </button>
+              </div>
+
+              <div class="gap-panel">
+                <div class="gap-panel-header">
+                  <span class="gap-panel-title">
+                    {t("gap.cua.computer_heading", { default: "Desktop Accessibility (gap-ngc-computer)" })}
+                  </span>
+                  <span class="badge {cuaStatus?.computer?.enabled ? 'gap-badge-green' : 'gap-badge-muted'}">
+                    {cuaStatus?.computer?.trustTier ?? "T2"}
+                  </span>
+                </div>
+                <label class="gap-checkbox-row">
+                  <input type="checkbox" class="checkbox" bind:checked={computerEnabledInput} />
+                  <span>{t("gap.cua.computer_enabled", { default: "Enable computer branch" })}</span>
+                </label>
+                <div class="gap-cua-pair">
+                  <div class="form-group gap-editor-group">
+                    <label class="form-label" for="cua-comp-iso">{t("gap.cua.isolation_label", { default: "Isolation Mode" })}</label>
+                    <select id="cua-comp-iso" class="input select" bind:value={computerIsolationInput}>
+                      <option value="sandboxed">sandboxed</option>
+                      <option value="local_desktop">local_desktop</option>
+                    </select>
+                  </div>
+                  <div class="form-group gap-editor-group">
+                    <label class="form-label" for="cua-comp-drv">{t("gap.cua.driver_label", { default: "OS Driver" })}</label>
+                    <select id="cua-comp-drv" class="input select" bind:value={computerDriverInput}>
+                      <option value="sandboxed">sandboxed</option>
+                      <option value="mac_os_ax">mac_os_ax</option>
+                      <option value="linux_at_spi">linux_at_spi</option>
+                      <option value="windows_uia">windows_uia</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="cua-comp-apps">{t("gap.cua.allowed_apps", { default: "Allowed Apps (comma-separated, required)" })}</label>
+                  <input id="cua-comp-apps" class="input" type="text" bind:value={computerAppsInput} placeholder="Notes, Safari" />
+                </div>
+                <p class="gap-muted-text">
+                  {t("gap.cua.denied_apps_note", {
+                    default: "Unconditionally denied: password managers & interactive shells ({count} built-in entries).",
+                    count: cuaStatus?.computer?.deniedAppsCount ?? 23,
+                  })}
+                </p>
+                <label class="gap-checkbox-row">
+                  <input type="checkbox" class="checkbox" bind:checked={computerScreenshotsInput} />
+                  <span>{t("gap.cua.allow_screenshots", { default: "Allow bounded screenshots" })}</span>
+                </label>
+                <div class="gap-cua-pair">
+                  <div class="form-group gap-editor-group">
+                    <label class="form-label" for="cua-comp-max">{t("gap.cua.max_actions", { default: "Max Actions / Session" })}</label>
+                    <input id="cua-comp-max" class="input" type="number" min="1" max="10000" bind:value={computerMaxActionsInput} />
+                  </div>
+                  <div class="form-group gap-editor-group">
+                    <label class="form-label" for="cua-comp-timeout">{t("gap.cua.timeout_ms", { default: "Session Timeout (ms)" })}</label>
+                    <input id="cua-comp-timeout" class="input" type="number" min="1000" max="300000" bind:value={computerTimeoutMsInput} />
+                  </div>
+                </div>
+                <button type="button" class="btn btn-primary gap-btn-sm" disabled={cuaBusy} onclick={() => void handleApplyComputerCua()}>
+                  {t("gap.cua.apply_computer", { default: "Apply Computer CUA" })}
+                </button>
+              </div>
+            </div>
+
+            <div class="gap-panel">
+              <div class="gap-panel-header">
+                <span class="gap-panel-title">
+                  {t("gap.cua.router_heading", { default: "System-1 Router v2 ([router])" })}
+                </span>
+                <span class="badge gap-badge-purple">{routerStatus?.activeBackend ?? routerProviderInput}</span>
+              </div>
+              <div class="gap-cua-pair">
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="gap-rtr-provider">{t("gap.cua.router_provider", { default: "Provider" })}</label>
+                  <select id="gap-rtr-provider" class="input select" bind:value={routerProviderInput}>
+                    <option value="local">local</option>
+                    <option value="laya_serve">laya_serve</option>
+                    <option value="jev_lts">jev_lts</option>
+                    <option value="gemini_decisions">gemini_decisions</option>
+                    <option value="http_sidecar">http_sidecar</option>
+                  </select>
+                </div>
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="gap-rtr-tls">{t("gap.cua.router_pqc_tls", { default: "PQC TLS Mode" })}</label>
+                  <select id="gap-rtr-tls" class="input select" bind:value={routerPqcTlsInput}>
+                    <option value="hybrid_preferred">hybrid_preferred</option>
+                    <option value="hybrid_strict">hybrid_strict</option>
+                    <option value="classical_only">classical_only</option>
+                  </select>
+                </div>
+              </div>
+              <div class="gap-cua-pair">
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="gap-rtr-endpoint">{t("gap.cua.router_endpoint", { default: "Endpoint URL" })}</label>
+                  <input id="gap-rtr-endpoint" class="input" type="text" bind:value={routerEndpointInput} placeholder="https://..." />
+                </div>
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="gap-rtr-model">{t("gap.cua.router_model", { default: "Model Override" })}</label>
+                  <input id="gap-rtr-model" class="input" type="text" bind:value={routerModelInput} placeholder="gemini-decision-2 / jev-1.16.0" />
+                </div>
+              </div>
+              <div class="gap-cua-pair">
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="gap-rtr-env">{t("gap.cua.router_api_key_env", { default: "API Key Env Var Name (INV-15)" })}</label>
+                  <input id="gap-rtr-env" class="input" type="text" bind:value={routerApiKeyEnvInput} placeholder="LAYA_API_KEY" />
+                </div>
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="gap-rtr-conf">{t("gap.cua.router_min_confidence", { default: "Min Confidence (0–1)" })}</label>
+                  <input id="gap-rtr-conf" class="input" type="number" step="0.05" min="0" max="1" bind:value={routerMinConfInput} placeholder="0.7" />
+                </div>
+                <div class="form-group gap-editor-group">
+                  <label class="form-label" for="gap-rtr-len">{t("gap.cua.router_max_len", { default: "Max Token Length" })}</label>
+                  <input id="gap-rtr-len" class="input" type="number" min="64" max="131072" bind:value={routerMaxLenInput} placeholder="4096" />
+                </div>
+              </div>
+              <p class="gap-muted-text">
+                {t("gap.cua.router_note", {
+                  default: "Never paste raw API keys here — enter only an environment variable name (e.g. LAYA_API_KEY).",
+                })}
+              </p>
+              <button type="button" class="btn btn-primary gap-btn-sm" disabled={cuaBusy} onclick={() => void handleSaveRouterConfig()}>
+                {t("gap.cua.router_save", { default: "Save Router Config" })}
+              </button>
+            </div>
           </div>
         {:else if activeTab === "approvals"}
           <div class="gap-section-stack">
@@ -2243,7 +3120,7 @@
   }
 
   .gap-explorer-modal {
-    width: min(980px, 95vw);
+    width: min(980px, calc(100vw - 24px));
     max-height: 90vh;
     display: flex;
     flex-direction: column;
@@ -2606,7 +3483,7 @@
 
   .gap-note-input {
     flex: 1;
-    min-width: 180px;
+    min-width: min(100%, 180px);
   }
 
   .gap-receipts-split {
@@ -2729,6 +3606,73 @@
 
   .gap-mesh-input {
     max-width: 220px;
+  }
+
+  .gap-cua-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    gap: 12px;
+  }
+
+  .gap-cua-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+    gap: 8px;
+  }
+
+  .gap-cua-checks {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .gap-decide-criteria {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .gap-decide-crit-row {
+    display: grid;
+    grid-template-columns: minmax(90px, 160px) minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .gap-decide-verdict {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: var(--text-sm);
+    margin: 8px 0;
+  }
+
+  .gap-decide-probs {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .gap-decide-prob-row {
+    display: grid;
+    grid-template-columns: minmax(90px, 150px) minmax(0, 1fr) 44px;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-xs);
+  }
+
+  .gap-decide-prob-track {
+    height: 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+    overflow: hidden;
+  }
+
+  .gap-decide-prob-fill {
+    height: 100%;
+    background: var(--accent-blue);
+    border-radius: var(--radius-sm);
   }
 
   @media (max-width: 720px) {

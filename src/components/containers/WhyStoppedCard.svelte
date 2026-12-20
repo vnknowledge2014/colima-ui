@@ -22,6 +22,15 @@
     | { kind: "viewFullLogs" }
     | { kind: "askAiAgent" };
 
+  export interface S1TriageSummary {
+    category: string;
+    confidence: number;
+    model: string;
+    router: string;
+    outputTokens: number;
+    probabilities: Array<{ key: string; probability: number }>;
+  }
+
   export interface StoppedDiagnosis {
     containerId: string;
     image: string;
@@ -32,6 +41,7 @@
     evidenceLine?: string | null;
     exitCode: number;
     quickFixes: QuickFixAction[];
+    s1Triage?: S1TriageSummary | null;
   }
 
   const SECRET_CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -212,6 +222,19 @@
           })}
         </span>
         <span class="meta-pill">{confidenceLabel(diagnosis.confidence)}</span>
+        {#if diagnosis.s1Triage}
+          <span
+            class="meta-pill s1-triage-pill"
+            title={`System-1 (${diagnosis.s1Triage.model} / ${diagnosis.s1Triage.router})`}
+          >
+            {t("containers.why_stopped.s1_pill", {
+              default: "S1: {category} ({pct}%) · {out} out tok",
+              category: diagnosis.s1Triage.category,
+              pct: Math.round(diagnosis.s1Triage.confidence * 100),
+              out: diagnosis.s1Triage.outputTokens,
+            })}
+          </span>
+        {/if}
       </div>
     </div>
 

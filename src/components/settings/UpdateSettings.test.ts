@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/svelte";
 
-const { mockUpdaterCheck, mockIsTauri, mockGlobalToast, mockOpenExternal } = vi.hoisted(() => ({
+const { mockUpdaterCheck, mockReleaseCheck, mockIsTauri, mockGlobalToast, mockOpenExternal } = vi.hoisted(() => ({
   mockUpdaterCheck: vi.fn(),
+  mockReleaseCheck: vi.fn(),
   mockIsTauri: vi.fn(() => true),
   mockGlobalToast: vi.fn(),
   mockOpenExternal: vi.fn().mockResolvedValue(undefined),
@@ -10,6 +11,12 @@ const { mockUpdaterCheck, mockIsTauri, mockGlobalToast, mockOpenExternal } = vi.
 
 vi.mock("@tauri-apps/plugin-updater", () => ({
   check: mockUpdaterCheck,
+}));
+
+vi.mock("../../lib/api/gap", () => ({
+  gapApi: {
+    checkReleaseUpdate: mockReleaseCheck,
+  },
 }));
 
 vi.mock("../../lib/env", () => ({
@@ -37,19 +44,34 @@ describe("UpdateSettings.svelte", () => {
     cleanup();
   });
 
-  it("shows browser-only description when outside Tauri desktop app", () => {
+  it("checks via GitHub Releases API when running outside Tauri desktop app", async () => {
     mockIsTauri.mockReturnValue(false);
+    mockReleaseCheck.mockResolvedValueOnce({
+      currentVersion: "0.4.0",
+      latestVersion: "0.4.0",
+      updateAvailable: false,
+      releaseUrl: "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.4.0",
+      releaseName: "v0.4.0",
+      releaseNotes: "",
+      hasSignedManifest: false,
+      noPublishedRelease: false,
+      source: "github_releases_api",
+    });
     render(UpdateSettings);
 
     expect(
-      screen.getByText(/Automatic updates are available in the desktop app/i),
+      screen.getByText(/Checks the latest ColimaUI release on GitHub Releases/i),
     ).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: /check for updates/i }));
+
+    expect(mockUpdaterCheck).not.toHaveBeenCalled();
+    expect(mockReleaseCheck).toHaveBeenCalledTimes(1);
     expect(
-      screen.queryByRole("button", { name: /check for updates/i }),
-    ).not.toBeInTheDocument();
+      await screen.findByText(/You are on the latest version \(v0\.4\.0\)/i),
+    ).toBeInTheDocument();
   });
 
-  it("reports up-to-date when updater returns null", async () => {
+  it("reports up-to-date when signed updater returns null", async () => {
     mockUpdaterCheck.mockResolvedValueOnce(null);
     render(UpdateSettings);
 
@@ -58,31 +80,68 @@ describe("UpdateSettings.svelte", () => {
     expect(
       await screen.findByText(/You are on the latest version/i),
     ).toBeInTheDocument();
+    expect(mockReleaseCheck).not.toHaveBeenCalled();
   });
 
-  it("renders graceful unsigned hint and Open GitHub Releases button on missing latest.json", async () => {
+  it("falls back silently to GitHub Releases and shows up-to-date when latest.json is missing", async () => {
     mockUpdaterCheck.mockRejectedValueOnce(
       new Error("Could not fetch a valid release JSON from the remote"),
     );
+    mockReleaseCheck.mockResolvedValueOnce({
+      currentVersion: "0.4.0",
+      latestVersion: "0.4.0",
+      updateAvailable: false,
+      releaseUrl: "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.4.0",
+      releaseName: "v0.4.0",
+      releaseNotes: "",
+      hasSignedManifest: false,
+      noPublishedRelease: false,
+      source: "github_releases_api",
+    });
     render(UpdateSettings);
 
     await fireEvent.click(screen.getByRole("button", { name: /check for updates/i }));
 
     expect(
-      await screen.findByText(/Could not check for updates/i),
+      await screen.findByText(/You are on the latest version \(v0\.4\.0\)/i),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/does not publish a signed updater manifest \(latest\.json\) yet/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Checked via GitHub Releases/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Could not check for updates/i)).not.toBeInTheDocument();
+    expect(mockGlobalToast).not.toHaveBeenCalled();
+  });
 
-    const openBtn = screen.getByRole("button", { name: /Open GitHub Releases/i });
-    await fireEvent.click(openBtn);
+  it("falls back to GitHub Releases and shows manual download card when a newer tag exists", async () => {
+    mockUpdaterCheck.mockRejectedValueOnce(
+      new Error("Could not fetch a valid release JSON from the remote"),
+    );
+    mockReleaseCheck.mockResolvedValueOnce({
+      currentVersion: "0.4.0",
+      latestVersion: "0.5.0",
+      updateAvailable: true,
+      releaseUrl: "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.5.0",
+      releaseName: "v0.5.0",
+      releaseNotes: "System-1 Router v2 and adaptive UI",
+      hasSignedManifest: false,
+      noPublishedRelease: false,
+      source: "github_releases_api",
+    });
+    render(UpdateSettings);
+
+    await fireEvent.click(screen.getByRole("button", { name: /check for updates/i }));
+
+    expect(await screen.findByText(/Update available: v0\.5\.0/i)).toBeInTheDocument();
+    expect(screen.getByText(/System-1 Router v2 and adaptive UI/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Could not check for updates/i)).not.toBeInTheDocument();
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Download from GitHub Releases/i }),
+    );
     expect(mockOpenExternal).toHaveBeenCalledWith(
-      "https://github.com/vnknowledge2014/colima-ui/releases",
+      "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.5.0",
     );
   });
 
-  it("distinguishes network/proxy errors from missing latest.json manifest", async () => {
+  it("distinguishes network/proxy errors without falling back blindly", async () => {
     mockUpdaterCheck.mockRejectedValueOnce(
       new Error(
         "error sending request for url (https://github.com/vnknowledge2014/colima-ui/releases/latest/download/latest.json)",
@@ -95,24 +154,22 @@ describe("UpdateSettings.svelte", () => {
     expect(
       await screen.findByText(/Check your internet connection or proxy settings/i),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByText(/does not publish a signed updater manifest \(latest\.json\) yet/i),
-    ).not.toBeInTheDocument();
+    expect(mockReleaseCheck).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /Open GitHub Releases/i })).toBeInTheDocument();
   });
 
-  it("displays available update details and installs on click", async () => {
+  it("displays signed update details and installs on click", async () => {
     const downloadAndInstall = vi.fn().mockResolvedValue(undefined);
     mockUpdaterCheck.mockResolvedValueOnce({
-      version: "0.3.13",
-      body: "GraphProtocol updates",
+      version: "0.5.1",
+      body: "Signed GraphProtocol updates",
       downloadAndInstall,
     });
     render(UpdateSettings);
 
     await fireEvent.click(screen.getByRole("button", { name: /check for updates/i }));
 
-    expect(await screen.findByText(/New version: 0\.3\.13/i)).toBeInTheDocument();
+    expect(await screen.findByText(/New signed version: v0\.5\.1/i)).toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: /Download & install/i }));
 
     await waitFor(() => expect(downloadAndInstall).toHaveBeenCalledTimes(1));

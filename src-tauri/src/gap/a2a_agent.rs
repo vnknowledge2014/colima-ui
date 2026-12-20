@@ -90,6 +90,48 @@ fn build_completed_task(
     }
 }
 
+async fn should_route_to_schema_resolve_via_s1(intent: &str) -> bool {
+    let Some(gw) = crate::gap::try_active_gateway() else {
+        return false;
+    };
+    let state_json = serde_json::json!({ "intent": intent });
+    let Ok(state_jcs) = serde_json::to_string(&state_json) else {
+        return false;
+    };
+    let req = gap_core::decision::DecideBatchRequest {
+        state_jcs,
+        questions: vec![gap_core::decision::DecisionQuestionInput {
+            key: "a2a_route".to_owned(),
+            kind: gap_core::decision::DecisionQuestionKind::Choice,
+            instructions: "Route this incoming A2A message to deterministic schema resolution or the generative agent loop.".to_owned(),
+            criteria: vec![
+                gap_core::decision::DecisionCriterionInput {
+                    key: "schema_resolve".to_owned(),
+                    description: "Discover, search, list, or resolve GraphQL schema operations without running generative LLM chat".to_owned(),
+                },
+                gap_core::decision::DecisionCriterionInput {
+                    key: "agent_loop".to_owned(),
+                    description: "Multi-step troubleshooting, explanation, or natural language conversation requiring LLM synthesis".to_owned(),
+                },
+            ],
+        }],
+    };
+    let Ok(Ok(batch)) = tokio::time::timeout(
+        std::time::Duration::from_millis(150),
+        gw.decide_local(req),
+    )
+    .await
+    else {
+        return false;
+    };
+    if batch.status != gap_core::decision::DecisionStatus::Completed || batch.output_tokens != 0 {
+        return false;
+    }
+    batch.answers.first().is_some_and(|ans| {
+        ans.choice.as_deref() == Some("schema_resolve") && ans.confidence >= 0.78
+    })
+}
+
 impl A2aTextAgentHandler for ColimaAiA2aTextHandler {
     fn handle_text_message<'a>(
         &'a self,
@@ -98,7 +140,9 @@ impl A2aTextAgentHandler for ColimaAiA2aTextHandler {
         req: &'a InboundSendRequest,
     ) -> BoxFuture<'a, GapResult<Option<A2aTask>>> {
         Box::pin(async move {
-            if should_delegate_to_builtin_resolve(intent) {
+            if should_delegate_to_builtin_resolve(intent)
+                || should_route_to_schema_resolve_via_s1(intent).await
+            {
                 return Ok(None);
             }
 

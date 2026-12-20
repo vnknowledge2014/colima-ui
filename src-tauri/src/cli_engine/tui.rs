@@ -582,7 +582,7 @@ pub fn render_tui(frame: &mut Frame, state: &TuiState) {
 
     let titles: Vec<Line> = TuiTab::ALL.iter().map(|t| Line::from(t.title())).collect();
     let header_title = format!(
-        " ColimaUI TUI (GAP v1.4.0) — Updated {} ",
+        " ColimaUI TUI (GAP v1.5.0) — Updated {} ",
         if state.snapshot.fetched_at.is_empty() {
             "init"
         } else {
@@ -855,11 +855,20 @@ fn render_tab_body(frame: &mut Frame, state: &TuiState, area: Rect) {
                 Row::new(vec![Cell::from("Execution Receipts"), Cell::from(u64_or("receiptCount"))]),
                 Row::new(vec![Cell::from("Snapshot / Response Cache"), Cell::from(format!("snapshot={} / response={}", bool_or("snapshotCacheHit"), bool_or("responseCacheEnabled")))]),
                 Row::new(vec![Cell::from("LMAX Fast-Path / IPC"), Cell::from(format!("opCache={} / preParse={} / ipc={}", bool_or("operationCacheEnabled"), bool_or("preParseResponseCache"), str_or("ipcFraming")))]),
+                Row::new(vec![
+                    Cell::from("CUA (M19) / Router v2"),
+                    Cell::from(format!(
+                        "browser={} / computer={} / router={}",
+                        g.and_then(|v| v.pointer("/cua/browser/enabled")).and_then(Value::as_bool).unwrap_or(false),
+                        g.and_then(|v| v.pointer("/cua/computer/enabled")).and_then(Value::as_bool).unwrap_or(false),
+                        g.and_then(|v| v.pointer("/router/provider")).and_then(Value::as_str).unwrap_or("local"),
+                    )),
+                ]),
             ];
             render_table(
                 frame,
                 area,
-                " GraphProtocol v1.4.0 Supergraph & PQC Telemetry ",
+                " GraphProtocol v1.5.0 Supergraph & PQC Telemetry ",
                 &["PROPERTY", "VALUE"],
                 rows,
                 &[Constraint::Percentage(32), Constraint::Percentage(68)],
@@ -1107,11 +1116,11 @@ mod tests {
                 json!({ "id": "sb-1", "name": "agent-fix", "status": "running", "image": "ubuntu:24.04", "repoPath": "/repo", "containerId": "cid-sb-1" }),
             ],
             gap_status: Some(json!({
-                "protocolVersion": "1.4.0",
+                "protocolVersion": "1.5.0",
                 "issuer": "did:web:localhost:colima-ui",
                 "snapshotGeneration": 1,
                 "branchCount": 8,
-                "operationCount": 303,
+                "operationCount": 310,
                 "readOnlyCount": 158,
                 "mutatingCount": 145,
                 "ed25519KeyId": "ed-1",
@@ -1188,9 +1197,9 @@ mod tests {
             for tab in TuiTab::ALL {
                 let st = TuiState::new(tab, sample_snapshot());
                 let out = render_snapshot_to_string(&st, w, h).expect("render frame");
-                assert!(out.contains("ColimaUI TUI (GAP v1.4.0)"));
+                assert!(out.contains("ColimaUI TUI (GAP v1.5.0)"));
                 if tab == TuiTab::Gap {
-                    assert!(out.contains("303"));
+                    assert!(out.contains("310"));
                     assert!(out.contains("ML-DSA-65"));
                 }
             }

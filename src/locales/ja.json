@@ -33,6 +33,8 @@
     "expand": "サイドバーを展開",
     "colima_missing": "Colima が見つかりません",
     "colima_missing_hint": "ヘルプからインストール",
+    "open_navigation": "ナビゲーションを開く",
+    "close_navigation": "ナビゲーションを閉じる",
     "colima_running": "{count} 台稼働中",
     "colima_starting": "{count} 台起動中",
     "colima_unhealthy": "{count} 台異常",
@@ -179,7 +181,9 @@
       "logged_in_toast": "{server} に認証しました（キーチェーンに保存）",
       "logged_out_toast": "{server} からログアウトしました",
       "proxy_saved_toast": "レジストリプロキシ設定 ({mode}) を保存しました"
-    }
+    },
+    "nav_label": "設定セクション",
+    "system1_title": "System-1 意思決定エンジン"
   },
   "errors": {
     "panel_title": "エラーの詳細",
@@ -325,7 +329,8 @@
       "ask_ai": "AI エージェントに質問",
       "prefilled_fix": "コンテナ実行フォームに {key} を入力しました",
       "prefilled_port": "コンテナ実行フォームにポート {port} を入力しました",
-      "switch_platform_hint": "推奨プラットフォーム: {platform}"
+      "switch_platform_hint": "推奨プラットフォーム: {platform}",
+      "s1_pill": "S1: {category} ({pct}%) · {out} 出力トークン"
     },
     "image_needs": {
       "inspecting": "イメージの要件を検査中...",
@@ -879,7 +884,15 @@
     "check_failed": "アップデートを確認できませんでした。",
     "network_hint": "GitHub に接続できませんでした。ネットワーク接続またはプロキシ設定（HTTPS_PROXY / SSL_CERT_FILE）を確認するか、GitHub Releases から手動でダウンロードしてください。",
     "unsigned_hint": "現在のリリースには署名付きアップデートマニフェスト (latest.json) がまだ公開されていません。GitHub Releases から手動で確認・ダウンロードできます。",
-    "open_releases": "GitHub Releases を開く"
+    "open_releases": "GitHub Releases を開く",
+    "browser_github_desc": "GitHub Releases で最新の ColimaUI リリースを確認します。アプリ内自動インストールはデスクトップ版で利用できます。",
+    "new_signed_version": "新しい署名済みバージョン: v{version}",
+    "new_release_github": "アップデート利用可能: v{version}",
+    "github_manual_hint": "GitHub Releases で見つかりました。署名済みマニフェスト (latest.json) がまだ公開されていないため、GitHub から手動でダウンロードしてください。",
+    "download_github": "GitHub Releases からダウンロード",
+    "up_to_date_version": "最新バージョンです (v{version})。",
+    "no_published_release": "GitHub Releases を確認しました — より新しいリリースタグはまだありません。",
+    "checked_via_github": "GitHub Releases で確認済み (最新タグ: v{version})。"
   },
   "topology": {
     "title": "トポロジー",
@@ -1674,10 +1687,19 @@
     "stop_button": "停止"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.4.0)",
-    "section_desc": "ローカル Colima ランタイム上で耐量子署名に対応した GraphQL、SSE サブスクリプション、MCP (2026-07-28)、AG-UI v1.0、デュアルモード A2A v1.0 ゲートウェイを提供します。",
+    "section_title": "GraphProtocol (GAP v1.5.0)",
+    "section_desc": "耐量子署名に対応した GraphQL、ライブ SSE サブスクリプション、MCP (2026-07-28)、AG-UI v1.0、デュアルモード A2A v1.0、System-1 Router v2、およびオプトイン Computer-Use ゲートウェイ。",
     "open_explorer": "GAP エクスプローラーを開く",
     "open_mesh_tab": "Mesh & LAN",
+    "open_cua_tab": "Computer-Use (CUA)",
+    "cua_badge_ready": "CUA: オフ (Fail-Closed)",
+    "cua_badge_active": "CUA: {count} 有効",
+    "cua_badge_killed": "CUA: 緊急停止中",
+    "router_badge": "S1: {provider}",
+    "router_label": "System-1 Router v2",
+    "router_desc": "ローカル較正済みまたはリモート /v1/systemone・Gemini Decisions v2 を選択",
+    "router_save_btn": "保存",
+    "router_saved_toast": "System-1 Router v2 ({provider}) を保存しました — ColimaUI を再起動して適用",
     "refresh": "更新",
     "loading_status": "GraphProtocol ゲートウェイの状態を読み込み中…",
     "status_unavailable": "GAP ゲートウェイの状態を取得できません。",
@@ -1709,14 +1731,16 @@
     "copied_toast": "{label} をクリップボードにコピーしました",
     "modal": {
       "title": "GraphProtocol エクスプローラー",
-      "subtitle": "GAP v1.4.0 スーパーグラフプレイグラウンド、二重承認キュー、PQC レシート検証、エージェント設定",
+      "subtitle": "GAP v1.5.0 プレイグラウンド、Computer-Use (CUA)、二重承認キュー、PQC レシート検証、エージェント設定",
       "close": "閉じる",
       "tabs_label": "GraphProtocol エクスプローラーのタブ",
       "tab_playground": "プレイグラウンド",
+      "tab_cua": "Computer-Use (CUA)",
       "tab_approvals": "承認キュー",
       "tab_receipts": "レシートと検証",
       "tab_mesh": "Mesh & LAN",
-      "tab_clients": "エージェントと接続"
+      "tab_clients": "エージェントと接続",
+      "tab_decide": "System-1 Decide"
     },
     "playground": {
       "search_label": "操作を検索",
@@ -1732,6 +1756,11 @@
       "preset_traverse": "ライブコンテナ取得",
       "preset_resolve": "コンテナ意図の解決",
       "preset_decide": "System-1 Decide",
+      "preset_browser_ax": "Browser AXTree",
+      "preset_computer_windows": "Computer ウィンドウ",
+      "stream_btn": "ストリーム (SSE)",
+      "stop_stream_btn": "ストリーム停止",
+      "streaming_label": "ライブ SSE ストリーム ({count} 件)",
       "query_label": "GAP-QL クエリ / ミューテーション",
       "attach_receipt": "W3C VC v2.0 + ML-DSA-65 レシートを添付",
       "explain_btn": "解析 (Explain)",
@@ -1751,7 +1780,9 @@
       "inspect_receipt": "レシートを検証",
       "pending_approval_notice": "ミューテーションは二重承認キューに登録されました ({id})。",
       "open_approvals_tab": "承認キューで確認",
-      "result_label": "レスポンス"
+      "result_label": "レスポンス",
+      "preset_browser_macro": "ブラウザマクロ",
+      "preset_computer_macro": "コンピュータマクロ"
     },
     "approvals": {
       "title": "二重承認キュー",
@@ -1811,8 +1842,45 @@
       "a2a_desc": "決定的 GAP-QL ({ gapql }) と自然言語 AI エージェント ({ text })、署名済み AgentCard / JWKS に対応。",
       "cli_title": "CLI レシートクエリ (cui gap query --receipt)",
       "cli_desc": "ターミナルから GAP クエリを実行し、ハイブリッド署名付きレシートを出力します。",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.4.0)",
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.0)",
       "uds_ipc_desc": "cui CLI およびローカルプロセス向けの Unix ドメインソケット経由ゼロコピー GAPB v1 バイナリ & NDJSON。"
+    },
+    "cua": {
+      "title": "Computer-Use アダプター (M19 · GAP v1.5.0)",
+      "subtitle": "セマンティック優先ブラウザ (CDP/WebMCP) およびデスクトップアクセシビリティ (AX) ブランチを TrustTier T2 でホットマウントします。",
+      "guard_banner": "TrustTier T2 · ResponseCache 除外 (CUA-014) · 破壊的操作の二重承認 (CUA-006) · SecretRef 限定 (CUA-005)",
+      "kill_switch_btn": "緊急キルスイッチ",
+      "kill_switch_active": "キルスイッチ作動中 — 全 CUA セッションを停止しました",
+      "kill_switch_toast": "{target} の CUA キルスイッチを作動しました",
+      "browser_heading": "ブラウザ自動化 (gap-ngc-browser)",
+      "browser_enabled": "ブラウザブランチを有効化",
+      "cdp_endpoint": "CDP エンドポイント",
+      "allowed_hosts": "許可ホスト (カンマ区切り)",
+      "webmcp_enabled": "W3C WebMCP ツールを有効化",
+      "allow_screenshots": "制限付きスクリーンショットを許可",
+      "allow_som": "Set-of-Mark オーバーレイを許可",
+      "max_actions": "最大操作数 / セッション",
+      "timeout_ms": "タイムアウト (ms)",
+      "apply_browser": "Browser CUA を適用",
+      "browser_updated_toast": "Browser CUA ブランチを更新しました",
+      "computer_heading": "デスクトップアクセシビリティ (gap-ngc-computer)",
+      "computer_enabled": "コンピュータ操作ブランチを有効化",
+      "isolation_label": "分離モード",
+      "driver_label": "OS ドライバ",
+      "allowed_apps": "許可アプリ (必須、カンマ区切り)",
+      "denied_apps_note": "無条件拒否: パスワードマネージャおよび対話シェル ({count} 件内蔵)。",
+      "apply_computer": "Computer CUA を適用",
+      "computer_updated_toast": "Computer CUA ブランチを更新しました",
+      "router_heading": "System-1 Router v2 ([router])",
+      "router_provider": "プロバイダ",
+      "router_endpoint": "エンドポイント URL",
+      "router_model": "モデル上書き",
+      "router_api_key_env": "API キー環境変数名 (INV-15)",
+      "router_pqc_tls": "PQC TLS モード",
+      "router_min_confidence": "最小信頼度 (0–1)",
+      "router_max_len": "最大トークン長",
+      "router_save": "ルーター設定を保存",
+      "router_note": "生の API キーは入力しないでください — 環境変数名 (例: LAYA_API_KEY) のみ指定します。"
     },
     "mesh": {
       "title": "トランスポートモード & PQC メッシュ",
@@ -1847,6 +1915,21 @@
       "peer_promoted_toast": "ピア {id} を T1 に昇格しました",
       "peer_revoked_toast": "ピア {id} を失効し固定鍵を削除しました",
       "lan_toggled_toast": "GAP トランスポートモードを更新しました"
+    },
+    "open_decide_tab": "System-1 Decide",
+    "decide": {
+      "title": "System-1 意思決定ワークベンチ (0 出力トークン)",
+      "subtitle": "ネイティブ gap-s1 バックエンドで Query.gap.decide を通じて CHOICE / SCORE / NOUL 基準を評価します。",
+      "scenarios": "シナリオ",
+      "key_label": "質問キー",
+      "kind_label": "質問タイプ",
+      "instructions_label": "指示内容",
+      "state_label": "状態 JSON",
+      "criteria_label": "評価基準",
+      "add_criterion": "+ 基準を追加",
+      "remove_criterion": "基準を削除",
+      "evaluating": "評価中…",
+      "evaluate_btn": "評価実行 (Query.gap.decide)"
     }
   },
   "sandboxes": {
@@ -1916,5 +1999,33 @@
       "applied_ok": "{name} を {ns} へ移行しました",
       "copied": "クリーン YAML をクリップボードにコピーしました"
     }
+  },
+  "s1": {
+    "section_title": "System-1 意思決定エンジン (GAP v1.5.0)",
+    "section_desc": "出力トークン 0 で高速に CHOICE / SCORE / NOUL 判定を行います。停止理由トリアージ、自動修復ゲート、A2A 高速ルーティングに利用されます。",
+    "zero_tokens_badge": "0 出力トークン",
+    "hot_swap_badge": "ホットスワップ対応",
+    "native_gap_s1_badge": "Native gap-s1",
+    "active_backend": "現在のバックエンド:",
+    "provider_label": "判定プロバイダー",
+    "safetensors_label": ".safetensors 重みパス（任意）",
+    "safetensors_placeholder": "空欄で内蔵 F16 LayaCandle メモリ内モデルを使用",
+    "endpoint_label": "エンドポイント URL",
+    "model_label": "モデル（任意）",
+    "api_key_env_label": "API キー環境変数名 (INV-15)",
+    "api_key_env_hint": "環境変数名のみ入力 (^[A-Z][A-Z0-9_]*$) — 生の API キーは入力しないでください。",
+    "pqc_tls_label": "PQC TLS モード",
+    "timeout_label": "タイムアウト (ms)",
+    "min_conf_label": "最小信頼度 (0–1)",
+    "max_len_label": "最大長 (64–131072)",
+    "applying": "適用中…",
+    "apply_live": "即時適用",
+    "open_workbench": "System-1 ワークベンチを開く",
+    "tester_title": "クイックライブテスト (Query.gap.decide)",
+    "tester_preset_label": "テストシナリオ",
+    "running_test": "評価中…",
+    "run_test": "System-1 テストを実行",
+    "confidence_label": "信頼度 {pct}%",
+    "applied_live_toast": "System-1 Decision を {provider} に即時切り替えました（再起動不要）。"
   }
 }

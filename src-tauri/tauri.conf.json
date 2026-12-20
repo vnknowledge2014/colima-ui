@@ -21,8 +21,8 @@
         "fullscreen": false,
         "width": 1200,
         "height": 800,
-        "minWidth": 640,
-        "minHeight": 600,
+        "minWidth": 520,
+        "minHeight": 520,
         "backgroundColor": [
           13,
           17,

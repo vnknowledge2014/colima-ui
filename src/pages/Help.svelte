@@ -282,7 +282,7 @@
     gap: 20px;
     align-items: start;
   }
-  @media (max-width: 800px) {
+  @container main-pane (inline-size < 740px) {
     .help-layout {
       grid-template-columns: 1fr;
     }

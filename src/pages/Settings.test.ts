@@ -75,7 +75,22 @@ describe("Settings.svelte", () => {
         ];
       }
       if (op === "registryList" || op === "extensionsList") {
-        return [];
+        if (op === "gapRouterConfig") {
+        return {
+          provider: "local",
+          endpoint: null,
+          model: null,
+          apiKeyEnv: null,
+          pqcTlsMode: "hybrid_preferred",
+          timeoutMs: 400,
+          minConfidence: null,
+          maxLen: null,
+          activeBackend: "local:colima-s1-calibrated",
+          usingNativeS1: false,
+          degradedWarning: null,
+        };
+      }
+      return [];
       }
       if (op === "registryProxyGet") {
         return {
@@ -97,14 +112,14 @@ describe("Settings.svelte", () => {
       }
       if (op === "gapStatus") {
         return {
-          protocolVersion: "1.4.0",
+          protocolVersion: "1.5.0",
           issuer: "did:web:localhost:colima-ui",
           snapshotGeneration: 1,
           branchSetHash: "abc",
           branchCount: 8,
-          operationCount: 303,
-          readOnlyCount: 158,
-          mutatingCount: 145,
+          operationCount: 311,
+          readOnlyCount: 161,
+          mutatingCount: 150,
           policyVersionHex: "0x1",
           policyVersionU64: 1,
           ed25519KeyId: "k1",
@@ -123,6 +138,21 @@ describe("Settings.svelte", () => {
             agentCard: "/.well-known/agent-card.json",
             jwks: "/.well-known/gap-jwks.json",
           },
+        };
+      }
+      if (op === "gapRouterConfig") {
+        return {
+          provider: "local",
+          endpoint: null,
+          model: null,
+          apiKeyEnv: null,
+          pqcTlsMode: "hybrid_preferred",
+          timeoutMs: 400,
+          minConfidence: null,
+          maxLen: null,
+          activeBackend: "local:colima-s1-calibrated",
+          usingNativeS1: false,
+          degradedWarning: null,
         };
       }
       return [];
@@ -147,13 +177,15 @@ describe("Settings.svelte", () => {
       },
     });
 
-    expect(screen.getByText("About ColimaUI")).toBeInTheDocument();
+    expect(screen.getAllByText("About ColimaUI").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("navigation", { name: /settings sections/i })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: /search settings/i })).toBeInTheDocument();
     expect(await screen.findByText("291")).toBeInTheDocument();
     expect(await screen.findByText("Docker Hub (docker.io)")).toBeInTheDocument();
     await waitFor(() => {
       expect(mockGapOp).toHaveBeenCalledWith("query", "tlsTrustStatus");
       expect(mockGapOp).toHaveBeenCalledWith("query", "gapStatus");
+      expect(mockGapOp).toHaveBeenCalledWith("query", "gapRouterConfig");
       expect(mockGapOp).toHaveBeenCalledWith("query", "cliInstallStatus");
       expect(mockGapOp).toHaveBeenCalledWith("query", "registryPresets");
       expect(mockGapOp).toHaveBeenCalledWith("query", "registryList");

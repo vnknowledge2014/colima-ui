@@ -590,7 +590,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
             </button>
           </div>
           
-          <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px;">
+          <div class="inst-presets-grid">
             {#each presets as p (p.id)}
               <button 
                 onclick={() => applyPreset(p)}
@@ -603,7 +603,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;">
+        <div class="inst-form-grid-3">
           <div>
             <label for="colimaCpus" style="display: block; font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); margin-bottom: 6px;">CPUs</label>
             <input id="colimaCpus" type="number" bind:value={newConfig.cpus} min="1" max="16" class="input" />
@@ -618,7 +618,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
+        <div class="inst-form-grid-2">
           <div>
             <label for="colimaRuntime" style="display: block; font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); margin-bottom: 6px;">Runtime</label>
             <select id="colimaRuntime" bind:value={newConfig.runtime} class="input select">
@@ -639,7 +639,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
+        <div class="inst-form-grid-2">
           <div>
             <label for="colimaArch" style="display: block; font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); margin-bottom: 6px;">Architecture</label>
             <select id="colimaArch" bind:value={newConfig.arch} class="input select">
@@ -660,7 +660,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
             <label for="k8s-check" style="font-size: var(--text-sm); color: var(--text-primary); margin: 0; cursor: pointer;">Enable Kubernetes (K3s)</label>
           </div>
           {#if newConfig.kubernetes}
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-left: 24px; margin-bottom: 12px;">
+            <div class="inst-form-grid-2 inst-k8s-indent">
               <div>
                 <label for="roleSelect" style="display: block; font-size: 11px; font-weight: 500; color: var(--text-secondary); margin-bottom: 4px;">Cluster Role</label>
                 <select id="roleSelect" bind:value={instanceRole} class="input select" style="padding: 4px 8px; font-size: 12px;" onchange={() => {
@@ -944,5 +944,24 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
   }
   .inst-item:hover {
     background: var(--bg-card-hover);
+  }
+  .inst-presets-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+    gap: 8px;
+  }
+  .inst-form-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+    gap: 12px;
+  }
+  .inst-form-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+    gap: 12px;
+  }
+  .inst-k8s-indent {
+    margin-left: clamp(0px, 3cqi, 24px);
+    margin-bottom: 12px;
   }
 </style>

@@ -270,12 +270,12 @@ pub enum Commands {
 
     /// Start the native Model Context Protocol (MCP) server over stdio
     Mcp {
-        /// Serve the progressive-discovery GraphProtocol (`GAP v1.4.0`) 5-meta-tool MCP gateway
+        /// Serve the progressive-discovery GraphProtocol (`GAP v1.5.0`) 5-meta-tool MCP gateway
         #[arg(long)]
         gap: bool,
     },
 
-    /// Native GraphProtocol (`GAP v1.4.0`) supergraph, PQC receipts & four-eyes approval CLI
+    /// Native GraphProtocol (`GAP v1.5.0`) supergraph, CUA, Router v2, PQC receipts & four-eyes approval CLI
     Gap {
         #[command(subcommand)]
         action: GapCommand,
@@ -1505,7 +1505,7 @@ pub enum SystemCommand {
 }
 
 // ============================================================================
-// GraphProtocol (`GAP v1.4.0`)
+// GraphProtocol (`GAP v1.5.0`)
 // ============================================================================
 
 #[derive(Debug, Subcommand)]
@@ -1556,7 +1556,7 @@ pub enum GapCommand {
         limit: usize,
     },
 
-    /// Inspect or hot-toggle GAP v1.4.0 transport modes (local_ipc UDS and offline_lan PQC)
+    /// Inspect or hot-toggle GAP v1.5.0 transport modes (local_ipc UDS and offline_lan PQC)
     Modes {
         /// Toggle local Unix socket IPC (`on` or `off`)
         #[arg(long)]
@@ -1581,6 +1581,113 @@ pub enum GapCommand {
 
     /// Revoke a paired LAN peer immediately and purge its pinned fingerprint
     Unpair { peer_id: String },
+
+    /// Manage opt-in M19 Computer-Use (browser/computer) branches and emergency kill switch
+    Cua {
+        #[command(subcommand)]
+        action: GapCuaCommand,
+    },
+
+    /// Inspect or configure System-1 Router v2 ([router]) settings
+    Router {
+        #[command(subcommand)]
+        action: GapRouterCommand,
+    },
+
+    /// Evaluate a non-generative System-1 decision (`Query.gap.decide`, 0 output tokens)
+    Decide {
+        /// Decision question kind: noul, choice, or score
+        #[arg(long, default_value = "noul")]
+        kind: String,
+        /// Instructions / question prompt evaluated by System-1
+        #[arg(long)]
+        instructions: String,
+        /// JSON state object passed into System-1
+        #[arg(long, default_value = "{}")]
+        state: String,
+        /// Criterion pairs formatted as KEY=DESCRIPTION (repeatable)
+        #[arg(short = 'c', long = "criteria")]
+        criteria: Vec<String>,
+        /// Question key reported in the answer array
+        #[arg(long, default_value = "q1")]
+        key: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GapCuaCommand {
+    /// Show opt-in browser & computer CUA branch status and kill-switch state
+    Status,
+
+    /// Configure and hot-mount or unmount the browser CUA branch (CDP + W3C WebMCP)
+    Browser {
+        #[arg(long)]
+        enabled: bool,
+        #[arg(long = "cdp-endpoint")]
+        cdp_endpoint: Option<String>,
+        #[arg(long = "allowed-host")]
+        allowed_hosts: Vec<String>,
+        #[arg(long, default_value_t = true)]
+        webmcp: bool,
+        #[arg(long)]
+        screenshots: bool,
+        #[arg(long = "max-actions")]
+        max_actions: Option<u32>,
+        #[arg(long = "timeout-ms")]
+        timeout_ms: Option<u32>,
+    },
+
+    /// Configure and hot-mount or unmount the computer CUA branch (AX tree)
+    Computer {
+        #[arg(long)]
+        enabled: bool,
+        #[arg(long = "allowed-app")]
+        allowed_apps: Vec<String>,
+        #[arg(long, default_value = "sandboxed")]
+        isolation: String,
+        #[arg(long, default_value = "sandboxed")]
+        driver: String,
+        #[arg(long)]
+        screenshots: bool,
+        #[arg(long = "max-actions")]
+        max_actions: Option<u32>,
+        #[arg(long = "timeout-ms")]
+        timeout_ms: Option<u32>,
+    },
+
+    /// Trip the cooperative emergency CUA kill switch immediately
+    Kill {
+        #[arg(default_value = "all")]
+        target: String,
+        #[arg(long, default_value_t = true)]
+        unregister: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GapRouterCommand {
+    /// Show active System-1 Router v2 configuration
+    Status,
+
+    /// Persist and hot-swap System-1 Router v2 settings live (local, laya_candle, laya_serve, jev, jev_lts, gemini_decision_1, gemini_decisions, receptron_laya, http_sidecar; env var names only, INV-15)
+    Set {
+        #[arg(long)]
+        provider: String,
+        #[arg(long)]
+        endpoint: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long = "api-key-env")]
+        api_key_env: Option<String>,
+        #[arg(long = "pqc-tls-mode", default_value = "hybrid_preferred")]
+        pqc_tls_mode: String,
+        #[arg(long = "timeout-ms", default_value_t = 400)]
+        timeout_ms: u64,
+        #[arg(long = "min-confidence")]
+        min_confidence: Option<f64>,
+        #[arg(long = "max-len")]
+        max_len: Option<usize>,
+    },
 }
 
 #[derive(Debug, Subcommand)]

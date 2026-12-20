@@ -1,6 +1,7 @@
 import { uiState } from "../store.svelte";
 import { confirmState } from "../store/confirm.svelte";
 import { notificationState, closeNotificationPanel } from "../store/notifications.svelte";
+import { layoutState, closeSidebarDrawer } from "./layout.svelte";
 import { refreshManual, refetchAllResources } from "./dataPoller";
 
 /**
@@ -38,6 +39,10 @@ export function handleGlobalKeydown(e: KeyboardEvent): void {
     // first — rather than dismissing everything at once.
     if (uiState.aiPanelOpen) { uiState.aiPanelOpen = false; return; }
     if (notificationState.panelOpen) { closeNotificationPanel(); return; }
+    if (layoutState.sidebarMode === "drawer" && layoutState.sidebarDrawerOpen) {
+      closeSidebarDrawer();
+      return;
+    }
     return;
   }
 

@@ -130,9 +130,9 @@ describe("Sidebar and Settings runtime rendering without Sign-in / Account", () 
 
     expect(await screen.findByText(/Allow self-healing to act/i)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
-    expect(screen.getByText("Appearance")).toBeTruthy();
-    expect(screen.getByText("System Dependencies")).toBeTruthy();
-    expect(screen.getByText("About ColimaUI")).toBeTruthy();
+    expect(screen.getAllByText("Appearance").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("System Dependencies").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("About ColimaUI").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/^Account$/)).toBeNull();
     expect(screen.queryByRole("button", { name: /sign\s*in|sign\s*out|manage account/i })).toBeNull();
     expect(container.textContent).not.toMatch(/Sign in to ColimaUI|Signed in with/);

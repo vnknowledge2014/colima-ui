@@ -33,6 +33,8 @@
     "expand": "Mở rộng thanh bên",
     "colima_missing": "Chưa phát hiện Colima",
     "colima_missing_hint": "Mở Trợ giúp để cài",
+    "open_navigation": "Mở thanh điều hướng",
+    "close_navigation": "Đóng thanh điều hướng",
     "colima_running": "{count} đang chạy",
     "colima_starting": "{count} đang khởi động",
     "colima_unhealthy": "{count} không ổn định",
@@ -179,7 +181,9 @@
       "logged_in_toast": "Đã xác thực với {server} (lưu trong Keychain)",
       "logged_out_toast": "Đã đăng xuất khỏi {server}",
       "proxy_saved_toast": "Đã lưu chế độ proxy registry ({mode})"
-    }
+    },
+    "nav_label": "Các mục cài đặt",
+    "system1_title": "Bộ máy quyết định System-1"
   },
   "errors": {
     "panel_title": "Chi tiết lỗi",
@@ -325,7 +329,8 @@
       "ask_ai": "Hỏi Trợ lý AI",
       "prefilled_fix": "Đã điền sẵn {key} trong Chạy Container",
       "prefilled_port": "Đã điền sẵn cổng {port} trong Chạy Container",
-      "switch_platform_hint": "Nền tảng khuyến nghị: {platform}"
+      "switch_platform_hint": "Nền tảng khuyến nghị: {platform}",
+      "s1_pill": "S1: {category} ({pct}%) · {out} token xuất"
     },
     "image_needs": {
       "inspecting": "Đang kiểm tra yêu cầu của image...",
@@ -879,7 +884,15 @@
     "check_failed": "Không kiểm tra được cập nhật.",
     "network_hint": "Không thể kết nối tới GitHub. Hãy kiểm tra mạng hoặc cấu hình proxy (HTTPS_PROXY / SSL_CERT_FILE), hoặc tải bản phát hành thủ công trên GitHub.",
     "unsigned_hint": "Bản phát hành hiện tại chưa xuất bản tệp kê khai cập nhật đã ký (latest.json). Bạn có thể kiểm tra và tải bản mới thủ công trên GitHub.",
-    "open_releases": "Mở GitHub Releases"
+    "open_releases": "Mở GitHub Releases",
+    "browser_github_desc": "Kiểm tra bản phát hành ColimaUI mới nhất trên GitHub Releases. Tự động cài đặt trong ứng dụng có trên bản desktop.",
+    "new_signed_version": "Bản ký số mới: v{version}",
+    "new_release_github": "Có bản cập nhật mới: v{version}",
+    "github_manual_hint": "Tìm thấy qua GitHub Releases. Bản phát hành này chưa có manifest ký số (latest.json), vui lòng tải thủ công trên GitHub.",
+    "download_github": "Tải từ GitHub Releases",
+    "up_to_date_version": "Bạn đang dùng phiên bản mới nhất (v{version}).",
+    "no_published_release": "Đã kiểm tra GitHub Releases — chưa có thẻ phát hành mới hơn.",
+    "checked_via_github": "Đã kiểm tra qua GitHub Releases (bản mới nhất: v{version})."
   },
   "topology": {
     "title": "Sơ đồ",
@@ -1674,10 +1687,19 @@
     "stop_button": "Dừng"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.4.0)",
-    "section_desc": "Cổng GraphQL, SSE Subscriptions, MCP (2026-07-28), AG-UI v1.0 và A2A v1.0 hai chế độ xác thực hậu lượng tử trên runtime Colima cục bộ.",
+    "section_title": "GraphProtocol (GAP v1.5.0)",
+    "section_desc": "Cổng GraphQL, SSE Subscriptions trực tiếp, MCP (2026-07-28), AG-UI v1.0, A2A v1.0 hai chế độ, System-1 Router v2 và Computer-Use tuỳ chọn xác thực hậu lượng tử.",
     "open_explorer": "Mở GAP Explorer",
     "open_mesh_tab": "Mesh & LAN",
+    "open_cua_tab": "Computer-Use (CUA)",
+    "cua_badge_ready": "CUA: Tắt (Fail-Closed)",
+    "cua_badge_active": "CUA: {count} đang bật",
+    "cua_badge_killed": "CUA: Đã ngắt khẩn cấp",
+    "router_badge": "S1: {provider}",
+    "router_label": "System-1 Router v2",
+    "router_desc": "Chọn bộ định tuyến cục bộ hoặc /v1/systemone & Gemini Decisions v2",
+    "router_save_btn": "Lưu",
+    "router_saved_toast": "Đã lưu System-1 Router v2 ({provider}) — khởi động lại ColimaUI để áp dụng",
     "refresh": "Làm mới",
     "loading_status": "Đang tải trạng thái cổng GraphProtocol…",
     "status_unavailable": "Không thể lấy trạng thái cổng GAP.",
@@ -1709,14 +1731,16 @@
     "copied_toast": "Đã sao chép {label} vào bảng tạm",
     "modal": {
       "title": "Trình khám phá GraphProtocol",
-      "subtitle": "Sân chơi Supergraph GAP v1.4.0, Phê duyệt Bốn mắt, Trình xác minh Biên nhận PQC & Cấu hình Agent",
+      "subtitle": "Sân chơi Supergraph GAP v1.5.0, Computer-Use (CUA), Phê duyệt Bốn mắt, Xác minh PQC & Cấu hình Agent",
       "close": "Đóng",
       "tabs_label": "Các mục của Trình khám phá GraphProtocol",
       "tab_playground": "Thử nghiệm",
+      "tab_cua": "Computer-Use (CUA)",
       "tab_approvals": "Phê duyệt",
       "tab_receipts": "Biên nhận & Xác minh",
       "tab_mesh": "Mesh & LAN",
-      "tab_clients": "Agent & Kết nối"
+      "tab_clients": "Agent & Kết nối",
+      "tab_decide": "System-1 Decide"
     },
     "playground": {
       "search_label": "Tìm thao tác",
@@ -1732,6 +1756,11 @@
       "preset_traverse": "Container trực tiếp",
       "preset_resolve": "Phân giải Ý định Container",
       "preset_decide": "System-1 Decide",
+      "preset_browser_ax": "Browser AXTree",
+      "preset_computer_windows": "Cửa sổ Computer",
+      "stream_btn": "Luồng (SSE)",
+      "stop_stream_btn": "Dừng luồng",
+      "streaming_label": "Luồng SSE trực tiếp ({count} sự kiện)",
       "query_label": "Truy vấn / Mutation GAP-QL",
       "attach_receipt": "Đính kèm Biên nhận W3C VC v2.0 + ML-DSA-65",
       "explain_btn": "Giải thích",
@@ -1751,7 +1780,9 @@
       "inspect_receipt": "Kiểm tra Biên nhận",
       "pending_approval_notice": "Thao tác thay đổi đã vào hàng đợi phê duyệt bốn mắt ({id}).",
       "open_approvals_tab": "Xem trong Phê duyệt",
-      "result_label": "Kết quả"
+      "result_label": "Kết quả",
+      "preset_browser_macro": "Macro Trình duyệt",
+      "preset_computer_macro": "Macro Máy tính"
     },
     "approvals": {
       "title": "Hàng đợi Phê duyệt Bốn mắt",
@@ -1811,8 +1842,45 @@
       "a2a_desc": "Hỗ trợ GAP-QL tất định ({ gapql }) và tác vụ AI Agent ngôn ngữ tự nhiên ({ text }), kèm AgentCard & JWKS có chữ ký.",
       "cli_title": "Truy vấn Biên nhận CLI (cui gap query --receipt)",
       "cli_desc": "Chạy truy vấn GAP từ dòng lệnh và xuất biên nhận chữ ký lai.",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.4.0)",
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.0)",
       "uds_ipc_desc": "GAPB v1 nhị phân zero-copy & NDJSON qua Unix domain socket dùng bởi CLI cui và tiến trình cục bộ."
+    },
+    "cua": {
+      "title": "Bộ điều hợp Computer-Use (M19 · GAP v1.5.0)",
+      "subtitle": "Nhánh trình duyệt ngữ nghĩa (CDP/WebMCP) và trợ năng desktop (AX) tuỳ chọn, nạp nóng ở mức TrustTier T2.",
+      "guard_banner": "TrustTier T2 · Không lưu ResponseCache (CUA-014) · Cổng Bốn mắt cho thao tác phá huỷ (CUA-006) · Chỉ SecretRef (CUA-005)",
+      "kill_switch_btn": "Công tắc Ngắt khẩn cấp",
+      "kill_switch_active": "Đã kích hoạt ngắt khẩn cấp — mọi phiên CUA đã dừng",
+      "kill_switch_toast": "Đã kích hoạt ngắt khẩn cấp CUA cho {target}",
+      "browser_heading": "Tự động hoá Trình duyệt (gap-ngc-browser)",
+      "browser_enabled": "Bật nhánh trình duyệt",
+      "cdp_endpoint": "CDP Endpoint",
+      "allowed_hosts": "Tên miền cho phép (phân cách bằng dấu phẩy)",
+      "webmcp_enabled": "Bật công cụ W3C WebMCP",
+      "allow_screenshots": "Cho phép ảnh chụp giới hạn",
+      "allow_som": "Cho phép lớp phủ Set-of-Mark",
+      "max_actions": "Số thao tác tối đa / phiên",
+      "timeout_ms": "Thời gian chờ phiên (ms)",
+      "apply_browser": "Áp dụng Browser CUA",
+      "browser_updated_toast": "Đã cập nhật nhánh Browser CUA",
+      "computer_heading": "Trợ năng Desktop (gap-ngc-computer)",
+      "computer_enabled": "Bật nhánh máy tính",
+      "isolation_label": "Chế độ cô lập",
+      "driver_label": "Driver hệ điều hành",
+      "allowed_apps": "Ứng dụng cho phép (bắt buộc, cách nhau dấu phẩy)",
+      "denied_apps_note": "Từ chối tuyệt đối: trình quản lý mật khẩu & shell tương tác ({count} mục tích hợp).",
+      "apply_computer": "Áp dụng Computer CUA",
+      "computer_updated_toast": "Đã cập nhật nhánh Computer CUA",
+      "router_heading": "System-1 Router v2 ([router])",
+      "router_provider": "Nhà cung cấp",
+      "router_endpoint": "URL Endpoint",
+      "router_model": "Ghi đè Model",
+      "router_api_key_env": "Tên biến môi trường API Key (INV-15)",
+      "router_pqc_tls": "Chế độ PQC TLS",
+      "router_min_confidence": "Độ tin cậy tối thiểu (0–1)",
+      "router_max_len": "Độ dài token tối đa",
+      "router_save": "Lưu cấu hình Router",
+      "router_note": "Không bao giờ dán API key gốc tại đây — chỉ nhập tên biến môi trường (vd: LAYA_API_KEY)."
     },
     "mesh": {
       "title": "Chế độ Transport & Mạng lưới PQC",
@@ -1847,6 +1915,21 @@
       "peer_promoted_toast": "Đã nâng cấp peer {id} lên T1",
       "peer_revoked_toast": "Đã thu hồi peer {id} và xoá khoá ghim",
       "lan_toggled_toast": "Đã cập nhật các chế độ transport GAP"
+    },
+    "open_decide_tab": "Quyết định System-1",
+    "decide": {
+      "title": "Bàn thử nghiệm Quyết định System-1 (0 Output Tokens)",
+      "subtitle": "Đánh giá tiêu chí CHOICE, SCORE và NOUL đã hiệu chuẩn trực tiếp qua Query.gap.decide trên backend gap-s1 native.",
+      "scenarios": "Kịch bản mẫu",
+      "key_label": "Khóa câu hỏi",
+      "kind_label": "Loại câu hỏi",
+      "instructions_label": "Hướng dẫn đánh giá",
+      "state_label": "Trạng thái JSON",
+      "criteria_label": "Tiêu chí",
+      "add_criterion": "+ Thêm tiêu chí",
+      "remove_criterion": "Xóa tiêu chí",
+      "evaluating": "Đang đánh giá…",
+      "evaluate_btn": "Đánh giá (Query.gap.decide)"
     }
   },
   "sandboxes": {
@@ -1916,5 +1999,33 @@
       "applied_ok": "Đã di chuyển {name} sang {ns}",
       "copied": "Đã sao chép YAML sạch vào bộ nhớ tạm"
     }
+  },
+  "s1": {
+    "section_title": "Bộ máy quyết định System-1 (GAP v1.5.0)",
+    "section_desc": "Đánh giá nhanh CHOICE / SCORE / NOUL đã hiệu chuẩn với đúng 0 output token. Dùng trong chẩn đoán container dừng, cổng an toàn tự phục hồi và định tuyến A2A.",
+    "zero_tokens_badge": "0 Output Tokens",
+    "hot_swap_badge": "Chuyển nóng (Trực tiếp)",
+    "native_gap_s1_badge": "Native gap-s1",
+    "active_backend": "Backend đang chạy:",
+    "provider_label": "Nhà cung cấp Decision",
+    "safetensors_label": "Đường dẫn trọng số .safetensors (tùy chọn)",
+    "safetensors_placeholder": "Để trống để dùng trọng số LayaCandle F16 tích hợp sẵn trong bộ nhớ",
+    "endpoint_label": "URL Endpoint",
+    "model_label": "Model (tùy chọn)",
+    "api_key_env_label": "Biến môi trường API Key (INV-15)",
+    "api_key_env_hint": "Chỉ nhập tên biến môi trường (^[A-Z][A-Z0-9_]*$) — không dán khóa API trực tiếp.",
+    "pqc_tls_label": "Chế độ TLS PQC",
+    "timeout_label": "Timeout (ms)",
+    "min_conf_label": "Độ tin cậy tối thiểu (0–1)",
+    "max_len_label": "Độ dài tối đa (64–131072)",
+    "applying": "Đang áp dụng…",
+    "apply_live": "Áp dụng ngay",
+    "open_workbench": "Mở bàn thử nghiệm System-1",
+    "tester_title": "Kiểm tra nhanh trực tiếp (Query.gap.decide)",
+    "tester_preset_label": "Kịch bản kiểm tra quyết định",
+    "running_test": "Đang đánh giá…",
+    "run_test": "Chạy thử System-1",
+    "confidence_label": "Độ tin cậy {pct}%",
+    "applied_live_toast": "Đã chuyển System-1 Decision trực tiếp sang {provider} (không cần khởi động lại)."
   }
 }

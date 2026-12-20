@@ -33,6 +33,8 @@
     "expand": "Expand sidebar",
     "colima_missing": "Colima not detected",
     "colima_missing_hint": "Open Help to install it",
+    "open_navigation": "Open navigation",
+    "close_navigation": "Close navigation",
     "colima_running": "{count} running",
     "colima_starting": "{count} starting",
     "colima_unhealthy": "{count} unhealthy",
@@ -179,7 +181,9 @@
       "logged_in_toast": "Authenticated with {server} (saved in Keychain)",
       "logged_out_toast": "Logged out from {server}",
       "proxy_saved_toast": "Saved registry proxy mode ({mode})"
-    }
+    },
+    "nav_label": "Settings sections",
+    "system1_title": "System-1 Decision Engine"
   },
   "errors": {
     "panel_title": "Error details",
@@ -325,7 +329,8 @@
       "ask_ai": "Ask AI Agent",
       "prefilled_fix": "Prefilled {key} in Run Container",
       "prefilled_port": "Prefilled port {port} in Run Container",
-      "switch_platform_hint": "Recommended platform: {platform}"
+      "switch_platform_hint": "Recommended platform: {platform}",
+      "s1_pill": "S1: {category} ({pct}%) · {out} out tok"
     },
     "image_needs": {
       "inspecting": "Inspecting image requirements...",
@@ -879,7 +884,15 @@
     "check_failed": "Could not check for updates.",
     "network_hint": "Could not reach GitHub. Check your internet connection or proxy settings (HTTPS_PROXY / SSL_CERT_FILE), or download releases manually on GitHub.",
     "unsigned_hint": "This release build does not publish a signed updater manifest (latest.json) yet. You can check and download releases manually on GitHub.",
-    "open_releases": "Open GitHub Releases"
+    "open_releases": "Open GitHub Releases",
+    "browser_github_desc": "Checks the latest ColimaUI release on GitHub Releases. In-app auto-install is available in the desktop app.",
+    "new_signed_version": "New signed version: v{version}",
+    "new_release_github": "Update available: v{version}",
+    "github_manual_hint": "Found via GitHub Releases. Signed in-app manifest (latest.json) is not published for this release yet, so download manually from GitHub.",
+    "download_github": "Download from GitHub Releases",
+    "up_to_date_version": "You are on the latest version (v{version}).",
+    "no_published_release": "Checked via GitHub Releases — no newer release tag is published yet.",
+    "checked_via_github": "Checked via GitHub Releases (latest tag: v{version})."
   },
   "topology": {
     "title": "Topology",
@@ -1674,10 +1687,19 @@
     "stop_button": "Stop"
   },
   "gap": {
-    "section_title": "GraphProtocol (GAP v1.4.0)",
-    "section_desc": "Post-quantum verified GraphQL, SSE Subscriptions, MCP (2026-07-28), AG-UI v1.0, and Dual-Mode A2A v1.0 gateway over your local Colima runtime.",
+    "section_title": "GraphProtocol (GAP v1.5.0)",
+    "section_desc": "Post-quantum verified GraphQL, live SSE Subscriptions, MCP (2026-07-28), AG-UI v1.0, Dual-Mode A2A v1.0, System-1 Router v2, and opt-in Computer-Use (browser/computer).",
     "open_explorer": "Open GAP Explorer",
     "open_mesh_tab": "Mesh & LAN",
+    "open_cua_tab": "Computer-Use (CUA)",
+    "cua_badge_ready": "CUA: Off (Fail-Closed)",
+    "cua_badge_active": "CUA: {count} active",
+    "cua_badge_killed": "CUA: Kill Switch Tripped",
+    "router_badge": "S1: {provider}",
+    "router_label": "System-1 Router v2",
+    "router_desc": "Select local calibrated or remote /v1/systemone & Gemini Decisions v2 router",
+    "router_save_btn": "Save",
+    "router_saved_toast": "System-1 Router v2 saved ({provider}) — restart ColimaUI to apply",
     "refresh": "Refresh",
     "loading_status": "Loading GraphProtocol gateway status…",
     "status_unavailable": "GAP gateway status unavailable.",
@@ -1709,14 +1731,16 @@
     "copied_toast": "Copied {label} to clipboard",
     "modal": {
       "title": "GraphProtocol Explorer",
-      "subtitle": "GAP v1.4.0 Supergraph Playground, Four-Eyes Approvals, PQC Receipt Verifier & Agent Configs",
+      "subtitle": "GAP v1.5.0 Supergraph Playground, Computer-Use (CUA), Four-Eyes Approvals, PQC Verifier & Agent Configs",
       "close": "Close",
       "tabs_label": "GraphProtocol Explorer sections",
       "tab_playground": "Playground",
+      "tab_cua": "Computer-Use (CUA)",
       "tab_approvals": "Approvals",
       "tab_receipts": "Receipts & Verifier",
       "tab_mesh": "Mesh & LAN",
-      "tab_clients": "Agents & Clients"
+      "tab_clients": "Agents & Clients",
+      "tab_decide": "System-1 Decide"
     },
     "playground": {
       "search_label": "Search operations",
@@ -1732,6 +1756,11 @@
       "preset_traverse": "Live Containers",
       "preset_resolve": "Resolve Container Intent",
       "preset_decide": "System-1 Decide",
+      "preset_browser_ax": "Browser AXTree",
+      "preset_computer_windows": "Computer Windows",
+      "stream_btn": "Stream (SSE)",
+      "stop_stream_btn": "Stop Stream",
+      "streaming_label": "Live SSE Stream ({count} event(s))",
       "query_label": "GAP-QL Query / Mutation",
       "attach_receipt": "Attach W3C VC v2.0 + ML-DSA-65 Receipt",
       "explain_btn": "Explain",
@@ -1751,7 +1780,9 @@
       "inspect_receipt": "Inspect Receipt",
       "pending_approval_notice": "Mutation queued for four-eyes approval ({id}).",
       "open_approvals_tab": "Review in Approvals",
-      "result_label": "Response"
+      "result_label": "Response",
+      "preset_browser_macro": "Browser Macro",
+      "preset_computer_macro": "Computer Macro"
     },
     "approvals": {
       "title": "Four-Eyes Approval Queue",
@@ -1811,8 +1842,45 @@
       "a2a_desc": "Accepts deterministic GAP-QL ({ gapql }) and natural-language AI agent goals ({ text }), plus signed AgentCard & JWKS.",
       "cli_title": "CLI Receipt Query (cui gap query --receipt)",
       "cli_desc": "Run a single GAP query from the terminal and output its signed hybrid receipt.",
-      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.4.0)",
+      "uds_ipc_title": "Local UDS IPC (hub.sock · GAP v1.5.0)",
       "uds_ipc_desc": "Zero-copy GAPB v1 binary & NDJSON over Unix domain socket via cui CLI and local processes."
+    },
+    "cua": {
+      "title": "Computer-Use Adapters (M19 · GAP v1.5.0)",
+      "subtitle": "Opt-in semantic-first browser (CDP/WebMCP) and desktop accessibility (AX) branches mounted hot at TrustTier T2.",
+      "guard_banner": "TrustTier T2 · ResponseCache Excluded (CUA-014) · Four-Eyes Destructive Gate (CUA-006) · SecretRef Only (CUA-005)",
+      "kill_switch_btn": "Emergency Kill Switch",
+      "kill_switch_active": "Kill switch tripped — CUA sessions halted",
+      "kill_switch_toast": "CUA kill switch triggered for {target}",
+      "browser_heading": "Browser Automation (gap-ngc-browser)",
+      "browser_enabled": "Enable browser branch",
+      "cdp_endpoint": "CDP Endpoint",
+      "allowed_hosts": "Allowed Hosts (comma-separated)",
+      "webmcp_enabled": "Enable W3C WebMCP tools",
+      "allow_screenshots": "Allow bounded screenshots",
+      "allow_som": "Allow Set-of-Mark overlays",
+      "max_actions": "Max Actions / Session",
+      "timeout_ms": "Session Timeout (ms)",
+      "apply_browser": "Apply Browser CUA",
+      "browser_updated_toast": "Browser CUA branch updated",
+      "computer_heading": "Desktop Accessibility (gap-ngc-computer)",
+      "computer_enabled": "Enable computer branch",
+      "isolation_label": "Isolation Mode",
+      "driver_label": "OS Driver",
+      "allowed_apps": "Allowed Apps (comma-separated, required)",
+      "denied_apps_note": "Unconditionally denied: password managers & interactive shells ({count} built-in entries).",
+      "apply_computer": "Apply Computer CUA",
+      "computer_updated_toast": "Computer CUA branch updated",
+      "router_heading": "System-1 Router v2 ([router])",
+      "router_provider": "Provider",
+      "router_endpoint": "Endpoint URL",
+      "router_model": "Model Override",
+      "router_api_key_env": "API Key Env Var Name (INV-15)",
+      "router_pqc_tls": "PQC TLS Mode",
+      "router_min_confidence": "Min Confidence (0–1)",
+      "router_max_len": "Max Token Length",
+      "router_save": "Save Router Config",
+      "router_note": "Never paste raw API keys here — enter only an environment variable name (e.g. LAYA_API_KEY)."
     },
     "mesh": {
       "title": "Transport Modes & PQC Mesh",
@@ -1847,6 +1915,21 @@
       "peer_promoted_toast": "Promoted peer {id} to T1",
       "peer_revoked_toast": "Revoked peer {id} and purged pinned key",
       "lan_toggled_toast": "Updated GAP transport modes"
+    },
+    "open_decide_tab": "System-1 Decide",
+    "decide": {
+      "title": "System-1 Decision Workbench (0 Output Tokens)",
+      "subtitle": "Evaluate calibrated CHOICE, SCORE, and NOUL criteria directly through Query.gap.decide on the active native gap-s1 backend.",
+      "scenarios": "Scenarios",
+      "key_label": "Question Key",
+      "kind_label": "Question Kind",
+      "instructions_label": "Instructions",
+      "state_label": "State JSON",
+      "criteria_label": "Criteria",
+      "add_criterion": "+ Add Criterion",
+      "remove_criterion": "Remove criterion",
+      "evaluating": "Evaluating…",
+      "evaluate_btn": "Evaluate (Query.gap.decide)"
     }
   },
   "sandboxes": {
@@ -1916,5 +1999,33 @@
       "applied_ok": "Migrated {name} to {ns}",
       "copied": "Copied clean YAML to clipboard"
     }
+  },
+  "s1": {
+    "section_title": "System-1 Decision Engine (GAP v1.5.0)",
+    "section_desc": "Fast calibrated CHOICE / SCORE / NOUL decisions with strictly 0 output tokens. Powers Why-Stopped triage, Self-Healing risk gates, and A2A fast-path routing.",
+    "zero_tokens_badge": "0 Output Tokens",
+    "hot_swap_badge": "Hot-Swappable (Live)",
+    "native_gap_s1_badge": "Native gap-s1",
+    "active_backend": "Active backend:",
+    "provider_label": "Decision Provider",
+    "safetensors_label": "Optional .safetensors weights path",
+    "safetensors_placeholder": "Leave empty for built-in calibrated in-memory F16 LayaCandle weights",
+    "endpoint_label": "Endpoint URL",
+    "model_label": "Model (optional)",
+    "api_key_env_label": "API Key Env Var (INV-15)",
+    "api_key_env_hint": "Env var name only (^[A-Z][A-Z0-9_]*$) — never paste raw API keys.",
+    "pqc_tls_label": "PQC TLS Mode",
+    "timeout_label": "Timeout (ms)",
+    "min_conf_label": "Min Confidence (0–1)",
+    "max_len_label": "Max Len (64–131072)",
+    "applying": "Applying…",
+    "apply_live": "Apply Live",
+    "open_workbench": "Open System-1 Workbench",
+    "tester_title": "Quick Live Test (Query.gap.decide)",
+    "tester_preset_label": "Decision test scenario",
+    "running_test": "Evaluating…",
+    "run_test": "Run System-1 Test",
+    "confidence_label": "Confidence {pct}%",
+    "applied_live_toast": "System-1 Decision switched live to {provider} (no restart required)."
   }
 }

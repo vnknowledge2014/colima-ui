@@ -4,7 +4,12 @@
   import { uiState } from "../store.svelte";
   import { setAppSetting } from "../lib/settingsStore.svelte";
   import { getAppSetting } from "../lib/settingsStore.svelte";
-  import { syncUserSidebarPreference, setUserSidebarCollapsed } from "../lib/layout.svelte";
+  import {
+    syncUserSidebarPreference,
+    setUserSidebarCollapsed,
+    layoutState,
+    closeSidebarDrawer,
+  } from "../lib/layout.svelte";
   import { t, getLanguage } from "../lib/i18n.svelte";
   import { dashboardState } from "../store.svelte";
   import type { SystemInfo } from "../lib/api";
@@ -401,7 +406,10 @@
   }
 </style>
 
-<aside class="sidebar {uiState.sidebarCollapsed ? 'collapsed' : ''}">
+<aside
+  class="sidebar {uiState.sidebarCollapsed ? 'collapsed' : ''} {layoutState.sidebarMode === 'drawer' ? 'drawer-mode' : ''} {layoutState.sidebarDrawerOpen ? 'drawer-open' : ''}"
+  aria-hidden={layoutState.sidebarMode === 'drawer' && !layoutState.sidebarDrawerOpen ? true : undefined}
+>
   <div class="sidebar-header" data-tauri-drag-region>
     <img src="/colima_icon.png" alt="ColimaUI" class="sidebar-logo" data-tauri-drag-region />
     <h1 class="sidebar-title" data-tauri-drag-region>ColimaUI</h1>
@@ -448,6 +456,7 @@
                 uiState.aiPanelOpen = !uiState.aiPanelOpen;
               } else {
                 uiState.currentPage = item.id;
+                if (layoutState.sidebarMode === "drawer") closeSidebarDrawer();
               }
             }}
             data-tour-id={`nav-${item.id}`}
@@ -484,7 +493,10 @@
          user something was wrong and gave them nowhere to go. -->
     <button
       class="footer-status footer-status-{colimaStatus.tone}"
-      onclick={() => (uiState.currentPage = colimaStatus.target)}
+      onclick={() => {
+        uiState.currentPage = colimaStatus.target;
+        if (layoutState.sidebarMode === "drawer") closeSidebarDrawer();
+      }}
       title="{colimaStatus.label} — {colimaStatus.detail}"
     >
       <span class="footer-dot" aria-hidden="true"></span>
@@ -522,7 +534,10 @@
 
         <button
           class="footer-icon-btn {uiState.currentPage === 'help' ? 'active' : ''}"
-          onclick={() => (uiState.currentPage = "help")}
+          onclick={() => {
+            uiState.currentPage = "help";
+            if (layoutState.sidebarMode === "drawer") closeSidebarDrawer();
+          }}
           title={t("sidebar.help", { default: "Help" })}
           aria-label={t("sidebar.help", { default: "Help" })}
         >

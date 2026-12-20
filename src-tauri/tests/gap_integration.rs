@@ -1,4 +1,4 @@
-//! Integration tests for native `GraphProtocol v1.4.0` (`gap_server::EmbeddedGateway` v2)
+//! Integration tests for native `GraphProtocol v1.5.0` (`gap_server::EmbeddedGateway` v2)
 //! wired into `ColimaGapGateway` and `api_server::build_router_with_gateway`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -119,8 +119,9 @@ async fn supergraph_composes_all_8_branches_with_zero_warnings() {
     );
 
     let summary = gw.status_summary();
-    assert_eq!(summary.protocol_version, "1.4.0");
+    assert_eq!(summary.protocol_version, "1.5.0");
     assert!(summary.operation_cache_enabled);
+    assert!(summary.micro_batch_enabled);
     assert_eq!(summary.ipc_framing, "gapb-v1+ndjson");
     assert_eq!(summary.branch_count, 8, "expected 8 NGC branches: {summary:?}");
     assert!(
@@ -202,7 +203,7 @@ async fn http_auth_matrix_and_legacy_cutover_404() {
     assert_eq!(health_status, StatusCode::OK);
     let health_json: Value = serde_json::from_slice(&health_raw).expect("health json");
     assert_eq!(health_json["ok"], true);
-    assert_eq!(health_json["protocol"], "gap-v1.4.0");
+    assert_eq!(health_json["protocol"], "gap-v1.5.0");
 
     let (jwks_status, _, jwks_raw) =
         send_http(&app, Method::GET, "/.well-known/gap-jwks.json", None, &[], None).await;
@@ -477,6 +478,84 @@ async fn system1_decide_returns_calibrated_answers_with_zero_output_tokens() {
     let dec_data = &gql.data.expect("decide data")["gap"]["decide"];
     assert_eq!(dec_data["outputTokens"], 0);
     assert_eq!(dec_data["answers"][0]["key"], "safe");
+
+    // GAP v1.4.1 (M18 / RTE-047): NOUL supports explicit 2-key `{true, false}` criteria.
+    let gql_criteria = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query {
+                gap {
+                    decide(input: {
+                        state: { ready: true, healthy: true }
+                        questions: [
+                            {
+                                key: "safe_with_criteria"
+                                kind: NOUL
+                                instructions: "Allow safe restart?"
+                                criteria: [
+                                    { key: "true", description: "Service is healthy and ready for safe restart" }
+                                    { key: "false", description: "Service has critical OOM or corruption error" }
+                                ]
+                            }
+                        ]
+                    }) {
+                        status
+                        outputTokens
+                        answers { key kind noul yes confidence }
+                    }
+                }
+            }"#
+            .to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        gql_criteria.errors.is_empty(),
+        "gap.decide NOUL with true/false criteria errors: {:?}",
+        gql_criteria.errors
+    );
+    let crit_ans = &gql_criteria.data.expect("criteria decide data")["gap"]["decide"];
+    assert_eq!(crit_ans["outputTokens"], 0);
+    assert_eq!(crit_ans["answers"][0]["key"], "safe_with_criteria");
+    assert_eq!(crit_ans["answers"][0]["yes"], true);
+    let noul_p = crit_ans["answers"][0]["noul"].as_f64().expect("noul float");
+    assert!(noul_p > 0.5 && noul_p <= 1.0, "expected noul > 0.5, got {noul_p}");
+
+    // Fail-closed validation: NOUL criteria with keys other than `{true, false}` must be rejected.
+    let gql_bad_criteria = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query {
+                gap {
+                    decide(input: {
+                        state: { ready: true }
+                        questions: [
+                            {
+                                key: "bad_noul"
+                                kind: NOUL
+                                instructions: "Allow?"
+                                criteria: [
+                                    { key: "yes", description: "y" }
+                                    { key: "no", description: "n" }
+                                ]
+                            }
+                        ]
+                    }) {
+                        status
+                    }
+                }
+            }"#
+            .to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        !gql_bad_criteria.errors.is_empty(),
+        "expected validation error for non-true/false NOUL criteria keys"
+    );
+    let bad_msg = gql_bad_criteria.errors[0].message.to_ascii_lowercase();
+    assert!(
+        bad_msg.contains("true") && bad_msg.contains("false"),
+        "expected true/false validation message, got: {bad_msg}"
+    );
 }
 
 #[tokio::test]
@@ -758,8 +837,8 @@ async fn start_instance_deserializes_integer_start_config_through_protobuf_wire(
 }
 
 #[tokio::test]
-async fn metagraph_reports_all_8_branches_and_303_operations() {
-    let dir = TestDir::new("metagraph-303");
+async fn metagraph_reports_all_8_branches_and_311_operations() {
+    let dir = TestDir::new("metagraph-311");
     let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
 
     let res = gw
@@ -787,14 +866,14 @@ async fn metagraph_reports_all_8_branches_and_303_operations() {
         .map(|b| b["operationCount"].as_u64().expect("operationCount"))
         .sum();
     assert_eq!(
-        total_ops, 303,
-        "sum of branch operationCounts must equal 303 (status={:?})",
+        total_ops, 311,
+        "sum of branch operationCounts must equal 311 (status={:?})",
         gw.status_summary()
     );
     let summary = gw.status_summary();
     assert_eq!(summary.operation_count as u64, total_ops);
-    assert_eq!(summary.read_only_count, 158, "read_only_count={summary:?}");
-    assert_eq!(summary.mutating_count, 145, "mutating_count={summary:?}");
+    assert_eq!(summary.read_only_count, 161, "read_only_count={summary:?}");
+    assert_eq!(summary.mutating_count, 150, "mutating_count={summary:?}");
 }
 
 #[tokio::test]
@@ -1011,11 +1090,11 @@ async fn local_ipc_uds_roundtrip_and_teardown() {
     let data = resp.data.expect("UDS data payload");
     assert_eq!(data["gapStatus"]["ok"], true);
     assert_eq!(
-        data["gapStatus"]["data"]["protocolVersion"], "1.4.0",
+        data["gapStatus"]["data"]["protocolVersion"], "1.5.0",
         "unexpected UDS gapStatus: {data}"
     );
 
-    // 2. Verify GAPB v1 binary Protobuf framing + pipelined requests (`GAP v1.4.0`)
+    // 2. Verify GAPB v1 binary Protobuf framing + pipelined requests (`GAP v1.5.0`)
     // on a dedicated persistent GAPB connection (protocol is auto-detected per connection
     // on the initial 4-byte `b"GAPB"` header).
     drop(client);
@@ -1139,7 +1218,7 @@ async fn snapshot_cache_warm_hit_and_tamper_fail_closed() {
         "tampered SnapshotCache must fail-closed and trigger cold rebuild"
     );
     assert_eq!(summary3.branch_count, 8);
-    assert_eq!(summary3.operation_count, 303);
+    assert_eq!(summary3.operation_count, 311);
 }
 
 #[tokio::test]
@@ -1248,7 +1327,7 @@ async fn lan_qr_pairing_lifecycle_t2_promote_t1_and_revoke() {
     let promoted = gw_b.lan_promote_peer(&peer_id).expect("promote peer to T1");
     assert_eq!(promoted["trustTier"], "T1", "{promoted}");
 
-    // Verify GraphQL `system` branch v1.4.0 ops work end-to-end.
+    // Verify GraphQL `system` branch v1.4.1 ops work end-to-end.
     for (op, q) in [
         ("gapTransportStatus", "query { gapTransportStatus { ok data } }"),
         ("gapLanIdentity", "query { gapLanIdentity { ok data } }"),
@@ -1956,12 +2035,12 @@ async fn declarative_extensions_and_interactive_labs_over_graphql() {
     assert_eq!(st_run, StatusCode::OK);
     let run_res = &body_run["data"]["extensionRunAction"]["data"];
     assert_eq!(run_res["ok"], true, "extensionRunAction failed: {body_run}");
-    assert_eq!(run_res["data"]["protocolVersion"], "1.4.0");
+    assert_eq!(run_res["data"]["protocolVersion"], "1.5.0");
     assert_eq!(
         run_res["data"]["operationCount"]
             .as_u64()
             .or_else(|| run_res["data"]["operationCount"].as_f64().map(|f| f as u64)),
-        Some(303)
+        Some(311)
     );
     assert!(
         run_res["receiptId"].as_str().is_some_and(|s| !s.is_empty()),
@@ -2022,4 +2101,327 @@ async fn declarative_extensions_and_interactive_labs_over_graphql() {
         Some(0),
         "expected labReset to clear completedSteps: {body_rst}"
     );
+}
+
+#[tokio::test]
+async fn v15_cua_hot_mount_kill_switch_and_router_v2_validation() {
+    let dir = TestDir::new("v15-cua-router");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    // 1. Default CUA state is fail-closed with cache exclusion enabled.
+    let initial = gw.cua_status();
+    assert!(!initial.browser.enabled);
+    assert!(!initial.computer.enabled);
+    assert!(initial.response_cache_excludes_cua);
+    assert!(initial.execution_tier_priority);
+
+    let q_cua = gw
+        .execute_local(GapExecuteRequest {
+            query: "query { gapCuaStatus { ok data } }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(q_cua.errors.is_empty(), "gapCuaStatus errors: {:?}", q_cua.errors);
+    assert_eq!(q_cua.data.unwrap()["gapCuaStatus"]["data"]["browser"]["enabled"], false);
+
+    // 2. Reject forbidden browser URL schemes (CUA-003).
+    for bad in ["file:///etc/passwd", "javascript:alert(1)", "ws://user:pass@127.0.0.1:9222/dev"] {
+        let err = gw
+            .configure_browser_cua(colima_ui_lib::gap::ConfigureBrowserCuaInput {
+                enabled: true,
+                cdp_endpoint: Some(bad.to_owned()),
+                ..Default::default()
+            })
+            .await
+            .expect_err("forbidden or credentialed CDP endpoint must fail closed");
+        assert!(!err.is_empty());
+    }
+
+    // 3. Hot-mount browser CUA branch at TrustTier T2, verify discoverability, then trip KillSwitch.
+    let mounted_b = gw
+        .configure_browser_cua(colima_ui_lib::gap::ConfigureBrowserCuaInput {
+            enabled: true,
+            cdp_endpoint: Some("ws://127.0.0.1:9222/devtools/browser/test".to_owned()),
+            allowed_hosts: vec!["example.com".to_owned()],
+            webmcp_enabled: true,
+            ..Default::default()
+        })
+        .await
+        .expect("hot-mount browser CUA");
+    assert!(mounted_b.browser.enabled);
+    assert_eq!(mounted_b.browser.trust_tier, "T2");
+    assert!(!mounted_b.browser.kill_switch_tripped);
+
+    let meta = gw
+        .execute_local(GapExecuteRequest {
+            query: "{ __metaGraph { branches { id trust } } }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(meta.errors.is_empty(), "meta errors: {:?}", meta.errors);
+    let branches = meta.data.unwrap()["__metaGraph"]["branches"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        branches.iter().any(|b| b["id"] == "browser" && b["trust"] == "T2"),
+        "expected browser T2 branch in __metaGraph: {branches:?}"
+    );
+
+    let killed_b = gw
+        .trigger_cua_kill_switch("browser", true)
+        .await
+        .expect("trigger browser kill switch");
+    assert!(!killed_b.browser.enabled);
+    assert!(killed_b.browser.kill_switch_tripped);
+
+    // 4. Reject empty or unconditionally denied computer apps (CUA-008), then hot-mount Sandboxed.
+    assert!(gw
+        .configure_computer_cua(colima_ui_lib::gap::ConfigureComputerCuaInput {
+            enabled: true,
+            allowed_apps: vec![],
+            ..Default::default()
+        })
+        .await
+        .is_err());
+    for denied in ["1Password", "Terminal", "zsh"] {
+        assert!(
+            gw.configure_computer_cua(colima_ui_lib::gap::ConfigureComputerCuaInput {
+                enabled: true,
+                allowed_apps: vec![denied.to_owned()],
+                ..Default::default()
+            })
+            .await
+            .is_err(),
+            "denied app `{denied}` must be rejected"
+        );
+    }
+
+    let mounted_c = gw
+        .configure_computer_cua(colima_ui_lib::gap::ConfigureComputerCuaInput {
+            enabled: true,
+            allowed_apps: vec!["Notes".to_owned()],
+            isolation: Some("sandboxed".to_owned()),
+            driver: Some("sandboxed".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .expect("hot-mount computer CUA");
+    assert!(mounted_c.computer.enabled);
+    assert_eq!(mounted_c.computer.trust_tier, "T2");
+    assert_eq!(mounted_c.computer.isolation, "sandboxed");
+
+    let unreg_err = gw.unregister_dynamic_branch("system").await;
+    assert!(unreg_err.is_err(), "core branches must never be unregistered");
+
+    let killed_all = gw
+        .trigger_cua_kill_switch("all", true)
+        .await
+        .expect("trigger kill switch all");
+    assert!(!killed_all.computer.enabled);
+    assert!(killed_all.computer.kill_switch_tripped);
+
+    // 5. System-1 Router v2 enforces env var names only (INV-15).
+    assert!(
+        gw.set_router_config(colima_ui_lib::gap::GapRouterSettings {
+            provider: "gemini_decisions".to_owned(),
+            api_key_env: Some("sk-raw-secret-key".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .is_err()
+    );
+    let saved_r = gw
+        .set_router_config(colima_ui_lib::gap::GapRouterSettings {
+            provider: "laya_serve".to_owned(),
+            endpoint: Some("https://laya.example.com".to_owned()),
+            model: Some("vega".to_owned()),
+            api_key_env: Some("LAYA_API_KEY".to_owned()),
+            pqc_tls_mode: "hybrid_strict".to_owned(),
+            timeout_ms: 600,
+            min_confidence: Some(0.75),
+            max_len: Some(8192),
+        })
+        .await
+        .expect("valid router config");
+    assert_eq!(saved_r.provider, "laya_serve");
+    assert_eq!(saved_r.api_key_env.as_deref(), Some("LAYA_API_KEY"));
+    assert_eq!(saved_r.pqc_tls_mode, "hybrid_strict");
+
+    let q_r = gw
+        .execute_local(GapExecuteRequest {
+            query: "query { gapRouterConfig { ok data } }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(q_r.errors.is_empty(), "gapRouterConfig errors: {:?}", q_r.errors);
+    assert_eq!(q_r.data.unwrap()["gapRouterConfig"]["data"]["provider"], "laya_serve");
+
+    // Verify checkReleaseUpdate operation is registered in the supergraph schema.
+    let search_upd = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"{ __search(query: "checkReleaseUpdate", first: 5) { hits { name } } }"#.to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(search_upd.errors.is_empty(), "__search checkReleaseUpdate errors: {:?}", search_upd.errors);
+    let hits = search_upd.data.unwrap()["__search"]["hits"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        hits.iter().any(|h| h["name"].as_str().is_some_and(|n| n.contains("checkReleaseUpdate"))),
+        "checkReleaseUpdate missing from __search hits: {hits:?}"
+    );
+}
+
+#[tokio::test]
+async fn system1_hot_swap_to_native_laya_candle_evaluates_zero_output_tokens() {
+    let dir = TestDir::new("s1-hot-swap-laya");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    let swap_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation {
+                gapSetRouterConfig(input: { provider: "laya_candle", timeoutMs: 2000 }) {
+                    ok
+                    data
+                }
+            }"#
+            .to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(swap_res.errors.is_empty(), "gapSetRouterConfig errors: {:?}", swap_res.errors);
+    let swap_data = &swap_res.data.expect("swap data")["gapSetRouterConfig"]["data"];
+    assert_eq!(swap_data["restartRequired"], false);
+    assert_eq!(swap_data["appliedLive"], true);
+    assert_eq!(swap_data["router"]["provider"], "laya_candle");
+    assert_eq!(swap_data["router"]["usingNativeS1"], true);
+
+    let decide_res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"{
+                gap {
+                    decide(input: {
+                        state: { exitCode: 137, oomKilled: true, healthy: false }
+                        questions: [
+                            {
+                                key: "safe_to_heal"
+                                kind: NOUL
+                                instructions: "Is it safe to restart this container?"
+                                criteria: [
+                                    { key: "true", description: "Safe recoverable restart" }
+                                    { key: "false", description: "Risky or data corruption" }
+                                ]
+                            }
+                            {
+                                key: "root_cause"
+                                kind: CHOICE
+                                instructions: "Classify failure cause"
+                                criteria: [
+                                    { key: "oom_killed", description: "Out of memory or exit 137" }
+                                    { key: "port_conflict", description: "Port already in use" }
+                                ]
+                            }
+                            {
+                                key: "severity"
+                                kind: SCORE
+                                instructions: "Score severity"
+                                criteria: [
+                                    { key: "low", description: "Low impact" }
+                                    { key: "high", description: "High impact" }
+                                ]
+                            }
+                        ]
+                    }) {
+                        status
+                        model
+                        router
+                        inputTokens
+                        outputTokens
+                        answers {
+                            key
+                            kind
+                            choice
+                            score
+                            noul
+                            yes
+                            confidence
+                            probabilities { key probability }
+                        }
+                    }
+                }
+            }"#
+            .to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(decide_res.errors.is_empty(), "native laya_candle decide errors: {:?}", decide_res.errors);
+    let d = &decide_res.data.expect("decide data")["gap"]["decide"];
+    assert_eq!(d["status"], "COMPLETED");
+    assert_eq!(d["outputTokens"], 0);
+    assert_eq!(d["answers"].as_array().map(Vec::len), Some(3));
+    for ans in d["answers"].as_array().unwrap() {
+        assert!(!ans["probabilities"].as_array().unwrap().is_empty());
+    }
+
+    // Restore back to local live without restart.
+    let restore = gw
+        .set_router_config(colima_ui_lib::gap::GapRouterSettings::default())
+        .await
+        .expect("restore local");
+    assert_eq!(restore.provider, "local");
+    assert!(!restore.using_native_s1);
+}
+
+#[test]
+fn cli_parses_v15_gap_cua_and_router_subcommands() {
+    use clap::Parser;
+    let parsed_cua = colima_ui_lib::cli_engine::args::Cli::try_parse_from([
+        "cui",
+        "gap",
+        "cua",
+        "browser",
+        "--enabled",
+        "--cdp-endpoint",
+        "ws://127.0.0.1:9222/devtools/browser",
+        "--allowed-host",
+        "example.com",
+    ]);
+    assert!(parsed_cua.is_ok(), "failed to parse cui gap cua browser: {:?}", parsed_cua.err());
+
+    let parsed_kill = colima_ui_lib::cli_engine::args::Cli::try_parse_from([
+        "cui", "gap", "cua", "kill", "all",
+    ]);
+    assert!(parsed_kill.is_ok(), "failed to parse cui gap cua kill: {:?}", parsed_kill.err());
+
+    let parsed_router = colima_ui_lib::cli_engine::args::Cli::try_parse_from([
+        "cui",
+        "gap",
+        "router",
+        "set",
+        "--provider",
+        "gemini_decisions",
+        "--api-key-env",
+        "GEMINI_API_KEY",
+    ]);
+    assert!(parsed_router.is_ok(), "failed to parse cui gap router set: {:?}", parsed_router.err());
+
+    let parsed_decide = colima_ui_lib::cli_engine::args::Cli::try_parse_from([
+        "cui",
+        "gap",
+        "decide",
+        "--kind",
+        "choice",
+        "--instructions",
+        "Classify exit",
+        "--state",
+        "{\"exitCode\":137}",
+        "-c",
+        "oom_killed=Out of memory",
+        "-c",
+        "port_conflict=Address in use",
+    ]);
+    assert!(parsed_decide.is_ok(), "failed to parse cui gap decide: {:?}", parsed_decide.err());
 }
