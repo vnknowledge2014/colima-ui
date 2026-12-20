@@ -2,6 +2,14 @@ name: Release
 
 # Cuts a SemVer GitHub Release from explicit version tags (`v*`, `v*-rc.*`, `v*-beta.*`)
 # or manual `workflow_dispatch` (normal pushes to `main` only run CI and never auto-spam releases).
+#
+# Supply-chain security model (least privilege):
+# - `build` runs upstream build code (npm/Cargo/build scripts) with ZERO signing secrets.
+# - `package-macos` has NO checkout and NEVER executes project code; it only signs/notarizes
+#   (when Apple Developer ID secrets are configured) or ad-hoc signs, then builds the DMG.
+# - `publish` has NO signing secrets; it generates free GitHub build-provenance attestations
+#   (`actions/attest-build-provenance@v4`), uploads all release assets, verifies completeness,
+#   and publishes the release.
 on:
   push:
     tags:
@@ -19,7 +27,7 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-pipeline
@@ -32,12 +40,15 @@ jobs:
   prepare:
     name: Prepare Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       should_release: ${{ steps.plan.outputs.should_release }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
       channel: ${{ steps.plan.outputs.channel }}
+      target_sha: ${{ steps.plan.outputs.target_sha }}
       release_id: ${{ steps.draft.outputs.release_id }}
     steps:
       - uses: actions/checkout@v7
@@ -287,16 +298,17 @@ jobs:
               "| **Linux x86_64** | `cui-x86_64-unknown-linux-gnu.tar.gz` | `colimaui-x86_64-unknown-linux-gnu.tar.gz` |",
               "",
               "### 🍎 macOS Gatekeeper",
-              "Pre-built DMGs are unsigned unless Apple Developer secrets are configured in the repository. If macOS reports *\"ColimaUI.app is damaged and can\x27t be opened\"*, either:",
-              "- Go to **System Settings → Privacy & Security** and click **Open Anyway**.",
-              "- Run `xattr -cr /Applications/ColimaUI.app` after dragging the app to Applications.",
+              "- **Apple Silicon (community-signed & Apple-notarized Homebrew cask):** `brew install --cask georgeharker/colima-ui/colima-ui` — builds unmodified SHA-pinned upstream release tags via a split no-secrets build/sign workflow; verify provenance with `gh attestation verify ColimaUI_" + version + "_aarch64.dmg -R georgeharker/homebrew-colima-ui`.",
+              "- **Verify direct upstream artifacts (all platforms):** every DMG, DEB, AppImage, and CLI tarball carries a GitHub build-provenance attestation verifiable via `gh attestation verify <file> -R " + repo + "`.",
+              "- **Direct unsigned DMGs:** if macOS reports *\"ColimaUI.app is damaged and can\x27t be opened\"*, open **System Settings → Privacy & Security** and click **Open Anyway**, or run `xattr -cr /Applications/ColimaUI.app` after dragging the app to Applications.",
               "",
-              "### 🔌 Native GraphProtocol v1.3.0 Supergraph Gateway, MCP & Dual-Mode A2A",
-              "- **8 In-Process NGC Branches (303 operations)**: \`system\`, \`colima\`, \`docker\`, \`k8s\`, \`security\`, \`net\`, \`kb\`, and \`sandbox\` served via \`EmbeddedGatewayBuilder\` + \`Query.__metaGraph\`, \`Query.__search\`, \`Query.gap.explain\`, \`Query.gap.decide\` (System-1, 0 output tokens), and Ed25519 + ML-DSA-65 W3C VC v2.0 execution receipts.",
-              "- **Interactive Ratatui TUI, Declarative Extensions & Offline Labs**: Launch \`cui tui\` for a live 6-tab terminal cockpit, manage YAML/JSON declarative packs via \`cui ext\` & Settings, and run deterministic step verifications via \`cui labs\` & Help → Interactive Labs.",
-              "- **MCP Server (\`stdio\` + Streamable HTTP \`MCP 2026-07-28\`)**: Exposes 5 static meta-tools (\`<= 1,200\` tokens) via \`cui mcp\` or \`POST /mcp\` for Claude Desktop, Cursor, Antigravity, Zed, Windsurf, and Claude Code.",
-              "- **Protocol Endpoints (\`127.0.0.1:11420..11429\`)**: \`POST /graphql\`, \`GET /graphql/stream\` (SSE subscriptions), \`POST /mcp\`, \`POST /a2a\` (Dual-Mode A2A v1.0), \`GET /.well-known/agent-card.json\`, \`POST /ag-ui\`, \`GET /ag-ui/capabilities\`, and \`GET /.well-known/gap-jwks.json\` — protected by Bearer credentials in \`~/.colima-ui/api_token\` (\`0600\`).",
-              "- **CLI-First (\`< 5ms\`)**: Run \`cui <subcommand> --json\` or \`cui gap query '...' --receipt --json\` with automatic standalone Rust fallback when ColimaUI Desktop is closed.",
+              "### 🔌 Native GraphProtocol v1.5.1 Supergraph Gateway, MCP & Dual-Mode A2A",
+              "- **8 Core In-Process NGC Branches (311 operations) + Hot-Mounted CUA**: `system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, and `sandbox` served via `EmbeddedGatewayBuilder` + opt-in hot-mounted `browser` / `computer` CUA branches with `gap-approval-v2` verification (`CUA-006`).",
+              "- **System-1 Decision Engine (`gap-s1` Router v2) & Receipts**: `Query.__metaGraph`, `Query.__search`, `Query.gap.explain`, hot-swappable `Query.gap.decide` (`local` / `laya_candle` / OpenJev, 0 output tokens, `SEC-041` secret redaction), and Ed25519 + ML-DSA-65 W3C VC v2.0 execution receipts.",
+              "- **Interactive Ratatui TUI, Declarative Extensions & Offline Labs**: Launch `cui tui` for a live 6-tab terminal cockpit, manage YAML/JSON declarative packs via `cui ext` & Settings, and run deterministic step verifications via `cui labs` & Help → Interactive Labs.",
+              "- **MCP Server (`stdio` + Streamable HTTP `MCP 2026-07-28`)**: Exposes 5 static meta-tools (`<= 1,200` tokens) via `cui mcp` or `POST /mcp` for Claude Desktop, Cursor, Antigravity, Zed, Windsurf, and Claude Code.",
+              "- **Protocol Endpoints (`127.0.0.1:11420..11429`)**: `POST /graphql`, `GET /graphql/stream` (SSE subscriptions), `POST /mcp`, `POST /a2a` (Dual-Mode A2A v1.0), `GET /.well-known/agent-card.json`, `POST /ag-ui`, `GET /ag-ui/capabilities`, and `GET /.well-known/gap-jwks.json` — protected by Bearer credentials in `~/.colima-ui/api_token` (`0600`).",
+              "- **CLI-First (`< 5ms`)**: Run `cui <subcommand> --json` or `cui gap query \x27...\x27 --receipt --json` with automatic standalone Rust fallback when ColimaUI Desktop is closed.",
             ];
 
             if (generated) {
@@ -331,11 +343,13 @@ jobs:
           echo "📝 Created Draft Release ID $RELEASE_ID for $TAG"
           echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
 
-  # ===== Build for all platforms =====
+  # ===== Build unsigned artifacts. ZERO secrets in this job. =====
   build:
     name: Build (${{ matrix.name }})
     needs: prepare
     if: needs.prepare.outputs.should_release == 'true'
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -344,22 +358,23 @@ jobs:
             runner: macos-latest
             target: aarch64-apple-darwin
             cli_triple: aarch64-apple-darwin
-            bundles: dmg
+            artifact_name: unsigned-macos-aarch64
           - name: macOS x86_64 (Intel)
             runner: macos-latest
             target: x86_64-apple-darwin
             cli_triple: x86_64-apple-darwin
-            bundles: dmg
+            artifact_name: unsigned-macos-x64
           - name: Linux x86_64
             runner: ubuntu-latest
             target: ""
             cli_triple: x86_64-unknown-linux-gnu
-            bundles: deb,appimage
+            artifact_name: release-linux-x86_64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -381,51 +396,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      - name: Configure optional signing credentials
-        id: signing
-        env:
-          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          CERT: ${{ secrets.APPLE_CERTIFICATE }}
-          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          SIGNING_ID: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_USER: ${{ secrets.APPLE_ID }}
-          APPLE_PASS: ${{ secrets.APPLE_PASSWORD }}
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          if [[ -n "${SIGNING_KEY}" ]]; then
-            echo "has_signing_key=true" >> "$GITHUB_OUTPUT"
-            {
-              echo "TAURI_SIGNING_PRIVATE_KEY<<__EOF_TAURI_SIGNING_KEY__"
-              echo "${SIGNING_KEY}"
-              echo "__EOF_TAURI_SIGNING_KEY__"
-            } >> "$GITHUB_ENV"
-            if [[ -n "${SIGNING_KEY_PASSWORD}" ]]; then
-              echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=${SIGNING_KEY_PASSWORD}" >> "$GITHUB_ENV"
-            fi
-            echo "🔐 TAURI_SIGNING_PRIVATE_KEY detected — signed updater artifacts enabled"
-          else
-            echo "has_signing_key=false" >> "$GITHUB_OUTPUT"
-            echo "ℹ️ TAURI_SIGNING_PRIVATE_KEY not configured — disabling createUpdaterArtifacts for unsigned installer build"
-          fi
-
-          if [[ -n "${CERT}" ]]; then
-            {
-              echo "APPLE_CERTIFICATE<<__EOF_APPLE_CERT__"
-              echo "${CERT}"
-              echo "__EOF_APPLE_CERT__"
-            } >> "$GITHUB_ENV"
-            [[ -n "${CERT_PASSWORD}" ]] && echo "APPLE_CERTIFICATE_PASSWORD=${CERT_PASSWORD}" >> "$GITHUB_ENV"
-            [[ -n "${SIGNING_ID}" ]] && echo "APPLE_SIGNING_IDENTITY=${SIGNING_ID}" >> "$GITHUB_ENV"
-            [[ -n "${APPLE_USER}" ]] && echo "APPLE_ID=${APPLE_USER}" >> "$GITHUB_ENV"
-            [[ -n "${APPLE_PASS}" ]] && echo "APPLE_PASSWORD=${APPLE_PASS}" >> "$GITHUB_ENV"
-            [[ -n "${TEAM_ID}" ]] && echo "APPLE_TEAM_ID=${TEAM_ID}" >> "$GITHUB_ENV"
-          elif [[ "${RUNNER_OS}" == "macOS" ]]; then
-            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
-            echo "ℹ️ APPLE_CERTIFICATE not configured — using ad-hoc signature (-) for macOS bundle"
-          fi
-
-      - name: Sync version to package.json
+      - name: Stamp version in package.json
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -436,7 +407,7 @@ jobs:
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
           '
 
-      - name: Sync version to Cargo.toml
+      - name: Stamp version in Cargo.toml
         working-directory: src-tauri
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -444,20 +415,17 @@ jobs:
           sed -i.bak "s/^version = \".*\"/version = \"${VERSION}\"/" Cargo.toml
           rm -f Cargo.toml.bak
 
-      - name: Sync version and updater flag in tauri.conf.json
+      - name: Stamp version and disable unsigned updater artifacts in tauri.conf.json
         working-directory: src-tauri
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          HAS_SIGNING_KEY: ${{ steps.signing.outputs.has_signing_key }}
         run: |
           node -e '
             const fs = require("node:fs");
             const conf = JSON.parse(fs.readFileSync("tauri.conf.json", "utf8"));
             conf.version = process.env.VERSION;
-            if (process.env.HAS_SIGNING_KEY !== "true") {
-              conf.bundle = conf.bundle || {};
-              conf.bundle.createUpdaterArtifacts = false;
-            }
+            conf.bundle = conf.bundle || {};
+            conf.bundle.createUpdaterArtifacts = false;
             fs.writeFileSync("tauri.conf.json", JSON.stringify(conf, null, 2) + "\n");
           '
 
@@ -480,66 +448,346 @@ jobs:
           cp "${BIN_DIR}/cui" resources/bin/cui
           chmod +x resources/bin/cui
 
-      - name: Build Tauri app & upload release assets
-        uses: tauri-apps/tauri-action@v1
+      - name: Build & stage unsigned macOS app and CLI binaries
+        if: runner.os == 'macOS'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          releaseId: ${{ needs.prepare.outputs.release_id }}
-          uploadUpdaterJson: ${{ steps.signing.outputs.has_signing_key == 'true' }}
-          uploadUpdaterSignatures: ${{ steps.signing.outputs.has_signing_key == 'true' }}
-          retryAttempts: 2
-          args: ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --bundles ${{ matrix.bundles }}
-
-      - name: Package & upload standalone CLI binaries (cui & colimaui)
-        working-directory: src-tauri
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          npx tauri build --target "$TARGET" --bundles app --no-sign
+          APP="src-tauri/target/${TARGET}/release/bundle/macos/ColimaUI.app"
+          PLIST_VERSION=$(defaults read "$PWD/$APP/Contents/Info.plist" CFBundleShortVersionString)
+          if [[ "$PLIST_VERSION" != "$VERSION" ]]; then
+            echo "::error::Info.plist version '${PLIST_VERSION}' != expected '${VERSION}'"
+            exit 1
+          fi
+          if [[ "$TARGET" == "aarch64-apple-darwin" ]]; then
+            CLI_VERSION=$("$APP/Contents/MacOS/cui" --version)
+            if [[ "$CLI_VERSION" != "cui ${VERSION}" ]]; then
+              echo "::error::cui version '${CLI_VERSION}' != expected 'cui ${VERSION}'"
+              exit 1
+            fi
+          else
+            FILE_INFO=$(file -b "$APP/Contents/MacOS/cui")
+            echo "x86_64 cui binary: ${FILE_INFO}"
+            [[ "$FILE_INFO" == *"Mach-O 64-bit executable x86_64"* ]] || {
+              echo "::error::Unexpected binary architecture for ${TARGET}: ${FILE_INFO}"
+              exit 1
+            }
+          fi
+          ls -la "$APP/Contents/MacOS"
+
+          mkdir -p "$RUNNER_TEMP/stage" "$RUNNER_TEMP/cli-stage"
+          tar -C "$(dirname "$APP")" -czf "$RUNNER_TEMP/stage/ColimaUI.app.tar.gz" ColimaUI.app
+
+          BIN_DIR="src-tauri/target/${TARGET}/release"
+          cp "${BIN_DIR}/cui" "$RUNNER_TEMP/cli-stage/cui"
+          cp "${BIN_DIR}/colimaui" "$RUNNER_TEMP/cli-stage/colimaui"
+          chmod +x "$RUNNER_TEMP/cli-stage/cui" "$RUNNER_TEMP/cli-stage/colimaui"
+          tar -C "$RUNNER_TEMP/cli-stage" -czf "$RUNNER_TEMP/stage/cli-bins.tar.gz" cui colimaui
+
+      - name: Build & stage Linux packages and CLI archives
+        if: runner.os == 'Linux'
+        env:
           CLI_TRIPLE: ${{ matrix.cli_triple }}
         run: |
           set -euo pipefail
-          if [[ -n "$TARGET" ]]; then
-            BIN_DIR="target/${TARGET}/release"
-          else
-            BIN_DIR="target/release"
+          shopt -s nullglob
+          npx tauri build --bundles deb,appimage
+
+          mkdir -p "$RUNNER_TEMP/stage" "$RUNNER_TEMP/cli-stage"
+          DEBS=(src-tauri/target/release/bundle/deb/*.deb)
+          APPIMAGES=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          if [[ "${#DEBS[@]}" -eq 0 ]]; then
+            echo "::error::No .deb package generated"
+            exit 1
           fi
-
-          STAGE_DIR=$(mktemp -d)
-          cp "${BIN_DIR}/cui" "${STAGE_DIR}/cui"
-          cp "${BIN_DIR}/colimaui" "${STAGE_DIR}/colimaui"
-          chmod +x "${STAGE_DIR}/cui" "${STAGE_DIR}/colimaui"
-
-          CUI_ARCHIVE="${STAGE_DIR}/cui-${CLI_TRIPLE}.tar.gz"
-          COLIMAUI_ARCHIVE="${STAGE_DIR}/colimaui-${CLI_TRIPLE}.tar.gz"
-          tar -C "${STAGE_DIR}" -czf "${CUI_ARCHIVE}" cui
-          tar -C "${STAGE_DIR}" -czf "${COLIMAUI_ARCHIVE}" colimaui
-
-          for archive in "${CUI_ARCHIVE}" "${COLIMAUI_ARCHIVE}"; do
-            ASSET_NAME=$(basename "${archive}")
-            EXISTING_ASSET_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" \
-              --jq "[.[] | select(.name == \"${ASSET_NAME}\")][0].id // empty")
-            if [[ "$EXISTING_ASSET_ID" =~ ^[0-9]+$ ]]; then
-              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${EXISTING_ASSET_ID}" || true
-            fi
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "Content-Type: application/gzip" \
-              --data-binary @"${archive}" \
-              "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${ASSET_NAME}" >/dev/null
-            echo "📦 Uploaded ${ASSET_NAME}"
+          if [[ "${#APPIMAGES[@]}" -eq 0 ]]; then
+            echo "::error::No .AppImage package generated"
+            exit 1
+          fi
+          for f in "${DEBS[@]}" "${APPIMAGES[@]}"; do
+            [[ -s "$f" ]] || { echo "::error::Empty Linux bundle: $f"; exit 1; }
+            cp "$f" "$RUNNER_TEMP/stage/"
           done
 
-  # ===== Verify all platform assets & publish Draft Release =====
-  publish:
-    name: Publish Release
+          cp src-tauri/target/release/cui "$RUNNER_TEMP/cli-stage/cui"
+          cp src-tauri/target/release/colimaui "$RUNNER_TEMP/cli-stage/colimaui"
+          chmod +x "$RUNNER_TEMP/cli-stage/cui" "$RUNNER_TEMP/cli-stage/colimaui"
+          tar -C "$RUNNER_TEMP/cli-stage" -czf "$RUNNER_TEMP/stage/cui-${CLI_TRIPLE}.tar.gz" cui
+          tar -C "$RUNNER_TEMP/cli-stage" -czf "$RUNNER_TEMP/stage/colimaui-${CLI_TRIPLE}.tar.gz" colimaui
+          ls -la "$RUNNER_TEMP/stage"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ runner.temp }}/stage/*
+          retention-days: 3
+          if-no-files-found: error
+
+  # ===== Isolated macOS signing, notarization & DMG packaging. NO checkout; NEVER runs project code. =====
+  package-macos:
+    name: Package (${{ matrix.name }})
     needs: [prepare, build]
     if: needs.prepare.outputs.should_release == 'true'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS ARM64 (Apple Silicon)
+            cli_triple: aarch64-apple-darwin
+            dmg_arch: aarch64
+            in_artifact: unsigned-macos-aarch64
+            out_artifact: release-macos-aarch64
+          - name: macOS x86_64 (Intel)
+            cli_triple: x86_64-apple-darwin
+            dmg_arch: x64
+            in_artifact: unsigned-macos-x64
+            out_artifact: release-macos-x64
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CLI_TRIPLE: ${{ matrix.cli_triple }}
+      DMG_ARCH: ${{ matrix.dmg_arch }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.in_artifact }}
+          path: ${{ runner.temp }}/in
+
+      - name: Unpack app bundle and CLI binaries
+        run: |
+          set -euo pipefail
+          mkdir -p work work/cli-bins out
+          tar -C work -xzf "$RUNNER_TEMP/in/ColimaUI.app.tar.gz"
+          tar -C work/cli-bins -xzf "$RUNNER_TEMP/in/cli-bins.tar.gz"
+          chmod +x work/cli-bins/cui work/cli-bins/colimaui
+
+      - name: Detect Apple signing & notarization credentials
+        id: mode
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${APPLE_CERTIFICATE:-}" && -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "🔐 Apple Developer ID certificate detected — enabling Developer ID signing"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "ℹ️ Apple Developer ID secrets not configured — using inside-out ad-hoc signing"
+          fi
+
+          if [[ -n "${APPLE_API_KEY_P8:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER:-}" ]]; then
+            echo "notary_mode=api_key" >> "$GITHUB_OUTPUT"
+          elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+            echo "notary_mode=apple_id" >> "$GITHUB_OUTPUT"
+          else
+            echo "notary_mode=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Import signing certificate into ephemeral keychain
+        if: steps.mode.outputs.signed == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          kc_pass=$(openssl rand -hex 24)
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" \
+            -P "${APPLE_CERTIFICATE_PASSWORD:-}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kc_pass" "$keychain" >/dev/null
+          existing=()
+          while IFS= read -r k; do existing+=("$k"); done \
+            < <(security list-keychains -d user | sed -E 's/^ *"(.*)"$/\1/')
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security find-identity -v -p codesigning "$keychain" | grep -F "$APPLE_SIGNING_IDENTITY"
+
+      - name: Write notarization API key
+        if: steps.mode.outputs.signed == 'true' && steps.mode.outputs.notary_mode == 'api_key'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+
+      - name: Sign app bundle and standalone CLI binaries (Developer ID inside-out)
+        if: steps.mode.outputs.signed == 'true'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          app=work/ColimaUI.app
+          main=$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleExecutable)
+          while IFS= read -r -d '' f; do
+            [[ "$f" == "$app/Contents/MacOS/$main" ]] && continue
+            if file -b "$f" | grep -q 'Mach-O'; then
+              echo "signing $f"
+              codesign --force --timestamp --options runtime --sign "$APPLE_SIGNING_IDENTITY" "$f"
+            fi
+          done < <(find "$app/Contents" -type f -print0)
+          codesign --force --timestamp --options runtime --sign "$APPLE_SIGNING_IDENTITY" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+
+          for bin in work/cli-bins/cui work/cli-bins/colimaui; do
+            codesign --force --timestamp --options runtime --sign "$APPLE_SIGNING_IDENTITY" "$bin"
+            codesign --verify --strict --verbose=2 "$bin"
+          done
+
+          if [[ -n "${APPLE_TEAM_ID:-}" ]]; then
+            for f in "$app"/Contents/MacOS/*; do
+              info=$(codesign -dv "$f" 2>&1)
+              grep -E 'TeamIdentifier|flags' <<< "$info"
+              [[ "$info" == *"TeamIdentifier=${APPLE_TEAM_ID}"* ]] \
+                || { echo "::error::$f is not signed by team ${APPLE_TEAM_ID}"; exit 1; }
+            done
+          fi
+
+      - name: Notarize and staple app bundle
+        if: steps.mode.outputs.signed == 'true' && steps.mode.outputs.notary_mode != 'none'
+        env:
+          NOTARY_MODE: ${{ steps.mode.outputs.notary_mode }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          ditto -c -k --keepParent work/ColimaUI.app "$RUNNER_TEMP/ColimaUI.zip"
+          if [[ "$NOTARY_MODE" == "api_key" ]]; then
+            auth_args=(--key "$RUNNER_TEMP/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
+          else
+            auth_args=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+          fi
+          out=$(xcrun notarytool submit "$RUNNER_TEMP/ColimaUI.zip" "${auth_args[@]}" --wait --timeout 45m --output-format json)
+          echo "$out"
+          id=$(echo "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          status=$(echo "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+          if [[ "$status" != "Accepted" ]]; then
+            xcrun notarytool log "$id" "${auth_args[@]}"
+            exit 1
+          fi
+          xcrun stapler staple work/ColimaUI.app
+          spctl -a -vv -t exec work/ColimaUI.app
+
+      - name: Ad-hoc sign app bundle (inside-out)
+        if: steps.mode.outputs.signed != 'true'
+        run: |
+          set -euo pipefail
+          app=work/ColimaUI.app
+          main=$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleExecutable)
+          while IFS= read -r -d '' f; do
+            [[ "$f" == "$app/Contents/MacOS/$main" ]] && continue
+            if file -b "$f" | grep -q 'Mach-O'; then
+              echo "ad-hoc signing $f"
+              codesign --force --sign - "$f"
+            fi
+          done < <(find "$app/Contents" -type f -print0)
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+
+      - name: Build DMG and package standalone CLI archives
+        env:
+          SIGNED: ${{ steps.mode.outputs.signed }}
+          NOTARY_MODE: ${{ steps.mode.outputs.notary_mode }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          dmg="out/ColimaUI_${VERSION}_${DMG_ARCH}.dmg"
+          mkdir -p dmgroot out
+          ditto work/ColimaUI.app dmgroot/ColimaUI.app
+          ln -s /Applications dmgroot/Applications
+          hdiutil create -volname "ColimaUI" -srcfolder dmgroot -fs HFS+ -format UDZO -ov "$dmg"
+
+          if [[ "$SIGNED" == "true" ]]; then
+            codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+            if [[ "$NOTARY_MODE" != "none" ]]; then
+              if [[ "$NOTARY_MODE" == "api_key" ]]; then
+                auth_args=(--key "$RUNNER_TEMP/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
+              else
+                auth_args=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+              fi
+              out=$(xcrun notarytool submit "$dmg" "${auth_args[@]}" --wait --timeout 45m --output-format json)
+              echo "$out"
+              id=$(echo "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+              status=$(echo "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+              if [[ "$status" != "Accepted" ]]; then
+                xcrun notarytool log "$id" "${auth_args[@]}"
+                exit 1
+              fi
+              xcrun stapler staple "$dmg"
+              xcrun stapler validate "$dmg"
+              spctl -a -vv -t open --context context:primary-signature "$dmg"
+            fi
+          fi
+
+          tar -C work/cli-bins -czf "out/cui-${CLI_TRIPLE}.tar.gz" cui
+          tar -C work/cli-bins -czf "out/colimaui-${CLI_TRIPLE}.tar.gz" colimaui
+          ls -la out
+
+      - name: Remove ephemeral signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/cert.p12"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.out_artifact }}
+          path: out/*
+          retention-days: 3
+          if-no-files-found: error
+
+  # ===== Attest build provenance, upload assets, verify completeness & publish Draft Release =====
+  publish:
+    name: Publish Release
+    needs: [prepare, build, package-macos]
+    if: needs.prepare.outputs.should_release == 'true'
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     steps:
-      - name: Verify release assets and publish
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: out
+          merge-multiple: true
+
+      - name: List finalized release artifacts
+        run: ls -la out
+
+      - name: Generate GitHub build-provenance attestations
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: 'out/*'
+
+      - name: Upload assets, verify completeness, and publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
@@ -548,6 +796,30 @@ jobs:
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: |
           set -euo pipefail
+          EXISTING_ASSETS_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets")
+          for asset_path in out/*; do
+            [[ -f "$asset_path" ]] || continue
+            ASSET_NAME=$(basename "$asset_path")
+            case "$ASSET_NAME" in
+              *.tar.gz|*.tgz) CONTENT_TYPE="application/gzip" ;;
+              *.dmg) CONTENT_TYPE="application/x-apple-diskimage" ;;
+              *.deb) CONTENT_TYPE="application/vnd.debian.binary-package" ;;
+              *) CONTENT_TYPE="application/octet-stream" ;;
+            esac
+            EXISTING_ASSET_ID=$(jq -r --arg name "$ASSET_NAME" \
+              '[.[] | select(.name == $name)][0].id // empty' <<< "$EXISTING_ASSETS_JSON")
+            if [[ "$EXISTING_ASSET_ID" =~ ^[0-9]+$ ]]; then
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${EXISTING_ASSET_ID}" || true
+            fi
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: ${CONTENT_TYPE}" \
+              --data-binary @"${asset_path}" \
+              "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${ASSET_NAME}" >/dev/null
+            echo "📦 Uploaded ${ASSET_NAME} (${CONTENT_TYPE})"
+          done
+
           echo "🔍 Verifying uploaded assets on release ${RELEASE_ID} (${TAG}, ${CHANNEL})..."
 
           ASSETS=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.assets[].name')

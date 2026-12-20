@@ -44,7 +44,10 @@ brew install --cask georgeharker/colima-ui/colima-ui
 - Builds unmodified upstream release tags pinned by commit SHA using a split no-secrets build + isolated sign/notarize workflow, with GitHub build-provenance attestations verifiable via `gh attestation verify ColimaUI_<version>_aarch64.dmg -R georgeharker/homebrew-colima-ui`.
 - Apple Silicon (`arm64`) only; updates are managed by Homebrew (`brew upgrade --cask colima-ui`). Intel Macs and Linux users should use the direct downloads above.
 
-> **macOS Gatekeeper:** Pre-built DMGs are currently unsigned. If macOS shows
+> **macOS Gatekeeper & Provenance:** Pre-built direct DMGs are currently unsigned.
+> Every direct release artifact (DMG, DEB, AppImage, and `cui`/`colimaui` archive)
+> carries a free GitHub build-provenance attestation verifiable via
+> `gh attestation verify <file> -R vnknowledge2014/colima-ui`. If macOS shows
 > *"ColimaUI.app is damaged and can't be opened"*, open **System Settings →
 > Privacy & Security** and click **Open Anyway**, or run
 > `xattr -cr /Applications/ColimaUI.app` after dragging the app to Applications.
@@ -250,7 +253,7 @@ colima-ui/
 ## 🔄 CI/CD & Releases
 
 - **CI** (`.github/workflows/ci.yml`) — ESLint, TypeScript, `svelte-check`, CSS token & i18n gates, Vitest unit suite, `cargo check` + `cargo clippy` (macOS ARM64/x86, Linux), `cargo test --lib`, and frontend build verification
-- **Release** (`.github/workflows/release.yml`) — Automatically tags `main` with the next SemVer patch, builds macOS (`.dmg`), Linux (`.deb` / `.AppImage`), and standalone CLI archives (`cui-*.tar.gz`, `colimaui-*.tar.gz`), and publishes a GitHub Release whenever a push to `main` passes `CI` (gracefully building unsigned installers when `TAURI_SIGNING_PRIVATE_KEY` is not configured, and automatically enabling signed updater artifacts once configured)
+- **Release** (`.github/workflows/release.yml`) — Triggered by SemVer tags (`v*`, `v*-rc.*`, `v*-beta.*`) or manual `workflow_dispatch`; waits for `CI` on `main`, runs a zero-secrets `build` job across macOS ARM64/Intel and Linux, packages/signs macOS DMGs in an isolated `package-macos` job (no checkout; ad-hoc today, auto-enables Developer ID + notarization once `APPLE_*` secrets are configured), emits free GitHub build-provenance attestations via `actions/attest-build-provenance@v4`, verifies all 10 release artifacts, and publishes the GitHub Release
 
 ```bash
 # Optional: prepare a minor/major bump on a feature branch before opening a PR
