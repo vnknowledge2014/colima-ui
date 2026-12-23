@@ -2,6 +2,7 @@ use bollard::query_parameters::{EventsOptions, ListContainersOptions, ListImages
 use bollard::Docker;
 use futures_util::stream::StreamExt;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::RwLock;
 
@@ -102,17 +103,31 @@ pub fn is_suppressed() -> bool {
 /// own copy, and when that copy was removed in favour of calling this, the
 /// difference between them turned out to be the `connect_with_defaults()`
 /// fallback — i.e. every machine running Docker Desktop rather than colima.
-pub(crate) fn connect_bollard() -> Option<Docker> {
-    // Try Colima socket detection first
-    if let Some((host, _)) = crate::path_util::detect_docker_host() {
-        // host is like "unix:///Users/mike/.colima/default/docker.sock"
-        let socket_path = host.trim_start_matches("unix://");
-        if let Ok(d) = Docker::connect_with_unix(socket_path, 5, bollard::API_DEFAULT_VERSION) {
-            return Some(d);
+pub(crate) async fn connect_bollard() -> Option<Docker> {
+    let docker = crate::path_util::detect_docker_host()
+        .and_then(|(host, _)| {
+            let socket_path = host.trim_start_matches("unix://");
+            Docker::connect_with_unix(socket_path, 5, bollard::API_DEFAULT_VERSION).ok()
+        })
+        // Fallback to defaults (works if /var/run/docker.sock exists or DOCKER_HOST is set).
+        .or_else(|| Docker::connect_with_defaults().ok())?;
+    negotiate_bollard(docker).await
+}
+
+/// The SDK can ship a newer API version than the installed engine supports.
+/// Negotiate once before exposing the client to the watcher or resource queries.
+async fn negotiate_bollard(docker: Docker) -> Option<Docker> {
+    match tokio::time::timeout(Duration::from_secs(5), docker.negotiate_version()).await {
+        Ok(Ok(docker)) => Some(docker),
+        Ok(Err(error)) => {
+            eprintln!("[DockerState] API version negotiation failed: {error}");
+            None
+        }
+        Err(_) => {
+            eprintln!("[DockerState] API version negotiation timed out");
+            None
         }
     }
-    // Fallback to defaults (works if /var/run/docker.sock exists or DOCKER_HOST is set)
-    Docker::connect_with_defaults().ok()
 }
 
 pub struct DockerState {
@@ -130,23 +145,10 @@ pub struct DockerState {
 }
 
 impl DockerState {
-    /// Creates a new DockerState. Never panics — if Docker is unavailable,
-    /// `docker` is `None` and caches start empty.
+    /// Creates empty state; the background watcher installs a negotiated client.
     pub fn new() -> Self {
-        let docker = connect_bollard();
-        if docker.is_none() {
-            let containerd = crate::instance_reader::running_containerd_profiles();
-            if containerd.is_empty() {
-                eprintln!("[DockerState] Docker daemon not reachable — starting with empty state");
-            } else {
-                eprintln!(
-                    "[DockerState] Docker daemon not reachable — running Colima profile(s) use the unsupported containerd runtime: {}. Use `colima start --runtime docker`.",
-                    containerd.join(", ")
-                );
-            }
-        }
         Self {
-            docker,
+            docker: None,
             containers_cache: vec![],
             images_cache: vec![],
             suppressed: false,
@@ -188,20 +190,10 @@ pub async fn start_docker_watcher(app: AppHandle, state: Arc<RwLock<DockerState>
         }
 
         // Try to connect (or reconnect) to Docker daemon via Colima socket
-        let docker = match connect_bollard() {
+        let docker = match connect_bollard().await {
             Some(d) => {
-                // Verify connection is actually alive with a ping (with timeout)
-                match tokio::time::timeout(std::time::Duration::from_secs(5), d.ping()).await {
-                    Ok(Ok(_)) => {
-                        eprintln!("[DockerWatcher] Connected to Docker daemon");
-                        d
-                    }
-                    _ => {
-                        eprintln!("[DockerWatcher] Docker ping failed or timed out");
-                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                        continue;
-                    }
-                }
+                eprintln!("[DockerWatcher] Connected to Docker daemon");
+                d
             }
             None => {
                 let containerd = crate::instance_reader::running_containerd_profiles();
@@ -554,6 +546,27 @@ pub(crate) async fn update_cache(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn negotiates_older_docker_api_before_list_images() {
+        use axum::{routing::get, Json, Router};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = Router::new()
+            .route("/version", get(|| async { Json(serde_json::json!({ "ApiVersion": "1.54" })) }))
+            .route("/v1.54/images/json", get(|| async { Json(serde_json::json!([])) }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let docker = Docker::connect_with_http(
+            &format!("http://{address}"),
+            5,
+            bollard::API_DEFAULT_VERSION,
+        ).unwrap();
+        let negotiated = negotiate_bollard(docker).await.expect("negotiate with mock daemon");
+        assert_eq!(negotiated.client_version().minor_version, 54);
+        let images = negotiated.list_images(None::<ListImagesOptions>).await.unwrap();
+        assert!(images.is_empty());
+        server.abort();
+    }
 
     #[test]
     fn docker_state_initializes_empty_when_no_daemon() {

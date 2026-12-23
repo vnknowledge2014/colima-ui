@@ -451,7 +451,7 @@ pub fn endpoints_from_container_values(values: &[serde_json::Value]) -> Vec<Cont
 }
 
 async fn fetch_live_container_endpoints() -> Vec<ContainerEndpoint> {
-    if let Some(docker) = crate::docker_state::connect_bollard() {
+    if let Some(docker) = crate::docker_state::connect_bollard().await {
         let opts = bollard::query_parameters::ListContainersOptions {
             all: false,
             ..Default::default()

@@ -346,7 +346,7 @@ async fn sample_via_api(ts: i64, instance: &str) -> Option<Vec<MetricSample>> {
     use bollard::query_parameters::{ListContainersOptions, StatsOptions};
     use futures_util::StreamExt;
 
-    let docker = crate::docker_state::connect_bollard()?;
+    let docker = crate::docker_state::connect_bollard().await?;
     let containers = docker
         .list_containers(Some(ListContainersOptions {
             all: false,
