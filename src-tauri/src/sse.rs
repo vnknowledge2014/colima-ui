@@ -213,7 +213,7 @@ pub async fn sse_docker_watcher() {
 /// the socket path changes when colima is recreated, so a cached client outlives
 /// the socket it points at. This runs at most once per debounce window.
 pub async fn fetch_current_docker_state() -> Option<serde_json::Value> {
-    let docker = crate::docker_state::connect_bollard().await?;
+    let docker = crate::docker_state::connect_bollard()?;
     fetch_docker_state(&docker).await
 }
 
