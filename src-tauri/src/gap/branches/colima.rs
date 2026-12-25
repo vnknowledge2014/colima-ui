@@ -17,7 +17,7 @@ use super::{
 use crate::commands::{colima, colima_config, engine_migration, lima};
 use crate::instance_reader;
 
-const TYPES_SDL: &str = r#"
+pub(crate) const TYPES_SDL: &str = r#"
 type ColimaPayload {
   ok: Boolean!
   data: JSON
@@ -29,7 +29,7 @@ type ColimaEvent {
 }
 "#;
 
-const OPS: &[BranchOpSpec] = &[
+pub(crate) const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("instances", "ColimaPayload!", "List Colima VM instances with fast status & config."),
     BranchOpSpec::query("instanceStatus", "ColimaPayload!", "Get extended live status for a Colima instance."),
     BranchOpSpec::query("sshCommand", "ColimaPayload!", "Get SSH invocation argv for a Colima profile."),
@@ -39,13 +39,23 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("limaTemplates", "ColimaPayload!", "List available Lima VM templates."),
     BranchOpSpec::query("migrationEngines", "ColimaPayload!", "Detect external container engines for migration."),
     BranchOpSpec::query("migrationInspect", "ColimaPayload!", "Inspect images/volumes on an external engine socket."),
-    BranchOpSpec::mutation_reversible("startInstance", "stopInstance", "ColimaPayload!", "Start a Colima VM instance."),
-    BranchOpSpec::mutation("stopInstance", SideEffectHint::SeNone, "ColimaPayload!", "Stop a Colima VM instance."),
-    BranchOpSpec::mutation("deleteInstance", SideEffectHint::SeIrreversible, "ColimaPayload!", "Permanently delete a Colima VM instance."),
+    BranchOpSpec::mutation_reversible("startInstance", "stopInstance", "ColimaPayload!", "Start a Colima VM instance.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"cpus":{"type":"integer","minimum":1},"memory":{"type":"integer","minimum":1},"disk":{"type":"integer","minimum":10},"runtime":{"type":"string","enum":["docker","containerd","incus"]},"vmType":{"type":"string","enum":["qemu","vz"]},"kubernetes":{"type":"boolean"}}}"#)
+        .with_example("Start default Colima VM", "mutation { startInstance(input: { profile: \"default\", cpus: 4, memory: 8, runtime: \"docker\" }) { ok data } }"),
+    BranchOpSpec::mutation("stopInstance", SideEffectHint::SeNone, "ColimaPayload!", "Stop a Colima VM instance.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"}}}"#)
+        .with_example("Stop default Colima VM", "mutation { stopInstance(input: { profile: \"default\" }) { ok data } }"),
+    BranchOpSpec::mutation("deleteInstance", SideEffectHint::SeIrreversible, "ColimaPayload!", "Permanently delete a Colima VM instance.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"force":{"type":"boolean"}},"required":["profile"]}"#)
+        .with_example("Delete a Colima profile", "mutation { deleteInstance(input: { profile: \"dev\" }) { ok data } }"),
     BranchOpSpec::mutation("createWorkerNode", SideEffectHint::SeNone, "ColimaPayload!", "Create and join a Kubernetes worker node VM."),
-    BranchOpSpec::mutation("k8sAction", SideEffectHint::SeNone, "ColimaPayload!", "Start, stop, reset, or delete Colima Kubernetes control plane."),
-    BranchOpSpec::mutation("previewColimaConfig", SideEffectHint::SeNone, "ColimaPayload!", "Validate and diff proposed colima.yaml changes without writing."),
-    BranchOpSpec::mutation("applyColimaConfig", SideEffectHint::SeNone, "ColimaPayload!", "Atomically apply colima.yaml changes with optimistic mtime guard."),
+    BranchOpSpec::mutation("k8sAction", SideEffectHint::SeNone, "ColimaPayload!", "Start, stop, reset, or delete Colima Kubernetes control plane.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"action":{"type":"string","enum":["start","stop","reset","delete"]}},"required":["action"]}"#)
+        .with_example("Start Colima Kubernetes", "mutation { k8sAction(input: { profile: \"default\", action: \"start\" }) { ok data } }"),
+    BranchOpSpec::mutation("previewColimaConfig", SideEffectHint::SeNone, "ColimaPayload!", "Validate and diff proposed colima.yaml changes without writing.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"changes":{"type":"object"}},"required":["changes"]}"#),
+    BranchOpSpec::mutation("applyColimaConfig", SideEffectHint::SeNone, "ColimaPayload!", "Atomically apply colima.yaml changes with optimistic mtime guard.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"changes":{"type":"object"},"expectedMtime":{"type":"integer"}},"required":["changes","expectedMtime"]}"#),
     BranchOpSpec::mutation("limaCreate", SideEffectHint::SeNone, "ColimaPayload!", "Create a new Lima Linux VM."),
     BranchOpSpec::mutation_reversible("limaStart", "limaStop", "ColimaPayload!", "Start a Lima VM."),
     BranchOpSpec::mutation("limaStop", SideEffectHint::SeNone, "ColimaPayload!", "Stop a Lima VM."),

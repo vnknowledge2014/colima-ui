@@ -25,7 +25,7 @@ use crate::commands::{
 use crate::helpers::run_blocking;
 use crate::{platform, pro, subscription, telemetry, tls_roots, ui_bridge};
 
-const TYPES_SDL: &str = r#"
+pub(crate) const TYPES_SDL: &str = r#"
 type SystemPayload {
   ok: Boolean!
   data: JSON
@@ -37,7 +37,7 @@ type SystemEvent {
 }
 "#;
 
-const OPS: &[BranchOpSpec] = &[
+pub(crate) const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("systemCheck", "SystemPayload!", "Detect installed Colima, Docker, and Lima binaries and versions (cached)."),
     BranchOpSpec::query("colimaVersion", "SystemPayload!", "Return detected Colima CLI version."),
     BranchOpSpec::query("systemCapabilities", "SystemPayload!", "Probe available runtimes, CLIs, and system capabilities."),
@@ -46,7 +46,9 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("hostSpecs", "SystemPayload!", "Detect host macOS/Linux CPU, RAM, disk, and Apple Silicon architecture."),
     BranchOpSpec::query("platform", "SystemPayload!", "Return OS and architecture platform metadata."),
     BranchOpSpec::query("homebrew", "SystemPayload!", "Detect Homebrew installation and version."),
-    BranchOpSpec::query("checkTool", "SystemPayload!", "Check whether an allowlisted helper CLI (kubectl, kind, helm, krunkit, nerdctl, qemu-img) is installed."),
+    BranchOpSpec::query("checkTool", "SystemPayload!", "Check whether an allowlisted helper CLI (kubectl, kind, helm, krunkit, nerdctl, qemu-img) is installed.")
+        .with_schema(r#"{"type":"object","properties":{"name":{"type":"string","enum":["kubectl","kind","helm","krunkit","nerdctl","qemu-img"]}},"required":["name"]}"#)
+        .with_example("Check if kubectl is installed", "{ checkTool(input: { name: \"kubectl\" }) { ok data } }"),
     BranchOpSpec::query("runtimeInfo", "SystemPayload!", "Return active container runtime socket/binary info."),
     BranchOpSpec::query("appContext", "SystemPayload!", "Return bundled system prompt and Colima reference app context."),
     BranchOpSpec::query("readReference", "SystemPayload!", "Read a bounded bundled CLI reference markdown file by relative path."),
@@ -82,8 +84,11 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("cliInstallStatus", "SystemPayload!", "Inspect bundled `cui` CLI symlink status and AppTranslocation safety."),
     BranchOpSpec::query("extensionsList", "SystemPayload!", "List built-in and user declarative extension packs."),
     BranchOpSpec::query("extensionValidate", "SystemPayload!", "Validate a declarative YAML/JSON extension manifest without executing it."),
+    BranchOpSpec::query("supervisorHealth", "SystemPayload!", "Inspect OTP supervision tree, profile actors, circuit breakers, and unified event ring metrics."),
     // Mutations
-    BranchOpSpec::mutation("setSetting", SideEffectHint::SeNone, "SystemPayload!", "Persist an application setting key/value."),
+    BranchOpSpec::mutation("setSetting", SideEffectHint::SeNone, "SystemPayload!", "Persist an application setting key/value.")
+        .with_schema(r#"{"type":"object","properties":{"key":{"type":"string"},"value":{"type":"string"}},"required":["key","value"]}"#)
+        .with_example("Switch UI language to English", "{ setSetting(input: { key: \"app.language\", value: \"en\" }) { ok data } }"),
     BranchOpSpec::mutation("savePreset", SideEffectHint::SeNone, "SystemPayload!", "Create or update a named VM preset."),
     BranchOpSpec::mutation("deletePreset", SideEffectHint::SeIrreversible, "SystemPayload!", "Permanently delete a saved VM preset."),
     BranchOpSpec::mutation("savePresetSnapshot", SideEffectHint::SeNone, "SystemPayload!", "Save container snapshot for a preset/profile."),
@@ -92,25 +97,56 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("subscriptionClear", SideEffectHint::SeNone, "SystemPayload!", "Clear stored subscription token cache."),
     BranchOpSpec::mutation("telemetrySetConsent", SideEffectHint::SeNone, "SystemPayload!", "Set opt-in telemetry consent decision."),
     BranchOpSpec::mutation("telemetryTrack", SideEffectHint::SeNone, "SystemPayload!", "Record closed-vocabulary local telemetry event when consented."),
-    BranchOpSpec::mutation("uiNavigate", SideEffectHint::SeNone, "SystemPayload!", "Navigate live ColimaUI window/browser UI to a target page."),
+    BranchOpSpec::mutation("uiNavigate", SideEffectHint::SeNone, "SystemPayload!", "Navigate live ColimaUI window/browser UI to a target page.")
+        .desktop_local()
+        .with_schema(r#"{"type":"object","properties":{"page":{"type":"string","enum":["dashboard","instances","environment","containers","images","volumes","networks","compose","topology","activity","security","kubernetes","linux-vms","models","terminal","sandboxes","settings","help"]}},"required":["page"]}"#)
+        .with_example("Open Containers page", "mutation { uiNavigate(input: { page: \"containers\" }) { ok data } }"),
     BranchOpSpec::mutation("gapReloadBranch", SideEffectHint::SeNone, "SystemPayload!", "Hot-reload Kubernetes NGC branch without dropping pinned snapshots (INV-01)."),
-    BranchOpSpec::mutation("gapSetTransportModes", SideEffectHint::SeNone, "SystemPayload!", "Hot-toggle local_ipc UDS and offline_lan PQC transport modes without dropping active calls."),
-    BranchOpSpec::mutation("gapSetPeerInbound", SideEffectHint::SeNone, "SystemPayload!", "Persist opt-in /gap/ngc/v1/* subgraph federation setting."),
-    BranchOpSpec::mutation("gapSetResponseCache", SideEffectHint::SeNone, "SystemPayload!", "Persist opt-in Cedar-scoped Moka ResponseCache setting."),
-    BranchOpSpec::mutation("gapLanIssueQr", SideEffectHint::SeNone, "SystemPayload!", "Issue a signed gap-pair://v1/... QR pairing URI targeting a peer hybrid public key."),
-    BranchOpSpec::mutation("gapLanAcceptQr", SideEffectHint::SeNone, "SystemPayload!", "Verify and accept a signed gap-pair://v1/... QR pairing URI (defaults peer to T2)."),
-    BranchOpSpec::mutation("gapLanPromotePeer", SideEffectHint::SeNone, "SystemPayload!", "Promote a paired TOFU LAN peer from T2 quarantine to T1."),
-    BranchOpSpec::mutation("gapLanRevokePeer", SideEffectHint::SeNone, "SystemPayload!", "Revoke a paired LAN peer and purge its pinned hybrid fingerprint."),
-    BranchOpSpec::mutation("gapConfigureBrowserCua", SideEffectHint::SeReversible, "SystemPayload!", "Configure and hot-mount or unmount the M19 browser CUA branch at TrustTier T2."),
-    BranchOpSpec::mutation("gapConfigureComputerCua", SideEffectHint::SeReversible, "SystemPayload!", "Configure and hot-mount or unmount the M19 computer CUA branch at TrustTier T2."),
-    BranchOpSpec::mutation("gapTriggerCuaKillSwitch", SideEffectHint::SeNone, "SystemPayload!", "Trip the emergency cooperative CUA kill switch for browser, computer, or all."),
-    BranchOpSpec::mutation("gapSetRouterConfig", SideEffectHint::SeNone, "SystemPayload!", "Validate and persist System-1 Router v2 settings using env var names only (INV-15)."),
-    BranchOpSpec::mutation("gapUnregisterBranch", SideEffectHint::SeNone, "SystemPayload!", "Unregister an optional dynamic CUA branch (browser or computer)."),
-    BranchOpSpec::mutation("cliInstall", SideEffectHint::SeNone, "SystemPayload!", "Install or update the bundled `cui` CLI symlink onto PATH safely."),
+    BranchOpSpec::mutation("gapSetTransportModes", SideEffectHint::SeNone, "SystemPayload!", "Hot-toggle local_ipc UDS, NGC peer UDS (~/.gap/run/colima-ui.sock), offline_lan PQC, and HTTP loopback settings.")
+        .desktop_local()
+        .with_schema(r#"{"type":"object","properties":{"localIpcEnabled":{"type":"boolean"},"localIpcSocket":{"type":"string"},"ngcUdsEnabled":{"type":"boolean"},"ngcUdsSocket":{"type":"string"},"httpServerEnabled":{"type":"boolean"},"offlineLanEnabled":{"type":"boolean"},"offlineLanListen":{"type":"string"},"offlineLanCidrs":{"type":"array","items":{"type":"string"}}}}"#),
+    BranchOpSpec::mutation("gapAttachLocalPeer", SideEffectHint::SeNone, "SystemPayload!", "Hot-mount an external local unix:// or stdio:// NGC peer subgraph branch (defaults to T2).")
+        .desktop_local()
+        .with_schema(r#"{"type":"object","properties":{"branchId":{"type":"string"},"transport":{"type":"string","enum":["unix","stdio"]},"endpoint":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"sha256":{"type":"string"},"trustTier":{"type":"string","enum":["T2","T1"]},"idleTtlMs":{"type":"integer"}},"required":["branchId","transport","endpoint"]}"#)
+        .with_example("Mount a local UDS peer subgraph", "mutation { gapAttachLocalPeer(input: { branchId: \"notes\", transport: \"unix\", endpoint: \"unix:///Users/you/.gap/run/notes.sock\" }) { ok data } }"),
+    BranchOpSpec::mutation("gapDetachLocalPeer", SideEffectHint::SeNone, "SystemPayload!", "Detach an externally mounted local peer subgraph branch (core 8 branches protected).")
+        .desktop_local()
+        .with_schema(r#"{"type":"object","properties":{"branchId":{"type":"string"}},"required":["branchId"]}"#),
+    BranchOpSpec::mutation("gapSetPeerInbound", SideEffectHint::SeNone, "SystemPayload!", "Persist opt-in /gap/ngc/v1/* subgraph federation setting.")
+        .desktop_local()
+        .with_schema(r#"{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}"#),
+    BranchOpSpec::mutation("gapSetResponseCache", SideEffectHint::SeNone, "SystemPayload!", "Persist opt-in Cedar-scoped Moka ResponseCache setting.")
+        .with_schema(r#"{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}"#),
+    BranchOpSpec::mutation("gapLanIssueQr", SideEffectHint::SeNone, "SystemPayload!", "Issue a signed gap-pair://v1/... QR pairing URI targeting a peer hybrid public key.")
+        .desktop_local(),
+    BranchOpSpec::mutation("gapLanAcceptQr", SideEffectHint::SeNone, "SystemPayload!", "Verify and accept a signed gap-pair://v1/... QR pairing URI (defaults peer to T2).")
+        .desktop_local(),
+    BranchOpSpec::mutation("gapLanPromotePeer", SideEffectHint::SeNone, "SystemPayload!", "Promote a paired TOFU LAN peer from T2 quarantine to T1.")
+        .desktop_local()
+        .with_schema(r#"{"type":"object","properties":{"peerId":{"type":"string"}},"required":["peerId"]}"#),
+    BranchOpSpec::mutation("gapLanRevokePeer", SideEffectHint::SeNone, "SystemPayload!", "Revoke a paired LAN peer and purge its pinned hybrid fingerprint.")
+        .desktop_local()
+        .with_schema(r#"{"type":"object","properties":{"peerId":{"type":"string"}},"required":["peerId"]}"#),
+    BranchOpSpec::mutation("gapConfigureBrowserCua", SideEffectHint::SeReversible, "SystemPayload!", "Configure and hot-mount or unmount the M19 browser CUA branch at TrustTier T2.")
+        .desktop_local(),
+    BranchOpSpec::mutation("gapConfigureComputerCua", SideEffectHint::SeReversible, "SystemPayload!", "Configure and hot-mount or unmount the M19 computer CUA branch at TrustTier T2.")
+        .desktop_local(),
+    BranchOpSpec::mutation("gapTriggerCuaKillSwitch", SideEffectHint::SeNone, "SystemPayload!", "Trip the emergency cooperative CUA kill switch for browser, computer, or all.")
+        .with_schema(r#"{"type":"object","properties":{"target":{"type":"string","enum":["browser","computer","all"]}},"required":["target"]}"#)
+        .with_example("Trip all CUA kill switches", "mutation { gapTriggerCuaKillSwitch(input: { target: \"all\" }) { ok data } }"),
+    BranchOpSpec::mutation("gapSetRouterConfig", SideEffectHint::SeNone, "SystemPayload!", "Validate and persist System-1 Router v2 settings using env var names only (INV-15).")
+        .with_schema(r#"{"type":"object","properties":{"provider":{"type":"string","enum":["local","laya_candle","laya_serve","jev","jev_lts","gemini_decision_1","gemini_decisions","receptron_laya","http_sidecar"]},"pqcTlsMode":{"type":"string","enum":["hybrid_preferred","hybrid_strict","classical_only"]},"endpoint":{"type":"string"},"model":{"type":"string"},"apiKeyEnv":{"type":"string"},"timeoutMs":{"type":"integer"}},"required":["provider"]}"#)
+        .with_example("Switch System-1 router to local", "mutation { gapSetRouterConfig(input: { provider: \"local\" }) { ok data } }"),
+    BranchOpSpec::mutation("gapUnregisterBranch", SideEffectHint::SeNone, "SystemPayload!", "Unregister an optional dynamic CUA branch (browser or computer).")
+        .desktop_local()
+        .with_schema(r#"{"type":"object","properties":{"branch":{"type":"string","enum":["browser","computer"]}},"required":["branch"]}"#),
+    BranchOpSpec::mutation("cliInstall", SideEffectHint::SeNone, "SystemPayload!", "Install or update the bundled `cui` CLI symlink onto PATH safely.")
+        .desktop_local(),
     BranchOpSpec::mutation("extensionInstall", SideEffectHint::SeNone, "SystemPayload!", "Validate and persist a user declarative extension manifest."),
     BranchOpSpec::mutation("extensionSetEnabled", SideEffectHint::SeNone, "SystemPayload!", "Enable or disable a declarative extension pack."),
     BranchOpSpec::mutation("extensionRemove", SideEffectHint::SeIrreversible, "SystemPayload!", "Remove a user-installed declarative extension pack."),
-    BranchOpSpec::mutation("extensionRunAction", SideEffectHint::SeNone, "SystemPayload!", "Execute a declared safe extension action through GraphProtocol."),
+    BranchOpSpec::mutation("extensionRunAction", SideEffectHint::SeNone, "SystemPayload!", "Execute a declared safe extension action through GraphProtocol.")
+        .with_schema(r#"{"type":"object","properties":{"extensionId":{"type":"string"},"actionId":{"type":"string"},"input":{"type":"object"}},"required":["extensionId","actionId"]}"#),
     // Subscription
     BranchOpSpec::subscription("uiEvents", "(topics: [String!])", "SystemEvent!", "Stream UI remote navigation and agent turn events."),
 ];
@@ -424,6 +460,12 @@ impl Connector for SystemConnector {
                 serde_json::to_value(extensions::extension_validate(&raw_manifest))
                     .map_err(to_ngc_err)?
             }
+            "supervisorHealth" => json!({
+                "supervisor": crate::supervisor::snapshot_json(),
+                "profileActors": crate::profile_actor::active_profile_states(),
+                "circuitBreakers": crate::circuit_guard::snapshot_json(),
+                "eventRing": crate::event_ring::stats_json(),
+            }),
             other => {
                 let _ = arg_vec_str(&raw, &["_"]);
                 return Err(NgcErrorInfo::new(
@@ -551,9 +593,12 @@ impl Connector for SystemConnector {
                     }
                     "gapSetTransportModes" => {
                         let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
-                        let local_ipc_enabled = arg_opt_bool(&raw, &["localIpcEnabled", "local_ipc_enabled"]);
+                        let local_ipc_enabled = arg_opt_bool(&raw, &["localIpcEnabled", "local_ipc_enabled", "localIpc"]);
                         let local_ipc_socket = arg_opt_str(&raw, &["localIpcSocket", "local_ipc_socket"]).map(str::to_owned);
-                        let offline_lan_enabled = arg_opt_bool(&raw, &["offlineLanEnabled", "offline_lan_enabled"]);
+                        let ngc_uds_enabled = arg_opt_bool(&raw, &["ngcUdsEnabled", "ngc_uds_enabled", "ngcUds"]);
+                        let ngc_uds_socket = arg_opt_str(&raw, &["ngcUdsSocket", "ngc_uds_socket"]).map(str::to_owned);
+                        let http_server_enabled = arg_opt_bool(&raw, &["httpServerEnabled", "http_server_enabled", "httpServer"]);
+                        let offline_lan_enabled = arg_opt_bool(&raw, &["offlineLanEnabled", "offline_lan_enabled", "offlineLan"]);
                         let offline_lan_listen = arg_opt_str(&raw, &["offlineLanListen", "offline_lan_listen"]).map(str::to_owned);
                         let cidrs_raw = arg_vec_str(&raw, &["offlineLanCidrs", "offline_lan_cidrs", "lanAllowCidrs", "lan_allow_cidrs"]);
                         let offline_lan_cidrs = if cidrs_raw.is_empty()
@@ -572,6 +617,33 @@ impl Connector for SystemConnector {
                             )
                             .await;
                         }
+                        if let Some(uds_on) = ngc_uds_enabled {
+                            let _ = knowledge_bank::set_setting(
+                                "gap_ngc_uds".to_owned(),
+                                if uds_on { "true" } else { "false" }.to_owned(),
+                            )
+                            .await;
+                            let sock_override = ngc_uds_socket
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(std::path::PathBuf::from);
+                            let _ = gw
+                                .enable_ngc_peer_uds(uds_on, sock_override)
+                                .await
+                                .map_err(to_ngc_err)?;
+                        }
+                        let mut restart_required = false;
+                        if let Some(http_on) = http_server_enabled {
+                            let _ = knowledge_bank::set_setting(
+                                "gap_http_server".to_owned(),
+                                if http_on { "true" } else { "false" }.to_owned(),
+                            )
+                            .await
+                            .map_err(to_ngc_err)?;
+                            gw.set_http_server_enabled(http_on);
+                            restart_required = true;
+                        }
                         let snapshot = gw
                             .set_transport_modes(
                                 local_ipc_enabled,
@@ -582,7 +654,43 @@ impl Connector for SystemConnector {
                             )
                             .await
                             .map_err(to_ngc_err)?;
-                        serde_json::to_value(snapshot).map_err(to_ngc_err)?
+                        let mut out = serde_json::to_value(snapshot)
+                            .map_err(to_ngc_err)?
+                            .as_object()
+                            .cloned()
+                            .unwrap_or_default();
+                        let sub = gw.subgraph_summary();
+                        out.insert(
+                            "ngcPeerUds".to_owned(),
+                            serde_json::to_value(&sub).map_err(to_ngc_err)?,
+                        );
+                        out.insert(
+                            "httpServerEnabled".to_owned(),
+                            Value::Bool(sub.http_server_enabled),
+                        );
+                        out.insert("restartRequired".to_owned(), Value::Bool(restart_required));
+                        Value::Object(out)
+                    }
+                    "gapAttachLocalPeer" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let input = crate::gap::AttachLocalPeerInput {
+                            branch_id: arg_req_str(&raw, &["branchId", "branch_id", "id"], "branchId")?,
+                            transport: arg_req_str(&raw, &["transport"], "transport")?,
+                            endpoint: arg_req_str(&raw, &["endpoint"], "endpoint")?,
+                            args: arg_vec_str(&raw, &["args"]),
+                            sha256: arg_opt_str(&raw, &["sha256"]).map(str::to_owned),
+                            trust_tier: arg_opt_str(&raw, &["trustTier", "trust_tier", "trust"])
+                                .map(str::to_owned),
+                            idle_ttl_ms: arg_u64(&raw, &["idleTtlMs", "idle_ttl_ms"]),
+                        };
+                        gw.attach_local_peer(input).await.map_err(to_ngc_err)?
+                    }
+                    "gapDetachLocalPeer" => {
+                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let branch_id =
+                            arg_req_str(&raw, &["branchId", "branch_id", "id"], "branchId")?;
+                        let gen = gw.detach_local_peer(&branch_id).await.map_err(to_ngc_err)?;
+                        json!({ "detached": branch_id, "snapshotGeneration": gen })
                     }
                     "gapSetPeerInbound" => {
                         let enabled = arg_bool(&raw, &["enabled"], false);

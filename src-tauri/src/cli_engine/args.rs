@@ -55,9 +55,12 @@ pub const KNOWN_TOP_SUBCOMMANDS: &[&str] = &[
     "doctor",
     "chat",
     "mcp",
+    "ngc-stdio",
     "gap",
     "sandbox",
     "sandboxes",
+    "mode",
+    "modes",
     "buildx",
     "ext",
     "extension",
@@ -270,12 +273,16 @@ pub enum Commands {
 
     /// Start the native Model Context Protocol (MCP) server over stdio
     Mcp {
-        /// Serve the progressive-discovery GraphProtocol (`GAP v1.5.1`) 5-meta-tool MCP gateway
+        /// Serve the progressive-discovery GraphProtocol (`GAP v2.0.1`) 5-meta-tool MCP gateway
         #[arg(long)]
         gap: bool,
     },
 
-    /// Native GraphProtocol (`GAP v1.5.1`) supergraph, CUA, Router v2, PQC receipts & four-eyes approval CLI
+    /// Serve ColimaUI's unified NGC subgraph over stdin/stdout (NDJSON-RPC 2.0, FED-021 serverless peer)
+    #[command(name = "ngc-stdio")]
+    NgcStdio,
+
+    /// Native GraphProtocol (`GAP v2.0.1`) supergraph, CUA, Router v2, PQC receipts & four-eyes approval CLI
     Gap {
         #[command(subcommand)]
         action: GapCommand,
@@ -286,6 +293,13 @@ pub enum Commands {
     Sandbox {
         #[command(subcommand)]
         action: SandboxCommand,
+    },
+
+    /// Manage Minimum / Normal / Maximum container modes with last-used state persistence
+    #[command(visible_alias = "modes")]
+    Mode {
+        #[command(subcommand)]
+        action: ModeCommand,
     },
 
     /// Manage Docker Buildx multi-architecture builders
@@ -1505,7 +1519,7 @@ pub enum SystemCommand {
 }
 
 // ============================================================================
-// GraphProtocol (`GAP v1.5.1`)
+// GraphProtocol (`GAP v2.0.1`)
 // ============================================================================
 
 #[derive(Debug, Subcommand)]
@@ -1556,11 +1570,17 @@ pub enum GapCommand {
         limit: usize,
     },
 
-    /// Inspect or hot-toggle GAP v1.5.1 transport modes (local_ipc UDS and offline_lan PQC)
+    /// Inspect or hot-toggle GAP v2.0.1 transport modes (local_ipc UDS, NGC peer UDS, HTTP loopback, offline_lan PQC)
     Modes {
-        /// Toggle local Unix socket IPC (`on` or `off`)
+        /// Toggle local Unix socket IPC hub.sock (`on` or `off`)
         #[arg(long)]
         ipc: Option<String>,
+        /// Toggle standard NGC peer Unix socket ~/.gap/run/colima-ui.sock (`on` or `off`)
+        #[arg(long = "ngc-uds")]
+        ngc_uds: Option<String>,
+        /// Toggle loopback HTTP server (`on` or `off`; `off` enables Pure Child 0-TCP-port mode after restart)
+        #[arg(long = "http-server")]
+        http_server: Option<String>,
         /// Toggle offline PQC LAN mesh (`on` or `off`)
         #[arg(long)]
         lan: Option<String>,
@@ -1570,6 +1590,45 @@ pub enum GapCommand {
         /// Allowed private LAN CIDRs (`192.168.10.0/24`)
         #[arg(long = "lan-cidr")]
         lan_cidrs: Vec<String>,
+    },
+
+    /// Print ready-to-paste Master Supergraph `gap.toml` snippets (`unix://` and `stdio://`)
+    #[command(name = "subgraph-config")]
+    SubgraphConfig {
+        /// Snippet mode: `unix`, `stdio`, or `both`
+        #[arg(long, default_value = "both")]
+        mode: String,
+    },
+
+    /// Hot-mount an external local `unix://` or `stdio://` NGC peer subgraph branch (`FED-020`/`FED-021`)
+    #[command(name = "attach-peer")]
+    AttachPeer {
+        /// Branch ID mounted into ColimaUI's supergraph (e.g. `notes`)
+        branch_id: String,
+        /// Local transport: `unix` or `stdio`
+        #[arg(long)]
+        transport: String,
+        /// Endpoint URI (`unix:///path/to.sock` or `stdio:///abs/path/to/bin`)
+        #[arg(long)]
+        endpoint: String,
+        /// Extra fixed argv passed when spawning a `stdio` peer
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        /// Pinned 64-hex SHA-256 binary digest (required for `stdio`)
+        #[arg(long)]
+        sha256: Option<String>,
+        /// Trust tier (`T2` default quarantine, or `T1`)
+        #[arg(long, default_value = "T2")]
+        trust: String,
+        /// Idle worker reap TTL in milliseconds for `stdio` (`1000..=86400000`)
+        #[arg(long = "idle-ttl-ms")]
+        idle_ttl_ms: Option<u64>,
+    },
+
+    /// Detach an externally mounted local peer subgraph branch
+    #[command(name = "detach-peer")]
+    DetachPeer {
+        branch_id: String,
     },
 
     /// Print this gateway's RFC 10073 hybrid PQC LAN identity and BLAKE3 fingerprint
@@ -1894,4 +1953,65 @@ pub struct TuiArgs {
     /// Render a single snapshot frame to stdout cleanly without entering alternate screen
     #[arg(long)]
     pub once: bool,
+}
+
+// ============================================================================
+// 29. Container Modes (`minimum` / `normal` / `maximum`)
+// ============================================================================
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum ModeCommand {
+    /// Show active container mode, saved snapshots, pinned containers, and sync drift
+    Status {
+        #[arg(long, default_value = "default")]
+        profile: String,
+    },
+
+    /// Switch active container mode (`minimum`, `normal`, or `maximum`)
+    Switch {
+        mode: String,
+        #[arg(long, default_value = "default")]
+        profile: String,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// First-time init strategy (`empty`, `copy`, `all`) if target mode has no snapshot yet
+        #[arg(long)]
+        init: Option<String>,
+        /// Restart Colima VM automatically when linked CPU/RAM values change
+        #[arg(long = "restart-vm")]
+        restart_vm: bool,
+    },
+
+    /// Save current running containers to a mode snapshot (defaults to active mode)
+    Save {
+        mode: Option<String>,
+        #[arg(long, default_value = "default")]
+        profile: String,
+    },
+
+    /// Pin a container so it is never stopped when switching down to Minimum/Normal
+    Pin {
+        name: String,
+        #[arg(long, default_value = "default")]
+        profile: String,
+    },
+
+    /// Unpin a container from Container Modes
+    Unpin {
+        name: String,
+        #[arg(long, default_value = "default")]
+        profile: String,
+    },
+
+    /// Ask AI (with hardware-calibrated fallback) to suggest Minimum/Normal/Maximum VM CPU/RAM profiles
+    Suggest {
+        #[arg(long, default_value = "default")]
+        profile: String,
+        /// Apply suggested VM profiles immediately and enable VM resource linking
+        #[arg(long)]
+        apply: bool,
+        /// Skip LLM call and use deterministic hardware-calibrated sizing
+        #[arg(long = "no-ai")]
+        no_ai: bool,
+    },
 }

@@ -15,11 +15,13 @@ describe("SettingsSearchBar", () => {
           {
             id: "registries",
             title: "Container Registries & Proxy",
+            categoryLabel: "Registries & Security",
             keywords: ["proxy", "keychain", "ghcr", "đăng nhập registry"],
           },
           {
             id: "cli-installer",
             title: "Terminal CLI (cui)",
+            categoryLabel: "Runtime & Containers",
             keywords: ["cli", "symlink", "terminal"],
           },
         ],
@@ -34,12 +36,16 @@ describe("SettingsSearchBar", () => {
       name: /container registries & proxy/i,
     });
     expect(option).toBeInTheDocument();
+    expect(option).toHaveTextContent("Registries & Security");
     expect(screen.queryByRole("option", { name: /terminal cli/i })).toBeNull();
 
-    await fireEvent.keyDown(input, { key: "Enter" });
-    expect(onSelect).toHaveBeenCalledWith("registries");
-
     await fireEvent.click(option);
+    expect(onSelect).toHaveBeenCalledWith("registries");
+    expect(input).toHaveValue("");
+
+    await fireEvent.input(input, { target: { value: "keychain" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
     expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(input).toHaveValue("");
   });
 });

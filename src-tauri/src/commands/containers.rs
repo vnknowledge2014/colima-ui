@@ -186,6 +186,13 @@ mod tests {
             }
         ));
         assert!(!is_bollard_daemon_response_error(
+            &bollard::errors::Error::DockerResponseServerError {
+                status_code: 400,
+                message: "client version 1.57 is too new. Maximum supported API version is 1.54"
+                    .to_string(),
+            }
+        ));
+        assert!(!is_bollard_daemon_response_error(
             &bollard::errors::Error::RequestTimeoutError
         ));
         assert!(!is_bollard_daemon_response_error(
@@ -197,9 +204,17 @@ mod tests {
 const LIST_IMAGES_CLI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Returns true when Bollard already got a response error from the daemon itself
-/// (so falling back to the CLI against the same daemon would just hang or fail identically).
+/// (so falling back to the CLI against the same daemon would just hang or fail identically),
+/// except for HTTP 400 client-version mismatches where the Docker CLI can auto-downgrade.
 fn is_bollard_daemon_response_error(err: &bollard::errors::Error) -> bool {
-    matches!(err, bollard::errors::Error::DockerResponseServerError { .. })
+    match err {
+        bollard::errors::Error::DockerResponseServerError {
+            status_code: 400,
+            message,
+        } => !message.to_ascii_lowercase().contains("client version"),
+        bollard::errors::Error::DockerResponseServerError { .. } => true,
+        _ => false,
+    }
 }
 
 pub async fn list_containers_with_state(
@@ -207,10 +222,24 @@ pub async fn list_containers_with_state(
     all: bool,
 ) -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
     async move {
+    let is_global = state.is_some_and(crate::docker_state::is_global_docker_state);
+    let global_connected_active = is_global
+        && state.is_some_and(|state_arc| {
+            state_arc
+                .try_read()
+                .is_ok_and(|lock| lock.docker.is_some() && !lock.suppressed)
+        });
+    if global_connected_active {
+        if let Some(cached) = crate::docker_state::snapshot_containers_waitfree(all) {
+            return Ok(cached);
+        }
+    }
+
     // Try Bollard SDK first (faster — uses Docker socket directly)
     let mut bollard_error: Option<String> = None;
     if let Some(state) = state {
         let lock = state.read().await;
+        let active = !lock.suppressed;
         if let Some(docker) = &lock.docker {
             match tokio::time::timeout(
                 std::time::Duration::from_secs(5),
@@ -222,12 +251,19 @@ pub async fn list_containers_with_state(
             .await
             {
                 Ok(Ok(containers)) => {
-                    return Ok(crate::docker_state::map_containers(&containers));
+                    crate::circuit_guard::record_success("docker");
+                    let mapped = crate::docker_state::map_containers(&containers);
+                    if all && is_global && active {
+                        crate::docker_state::store_fresh_containers(mapped.clone());
+                    }
+                    return Ok(mapped);
                 }
                 Ok(Err(e)) => {
+                    crate::circuit_guard::record_failure("docker");
                     bollard_error = Some(format!("{}", e));
                 }
                 Err(_) => {
+                    crate::circuit_guard::record_failure("docker");
                     bollard_error = Some("Bollard timed out".to_string());
                 }
             }
@@ -238,6 +274,7 @@ pub async fn list_containers_with_state(
     let output = runtime::run(vec!["ps".into(), "--format".into(), "json".into(), "--no-trunc".into(), "-a".into()], runtime::DEFAULT_TIMEOUT).await?;
 
     if output.status.success() {
+        crate::circuit_guard::record_success("docker");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let mapped: Vec<serde_json::Value> = stdout
             .lines()
@@ -259,12 +296,16 @@ pub async fn list_containers_with_state(
                 })
             })
             .collect();
+        if global_connected_active {
+            crate::docker_state::store_fresh_containers(mapped.clone());
+        }
         if all {
             Ok(mapped)
         } else {
             Ok(mapped.iter().filter(|c| c["State"] == "running").cloned().collect())
         }
     } else {
+        crate::circuit_guard::record_failure("docker");
         let stderr = String::from_utf8_lossy(&output.stderr);
         Err(bollard_error.unwrap_or_else(|| format!("Docker is not available: {}", stderr.trim())))
     }
@@ -289,6 +330,140 @@ pub async fn list_containers(
     list_containers_with_state(Some(&*state), all).await
 }
 
+async fn try_bollard_docker(timeout_secs: u64) -> Option<bollard::Docker> {
+    let state = crate::docker_state::global_docker_state()?;
+    let docker = {
+        let lock = state.read().await;
+        lock.docker.clone()?
+    };
+    Some(docker.with_timeout(std::time::Duration::from_secs(timeout_secs)))
+}
+
+/// Start a container via the live Bollard socket first, falling back to `docker start`
+/// only when Bollard is unavailable or hits a transport/version mismatch.
+pub(crate) async fn start_container_fast(container_id: &str) -> Result<(), crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
+    if let Some(docker) = try_bollard_docker(15).await {
+        match docker
+            .start_container(
+                container_id,
+                None::<bollard::query_parameters::StartContainerOptions>,
+            )
+            .await
+        {
+            Ok(_) => {
+                crate::docker_state::invalidate_docker_snapshot();
+                return Ok(());
+            }
+            Err(e) if is_bollard_daemon_response_error(&e) => {
+                return Err(crate::error::ColimaError::from(format!("docker start failed: {e}")));
+            }
+            Err(_) => {}
+        }
+    }
+    let output = runtime::run(
+        vec!["start".into(), "--".into(), container_id.to_owned()],
+        runtime::DEFAULT_TIMEOUT,
+    )
+    .await
+    .map_err(crate::error::ColimaError::from)?;
+    if !output.status.success() {
+        return Err(crate::error::ColimaError::from(format!(
+            "docker start failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    crate::docker_state::invalidate_docker_snapshot();
+    Ok(())
+}
+
+/// Stop a container via Bollard first with an explicit grace timeout, falling back to
+/// `docker stop -t <secs>` only when Bollard is unavailable or hits a transport error.
+pub(crate) async fn stop_container_fast(
+    container_id: &str,
+    timeout_secs: i32,
+) -> Result<(), crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
+    let grace = timeout_secs.max(1);
+    if let Some(docker) = try_bollard_docker((grace as u64).saturating_add(6)).await {
+        let opts = bollard::query_parameters::StopContainerOptions {
+            signal: None,
+            t: Some(grace),
+        };
+        match docker.stop_container(container_id, Some(opts)).await {
+            Ok(_) => {
+                crate::docker_state::invalidate_docker_snapshot();
+                return Ok(());
+            }
+            Err(e) if is_bollard_daemon_response_error(&e) => {
+                return Err(crate::error::ColimaError::from(format!("docker stop failed: {e}")));
+            }
+            Err(_) => {}
+        }
+    }
+    let output = runtime::run(
+        vec![
+            "stop".into(),
+            "-t".into(),
+            grace.to_string(),
+            "--".into(),
+            container_id.to_owned(),
+        ],
+        runtime::DEFAULT_TIMEOUT,
+    )
+    .await
+    .map_err(crate::error::ColimaError::from)?;
+    if !output.status.success() {
+        return Err(crate::error::ColimaError::from(format!(
+            "docker stop failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    crate::docker_state::invalidate_docker_snapshot();
+    Ok(())
+}
+
+/// Unpause a paused container via Bollard first, falling back to `docker unpause`.
+pub(crate) async fn unpause_container_fast(
+    container_id: &str,
+) -> Result<(), crate::error::ColimaError> {
+    if !crate::validation::is_valid_container_id(container_id) {
+        return Err(crate::error::ColimaError::validation("Invalid container ID format"));
+    }
+    if let Some(docker) = try_bollard_docker(10).await {
+        match docker.unpause_container(container_id).await {
+            Ok(()) => {
+                crate::docker_state::invalidate_docker_snapshot();
+                return Ok(());
+            }
+            Err(e) if is_bollard_daemon_response_error(&e) => {
+                return Err(crate::error::ColimaError::from(format!(
+                    "docker unpause failed: {e}"
+                )));
+            }
+            Err(_) => {}
+        }
+    }
+    let output = runtime::run(
+        vec!["unpause".into(), "--".into(), container_id.to_owned()],
+        runtime::DEFAULT_TIMEOUT,
+    )
+    .await
+    .map_err(crate::error::ColimaError::from)?;
+    if !output.status.success() {
+        return Err(crate::error::ColimaError::from(format!(
+            "docker unpause failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    crate::docker_state::invalidate_docker_snapshot();
+    Ok(())
+}
+
 /// Start a Docker container
 #[tauri::command]
 pub async fn start_container(container_id: String) -> Result<String, crate::error::ColimaError> {
@@ -297,26 +472,16 @@ pub async fn start_container(container_id: String) -> Result<String, crate::erro
     }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_container_id = container_id.clone();
-    let result = async move {
-    let output = runtime::run(vec!["start".into(), "--".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "docker start failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-
-    Ok(format!("Container {} started", container_id))
-    }
-    .await;
+    let result = start_container_fast(&container_id)
+        .await
+        .map(|()| format!("Container {} started", container_id));
 
     crate::commands::activity::record(
         activity::ActivityEntry::new(activity::ActivityKind::Lifecycle, "start", "container", &logged_container_id)
             .outcome_of(&result),
     );
 
-    result.map_err(|e: String| crate::error::ColimaError::from(e))
+    result
 }
 
 /// Stop a Docker container
@@ -327,26 +492,16 @@ pub async fn stop_container(container_id: String) -> Result<String, crate::error
     }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_container_id = container_id.clone();
-    let result = async move {
-    let output = runtime::run(vec!["stop".into(), "--".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "docker stop failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-
-    Ok(format!("Container {} stopped", container_id))
-    }
-    .await;
+    let result = stop_container_fast(&container_id, 10)
+        .await
+        .map(|()| format!("Container {} stopped", container_id));
 
     crate::commands::activity::record(
         activity::ActivityEntry::new(activity::ActivityKind::Lifecycle, "stop", "container", &logged_container_id)
             .outcome_of(&result),
     );
 
-    result.map_err(|e: String| crate::error::ColimaError::from(e))
+    result
 }
 
 /// Restart a Docker container
@@ -367,6 +522,7 @@ pub async fn restart_container(container_id: String) -> Result<String, crate::er
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(format!("Container {} restarted", container_id))
     }
     .await;
@@ -404,6 +560,7 @@ pub async fn remove_container(container_id: String, force: bool) -> Result<Strin
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(format!("Container {} removed", container_id))
     }
     .await;
@@ -453,10 +610,24 @@ pub async fn list_images_with_state(
     state: Option<&std::sync::Arc<tokio::sync::RwLock<crate::docker_state::DockerState>>>,
 ) -> Result<Vec<serde_json::Value>, crate::error::ColimaError> {
     async move {
+    let is_global = state.is_some_and(crate::docker_state::is_global_docker_state);
+    let global_connected_active = is_global
+        && state.is_some_and(|state_arc| {
+            state_arc
+                .try_read()
+                .is_ok_and(|lock| lock.docker.is_some() && !lock.suppressed)
+        });
+    if global_connected_active {
+        if let Some(cached) = crate::docker_state::snapshot_images_waitfree() {
+            return Ok(cached);
+        }
+    }
+
     // Try Bollard SDK first (faster — uses Docker socket directly)
     let mut bollard_error: Option<String> = None;
     if let Some(state) = state {
         let lock = state.read().await;
+        let active = !lock.suppressed;
         if let Some(docker) = &lock.docker {
             match tokio::time::timeout(
                 std::time::Duration::from_secs(5),
@@ -468,9 +639,15 @@ pub async fn list_images_with_state(
             .await
             {
                 Ok(Ok(images)) => {
-                    return Ok(crate::docker_state::map_images(&images));
+                    crate::circuit_guard::record_success("docker");
+                    let mapped = crate::docker_state::map_images(&images);
+                    if is_global && active {
+                        crate::docker_state::store_fresh_images(mapped.clone());
+                    }
+                    return Ok(mapped);
                 }
                 Ok(Err(e)) => {
+                    crate::circuit_guard::record_failure("docker");
                     let msg = format!("{}", e);
                     if is_bollard_daemon_response_error(&e) {
                         return Err(msg);
@@ -478,6 +655,7 @@ pub async fn list_images_with_state(
                     bollard_error = Some(msg);
                 }
                 Err(_) => {
+                    crate::circuit_guard::record_failure("docker");
                     bollard_error = Some("Bollard timed out".to_string());
                 }
             }
@@ -488,6 +666,7 @@ pub async fn list_images_with_state(
     let output = runtime::run(vec!["images".into(), "--format".into(), "json".into(), "--no-trunc".into()], LIST_IMAGES_CLI_TIMEOUT).await?;
 
     if output.status.success() {
+        crate::circuit_guard::record_success("docker");
         let stdout = String::from_utf8_lossy(&output.stdout);
         let mapped: Vec<serde_json::Value> = stdout
             .lines()
@@ -503,8 +682,12 @@ pub async fn list_images_with_state(
                 })
             })
             .collect();
+        if global_connected_active {
+            crate::docker_state::store_fresh_images(mapped.clone());
+        }
         Ok(mapped)
     } else {
+        crate::circuit_guard::record_failure("docker");
         let stderr = String::from_utf8_lossy(&output.stderr);
         Err(bollard_error.unwrap_or_else(|| format!("Docker is not available: {}", stderr.trim())))
     }
@@ -574,6 +757,7 @@ pub async fn remove_image(image_id: String, force: bool) -> Result<String, crate
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(format!("Image {} removed", image_id))
     }
     .await;
@@ -605,6 +789,7 @@ pub async fn pull_image(image_name: String) -> Result<String, crate::error::Coli
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
     .await;
@@ -631,6 +816,7 @@ pub async fn prune_images() -> Result<String, crate::error::ColimaError> {
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
     .await;
@@ -681,6 +867,7 @@ pub async fn tag_image(source: String, target: String) -> Result<String, crate::
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(format!("Image tagged as {}", target))
     }
     .await.map_err(|e: String| crate::error::ColimaError::from(e))
@@ -704,6 +891,7 @@ pub async fn system_prune(all: bool) -> Result<String, crate::error::ColimaError
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
     .await;
@@ -903,6 +1091,7 @@ pub async fn run_container(     image: String,     name: String,     ports: Vec<
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
     .await;
@@ -939,6 +1128,7 @@ pub async fn rename_container(container_id: String, new_name: String) -> Result<
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(format!("Container renamed to {}", new_name))
     }
     .await;
@@ -970,6 +1160,7 @@ pub async fn pause_container(container_id: String) -> Result<String, crate::erro
         ));
     }
 
+    crate::docker_state::invalidate_docker_snapshot();
     Ok(format!("Container {} paused", container_id))
     }
     .await;
@@ -990,26 +1181,16 @@ pub async fn unpause_container(container_id: String) -> Result<String, crate::er
     }
     // The block below takes ownership, so what the record needs is kept here.
     let logged_container_id = container_id.clone();
-    let result = async move {
-    let output = runtime::run(vec!["unpause".into(), "--".into(), container_id.clone()], runtime::DEFAULT_TIMEOUT).await?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "docker unpause failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-
-    Ok(format!("Container {} unpaused", container_id))
-    }
-    .await;
+    let result = unpause_container_fast(&container_id)
+        .await
+        .map(|()| format!("Container {} unpaused", container_id));
 
     crate::commands::activity::record(
         activity::ActivityEntry::new(activity::ActivityKind::Lifecycle, "unpause", "container", &logged_container_id)
             .outcome_of(&result),
     );
 
-    result.map_err(|e: String| crate::error::ColimaError::from(e))
+    result
 }
 
 pub async fn docker_diagnose_with_state(

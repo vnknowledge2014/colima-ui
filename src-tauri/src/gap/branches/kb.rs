@@ -27,7 +27,7 @@ use crate::commands::{
 };
 use crate::helpers::run_blocking;
 
-const TYPES_SDL: &str = r#"
+pub(crate) const TYPES_SDL: &str = r#"
 type KbPayload {
   ok: Boolean!
   data: JSON
@@ -39,7 +39,7 @@ type KbEvent {
 }
 "#;
 
-const OPS: &[BranchOpSpec] = &[
+pub(crate) const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("activityQuery", "KbPayload!", "Query local SQLite action history."),
     BranchOpSpec::query("activityFeed", "KbPayload!", "Merged timeline across activity, self-heal, alerts, and transfers."),
     BranchOpSpec::query("metricsHistory", "KbPayload!", "Query historical CPU/memory/network/disk samples."),
@@ -51,10 +51,14 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("selfHealEnabled", "KbPayload!", "Read global self-healing kill-switch state."),
     BranchOpSpec::query("kbArticlesList", "KbPayload!", "List offline Colima Help articles for a locale."),
     BranchOpSpec::query("kbArticleGet", "KbPayload!", "Fetch a full offline Help article by slug."),
-    BranchOpSpec::query("kbArticlesSearch", "KbPayload!", "Full-text search offline Colima Help articles."),
-    BranchOpSpec::query("kbQuery", "KbPayload!", "Query Knowledge Bank troubleshooting solutions and anti-patterns."),
+    BranchOpSpec::query("kbArticlesSearch", "KbPayload!", "Full-text search offline Colima Help articles.")
+        .with_schema(r#"{"type":"object","properties":{"query":{"type":"string"},"locale":{"type":"string","enum":["en","vi","ja","zh"]}},"required":["query"]}"#)
+        .with_example("Search help articles for rosetta", "{ kbArticlesSearch(input: { query: \"rosetta\", locale: \"en\" }) { ok data } }"),
+    BranchOpSpec::query("kbQuery", "KbPayload!", "Query Knowledge Bank troubleshooting solutions and anti-patterns.")
+        .with_schema(r#"{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"#),
     BranchOpSpec::query("kbMemoriesAll", "KbPayload!", "List all stored agent preference and context memories."),
-    BranchOpSpec::query("kbMemoriesSearch", "KbPayload!", "FTS5 search agent memories."),
+    BranchOpSpec::query("kbMemoriesSearch", "KbPayload!", "FTS5 search agent memories.")
+        .with_schema(r#"{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"#),
     BranchOpSpec::query("aiConversations", "KbPayload!", "List saved AI chat conversations."),
     BranchOpSpec::query("aiHistory", "KbPayload!", "Load message history for an AI chat conversation."),
     BranchOpSpec::query("aiModels", "KbPayload!", "List models exposed by an AI provider endpoint."),
@@ -69,7 +73,8 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("alertsSaveRule", SideEffectHint::SeNone, "KbPayload!", "Create or update a threshold alert rule."),
     BranchOpSpec::mutation("alertsDeleteRule", SideEffectHint::SeIrreversible, "KbPayload!", "Delete a threshold alert rule."),
     BranchOpSpec::mutation("alertsBacktest", SideEffectHint::SeNone, "KbPayload!", "Backtest an alert rule against stored metrics history."),
-    BranchOpSpec::mutation("selfHealSaveRule", SideEffectHint::SeNone, "KbPayload!", "Update a self-healing rule mode, threshold, or cap."),
+    BranchOpSpec::mutation("selfHealSaveRule", SideEffectHint::SeNone, "KbPayload!", "Update a self-healing rule mode, threshold, or cap.")
+        .with_schema(r#"{"type":"object","properties":{"id":{"type":"string"},"enabled":{"type":"boolean"},"mode":{"type":"string","enum":["suggest","auto"]},"threshold":{"type":"number"}},"required":["id"]}"#),
     BranchOpSpec::mutation("selfHealSetEnabled", SideEffectHint::SeNone, "KbPayload!", "Toggle global self-healing kill switch."),
     BranchOpSpec::mutation("kbFeedback", SideEffectHint::SeNone, "KbPayload!", "Upvote or downvote a Knowledge Bank solution."),
     BranchOpSpec::mutation("kbSaveSolution", SideEffectHint::SeNone, "KbPayload!", "Save a structured troubleshooting solution to Knowledge Bank."),

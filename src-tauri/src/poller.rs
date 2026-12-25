@@ -32,10 +32,46 @@ pub struct InstancesUpdate {
 
 fn instances_changed(old: &[ColimaInstance], new: &[ColimaInstance]) -> bool {
     old.len() != new.len()
-        || old
-            .iter()
-            .zip(new.iter())
-            .any(|(a, b)| a.name != b.name || a.status != b.status)
+        || old.iter().zip(new.iter()).any(|(a, b)| {
+            a.name != b.name
+                || a.status != b.status
+                || a.cpus != b.cpus
+                || a.memory != b.memory
+                || a.disk != b.disk
+                || a.kubernetes != b.kubernetes
+        })
+}
+
+/// Immediately read Colima instances from disk and broadcast `instances-update`
+/// to both Desktop Tauri IPC (plus tray/capability invalidation) and SSE clients.
+pub async fn broadcast_instances_now() {
+    let Ok(parsed) =
+        tokio::task::spawn_blocking(crate::instance_reader::list_instances_fast).await
+    else {
+        return;
+    };
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+
+    if let Some(app) = crate::docker_state::global_app_handle() {
+        let state = app.state::<PollerState>();
+        {
+            let mut guard = state.instances.lock().await;
+            if instances_changed(&guard, &parsed) {
+                crate::commands::system_capabilities::invalidate();
+            }
+            *guard = parsed.clone();
+        }
+        crate::tray::refresh(app, &parsed);
+    }
+
+    let payload = serde_json::json!({
+        "instances": parsed,
+        "timestamp": ts,
+    });
+    crate::sse::emit_all("instances-update", &payload);
 }
 
 async fn refresh_once(handle: &AppHandle, instances: &Arc<Mutex<Vec<ColimaInstance>>>) {
@@ -169,6 +205,14 @@ mod tests {
         assert!(instances_changed(&running, &stopped));
         assert!(instances_changed(&running, &renamed));
         assert!(instances_changed(&running, &extra));
+
+        let mut resized = sample_instance("default", "Running");
+        resized.cpus = 8;
+        assert!(instances_changed(&running, &[resized]));
+
+        let mut more_ram = sample_instance("default", "Running");
+        more_ram.memory = 16;
+        assert!(instances_changed(&running, &[more_ram]));
     }
 
     #[test]

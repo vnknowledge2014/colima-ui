@@ -1,8 +1,10 @@
-//! ColimaUI Native GraphProtocol (`GAP v1.5.1` / `M19`) Supergraph Gateway.
+//! ColimaUI Native GraphProtocol (`GAP v2.0.1` / `M21`) Supergraph Gateway.
 //!
 //! Powered directly by `gap_server::EmbeddedGatewayBuilder` with 8 core in-process NGC branches
 //! (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox`), opt-in hot-mounted
-//! `M19` Computer-Use branches (`browser`, `computer`), LMAX Disruptor rings, `[exec.micro_batch]`
+//! `M19` Computer-Use branches (`browser`, `computer`), `M21` Adaptive Hardware-Symbiotic Engine
+//! (`HardwareProfile`, Aho-Corasick + SWAR `Redactor`, Cedar bitset evaluator, Bloom semi-join &
+//! SQLite `RotatingNegativeShield`), LMAX Disruptor rings, `[exec.micro_batch]`
 //! coalescing, Diamond Non-Blocking Audit Sequencer, Cedar-isolated `OperationCache`, pre-parse
 //! `ResponseCache`, multi-mode transport switching (`local_ipc` UDS with `GAPB` v1 + NDJSON,
 //! `offline_lan` PQC `lan+pqc://`, HTTP loopback), warm BLAKE3 `SnapshotCache`, Dual-Mode A2A
@@ -12,11 +14,13 @@
 pub mod a2a_agent;
 pub mod branches;
 pub mod decision;
+pub mod peer_connector;
 pub mod receipts;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -26,7 +30,7 @@ use gap_core::config::{
     DEFAULT_CUA_DENIED_APPS, DEFAULT_CUA_MAX_ACTIONS_PER_SESSION,
     DEFAULT_CUA_MAX_SCREENSHOT_BYTES, DEFAULT_CUA_SESSION_TIMEOUT_MS, GapConfig,
     MAX_CUA_MAX_ACTIONS_PER_SESSION, MAX_CUA_MAX_SCREENSHOT_BYTES, MAX_CUA_SESSION_TIMEOUT_MS,
-    MIN_CUA_SESSION_TIMEOUT_MS, Profile, has_forbidden_cua_scheme,
+    MIN_CUA_SESSION_TIMEOUT_MS, PeerTransportKind, Profile, has_forbidden_cua_scheme,
 };
 use gap_core::context::{
     Budget, Principal, PrincipalKind, RequestContext, TraceCtx,
@@ -35,9 +39,16 @@ use gap_core::decision::{DecideBatchRequest, DecisionBatchView, DecisionEvaluati
 use gap_core::ids::{IdempotencyKey, TenantId};
 use gap_core::snapshot::{OpKind, TrustTier};
 use gap_core::traits::{GraphqlEngine, GraphqlRequest, GraphqlResponse};
-use gap_core::transport_mode::{LocalIpcModeConfig, OfflineLanModeConfig, TransportModesConfig};
+use gap_core::transport_mode::{
+    EndpointUri, LocalIpcModeConfig, OfflineLanModeConfig, TransportModesConfig, TransportOrigin,
+};
 use gap_ngc_browser::{BrowserConnector, BrowserPolicy, CdpBrowserDriver};
 use gap_ngc_computer::{ComputerConnector, ComputerConnectorConfig};
+use gap_ngc_peer::config::PeerConnectorConfig;
+use gap_ngc_peer::connector::PeerConnector;
+use gap_ngc_peer::{StdioPeerConfig, StdioPeerTransport, UdsPeerConfig, UdsPeerTransport};
+use gap_ngc_sdk::core::{ServerConfig as SdkServerConfig, ServerCore};
+use gap_ngc_sdk::uds::CancellationToken;
 use gap_sec::audit::{ReceiptDecision, TaintSummary};
 use gap_sec::authn::crypto::hash::{blake3_hash, hex_encode};
 use gap_sec::authz::DEFAULT_CEDAR_SCHEMA;
@@ -69,7 +80,7 @@ const GATEWAY_DEADLINE_SECS: u64 = 300;
 const GATEWAY_BUDGET_UNITS: u32 = 50_000;
 const DESKTOP_HUMAN_ID: &str = "colima-desktop-human";
 
-/// Canonical v1.5.1 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
+/// Canonical v2.0.1 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GapEndpointsSummary {
@@ -268,6 +279,89 @@ struct CuaRuntimeState {
     computer_kill_switch: Option<gap_ngc_computer::KillSwitch>,
 }
 
+/// Live `M21` Adaptive Hardware-Symbiotic Engine telemetry (`spec/20-adaptive-engine.md`, `OPT-006`..`OPT-014`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GapAdaptiveEngineSummary {
+    pub simd_tier: String,
+    pub logical_cores: usize,
+    pub cache_line_bytes: usize,
+    pub recommended_hot_shards: usize,
+    pub recommended_bg_threads: usize,
+    pub bloom_semi_join: bool,
+    pub idempotency_shield: bool,
+    pub quantized_vector_mode: String,
+    pub redactor_automaton: bool,
+    pub cedar_bitset_eval: bool,
+    pub slot_pool_ring: bool,
+}
+
+/// Unified local subgraph status (`~/.gap/run/colima-ui.sock`, `cui ngc-stdio`, pure child mode & `gap.toml` snippets).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GapSubgraphSummary {
+    pub ngc_uds_enabled: bool,
+    pub ngc_uds_bound: bool,
+    pub ngc_uds_socket: String,
+    pub ngc_uds_error: Option<String>,
+    pub http_server_enabled: bool,
+    pub http_server_running: bool,
+    pub pure_child_mode: bool,
+    pub peer_callable_ops: usize,
+    pub cui_binary_path: Option<String>,
+    pub cui_sha256: Option<String>,
+    pub unix_gap_toml: String,
+    pub stdio_gap_toml: String,
+}
+
+/// Input payload for mounting an external local `unix://` or `stdio://` NGC peer branch (`FED-020`, `FED-021`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachLocalPeerInput {
+    pub branch_id: String,
+    pub transport: String,
+    pub endpoint: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub trust_tier: Option<String>,
+    #[serde(default)]
+    pub idle_ttl_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct NgcUdsSnapshot {
+    enabled: bool,
+    bound: bool,
+    socket_path: String,
+    error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct NgcUdsRuntime {
+    cancel: Option<CancellationToken>,
+    handle: Option<tokio::task::JoinHandle<()>>,
+    socket_path: Option<PathBuf>,
+}
+
+const CORE_BRANCH_IDS: &[&str] = &[
+    "system", "colima", "docker", "k8s", "security", "net", "kb", "sandbox",
+];
+
+static HEADLESS_STDIO_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Enables headless stdio mode (`cui ngc-stdio` / `cui mcp`) so Desktop sockets are never bound or unlinked.
+pub fn set_headless_stdio_mode(enabled: bool) {
+    HEADLESS_STDIO_MODE.store(enabled, Ordering::Release);
+}
+
+/// Returns `true` when running inside a serverless stdio command (`cui ngc-stdio` / `cui mcp`).
+pub fn is_headless_stdio_mode() -> bool {
+    HEADLESS_STDIO_MODE.load(Ordering::Acquire)
+}
+
 /// Live GraphProtocol gateway status DTO (`camelCase`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -294,6 +388,10 @@ pub struct GapStatusSummary {
     pub ipc_framing: String,
     pub ipc_socket_path: Option<String>,
     pub transport_modes: TransportModesStatusSnapshot,
+    #[serde(default)]
+    pub adaptive_engine: GapAdaptiveEngineSummary,
+    #[serde(default)]
+    pub subgraph: GapSubgraphSummary,
     pub cua: GapCuaStatusSummary,
     pub router: GapRouterStatusSummary,
     pub warnings: Vec<String>,
@@ -346,7 +444,7 @@ pub struct GapExecuteResponse {
     pub extensions: Option<Value>,
 }
 
-/// ColimaUI's embedded `GraphProtocol v1.5.1` supergraph runtime.
+/// ColimaUI's embedded `GraphProtocol v2.0.1` supergraph runtime.
 pub struct ColimaGapGateway {
     gateway: EmbeddedGateway,
     pub receipts: Arc<GapReceiptStore>,
@@ -358,6 +456,20 @@ pub struct ColimaGapGateway {
     cua_state: Arc<RwLock<CuaRuntimeState>>,
     router_config: Arc<RwLock<GapRouterSettings>>,
     decision_router: Arc<HotSwappableDecisionService>,
+    ngc_uds_runtime: Arc<tokio::sync::Mutex<NgcUdsRuntime>>,
+    ngc_uds_snapshot: Arc<RwLock<NgcUdsSnapshot>>,
+    ngc_uds_cancel: Arc<std::sync::Mutex<Option<CancellationToken>>>,
+    http_server_enabled: Arc<AtomicBool>,
+}
+
+impl Drop for ColimaGapGateway {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.ngc_uds_cancel.lock() {
+            if let Some(tok) = guard.take() {
+                tok.cancel();
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for ColimaGapGateway {
@@ -457,6 +569,27 @@ forbid (
     context.riskScore >= 100
         && !(context.approved && context.approverIsDifferent)
         && !context.isCompensation
+};
+
+@id("forbid-service-peer-desktop-local-ops")
+forbid (
+    principal,
+    action in [Action::"Discover", Action::"Execute", Action::"Mutate"],
+    resource
+) when {
+    principal.kind == "service"
+        && resource has id
+        && [
+            "system.uiNavigate",
+            "system.cliInstall",
+            "system.gapSetPeerInbound",
+            "system.gapSetTransportModes",
+            "system.gapLanPromotePeer",
+            "system.gapLanRevokePeer",
+            "system.gapConfigureBrowserCua",
+            "system.gapConfigureComputerCua",
+            "system.gapUnregisterBranch"
+        ].contains(resource.id)
 };
 "#
 }
@@ -836,7 +969,7 @@ impl ColimaGapGateway {
         .await
     }
 
-    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` and LMAX fast-path configuration (`GAP v1.5.1`).
+    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` and LMAX fast-path configuration (`GAP v2.0.1`).
     pub async fn build_with_options_and_cache(
         base_dir: &Path,
         api_tokens: &[(&str, &str)],
@@ -855,7 +988,7 @@ impl ColimaGapGateway {
         .await
     }
 
-    /// Builds a full native `EmbeddedGateway` with `ResponseCache`, `[exec.micro_batch]`, and System-1 Router v2 (`GAP v1.5.1`).
+    /// Builds a full native `EmbeddedGateway` with `ResponseCache`, `[exec.micro_batch]`, and System-1 Router v2 (`GAP v2.0.1`).
     pub async fn build_with_full_options(
         base_dir: &Path,
         api_tokens: &[(&str, &str)],
@@ -918,6 +1051,9 @@ impl ColimaGapGateway {
             .await
             .map_err(|e| format!("EmbeddedGateway build failed: {e}"))?;
 
+        let default_uds = peer_connector::default_ngc_uds_socket_path()
+            .to_string_lossy()
+            .into_owned();
         Ok(Self {
             gateway,
             receipts,
@@ -929,6 +1065,15 @@ impl ColimaGapGateway {
             cua_state: Arc::new(RwLock::new(CuaRuntimeState::default())),
             router_config: Arc::new(RwLock::new(validated_router)),
             decision_router,
+            ngc_uds_runtime: Arc::new(tokio::sync::Mutex::new(NgcUdsRuntime::default())),
+            ngc_uds_snapshot: Arc::new(RwLock::new(NgcUdsSnapshot {
+                enabled: false,
+                bound: false,
+                socket_path: default_uds,
+                error: None,
+            })),
+            ngc_uds_cancel: Arc::new(std::sync::Mutex::new(None)),
+            http_server_enabled: Arc::new(AtomicBool::new(!crate::api_server::is_ipc_only_env())),
         })
     }
 
@@ -964,8 +1109,37 @@ impl ColimaGapGateway {
         let ipc_sock = cfg!(unix).then(|| self.ipc_socket_path().to_string_lossy().into_owned());
         let transport_modes = self.gateway.transport_controller().status();
 
+        let hw = gap_core::hw_profile::HardwareProfile::detect();
+        let eng_cfg = &self.gateway.assembled().config.engine;
+        let simd_tier = match hw.simd_tier {
+            gap_core::hw_profile::SimdTier::Scalar => "scalar",
+            gap_core::hw_profile::SimdTier::Neon => "neon",
+            gap_core::hw_profile::SimdTier::NeonDotProd => "neon_dotprod",
+            gap_core::hw_profile::SimdTier::Avx2 => "avx2",
+            gap_core::hw_profile::SimdTier::Avx512Vnni => "avx512_vnni",
+        };
+        let quantized_vector_mode = match eng_cfg.quantized_vector_mode {
+            gap_core::hw_profile::VectorQuantMode::Auto => "auto",
+            gap_core::hw_profile::VectorQuantMode::Float32 => "float32",
+            gap_core::hw_profile::VectorQuantMode::Sq8 => "sq8",
+            gap_core::hw_profile::VectorQuantMode::Binary1Bit => "binary_1bit",
+        };
+        let adaptive_engine = GapAdaptiveEngineSummary {
+            simd_tier: simd_tier.to_owned(),
+            logical_cores: hw.logical_cores,
+            cache_line_bytes: hw.cache_line_bytes,
+            recommended_hot_shards: hw.recommended_hot_shards,
+            recommended_bg_threads: hw.recommended_bg_threads,
+            bloom_semi_join: eng_cfg.bloom_semi_join,
+            idempotency_shield: eng_cfg.idempotency_shield,
+            quantized_vector_mode: quantized_vector_mode.to_owned(),
+            redactor_automaton: eng_cfg.redactor_automaton,
+            cedar_bitset_eval: eng_cfg.cedar_bitset_eval,
+            slot_pool_ring: eng_cfg.slot_pool_ring,
+        };
+
         GapStatusSummary {
-            protocol_version: "1.5.1".to_owned(),
+            protocol_version: "2.0.1".to_owned(),
             issuer: self.receipts.issuer().to_owned(),
             snapshot_generation: snap.generation,
             branch_set_hash: hex_encode(&snap.branch_set_hash),
@@ -987,11 +1161,313 @@ impl ColimaGapGateway {
             ipc_framing: "gapb-v1+ndjson".to_owned(),
             ipc_socket_path: ipc_sock,
             transport_modes,
+            adaptive_engine,
+            subgraph: self.subgraph_summary(),
             cua: self.cua_status(),
             router: self.router_status(),
             warnings,
             endpoints: GapEndpointsSummary::default(),
         }
+    }
+
+    /// Updates the cached `http_server_enabled` flag reflected in [`GapSubgraphSummary`].
+    pub fn set_http_server_enabled(&self, enabled: bool) {
+        self.http_server_enabled.store(enabled, Ordering::Release);
+    }
+
+    /// Computes live [`GapSubgraphSummary`] for `~/.gap/run/colima-ui.sock`, `cui ngc-stdio`, and Pure Child mode.
+    pub fn subgraph_summary(&self) -> GapSubgraphSummary {
+        static CACHED_CUI_META: OnceLock<(Option<PathBuf>, Option<String>)> = OnceLock::new();
+        let (cui_path, cui_sha) = CACHED_CUI_META.get_or_init(|| {
+            let p = peer_connector::resolve_cui_binary_path();
+            let sha = p.as_deref().and_then(peer_connector::compute_file_sha256_hex);
+            (p, sha)
+        });
+        let snap = self
+            .ngc_uds_snapshot
+            .read()
+            .map_or_default(|g| g.clone());
+        let sock_path = if snap.socket_path.trim().is_empty() {
+            peer_connector::default_ngc_uds_socket_path()
+        } else {
+            PathBuf::from(&snap.socket_path)
+        };
+        let (unix_gap_toml, stdio_gap_toml) = peer_connector::build_master_gap_toml_snippets(
+            &sock_path,
+            cui_path.as_deref(),
+            cui_sha.as_deref(),
+        );
+        let http_running = crate::api_server::is_http_server_running();
+        let http_enabled =
+            !crate::api_server::is_ipc_only_env() && self.http_server_enabled.load(Ordering::Acquire);
+        GapSubgraphSummary {
+            ngc_uds_enabled: snap.enabled,
+            ngc_uds_bound: snap.bound,
+            ngc_uds_socket: sock_path.to_string_lossy().into_owned(),
+            ngc_uds_error: snap.error,
+            http_server_enabled: http_enabled,
+            http_server_running: http_running,
+            pure_child_mode: !http_enabled && !http_running,
+            peer_callable_ops: branches::all_peer_callable_ops().len(),
+            cui_binary_path: cui_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            cui_sha256: cui_sha.clone(),
+            unix_gap_toml,
+            stdio_gap_toml,
+        }
+    }
+
+    /// Hot-toggles the standard `~/.gap/run/colima-ui.sock` NGC peer UDS listener (`FED-020`).
+    #[cfg(unix)]
+    pub async fn enable_ngc_peer_uds(
+        self: &Arc<Self>,
+        enabled: bool,
+        socket_override: Option<PathBuf>,
+    ) -> Result<GapSubgraphSummary, String> {
+        let mut rt = self.ngc_uds_runtime.lock().await;
+        if let Some(tok) = rt.cancel.take() {
+            tok.cancel();
+        }
+        if let Some(handle) = rt.handle.take() {
+            let _ = handle.await;
+        }
+        if let Some(old_path) = rt.socket_path.take() {
+            let _ = fs::remove_file(old_path);
+        }
+        if let Ok(mut guard) = self.ngc_uds_cancel.lock() {
+            *guard = None;
+        }
+
+        let target_path = socket_override.unwrap_or_else(peer_connector::default_ngc_uds_socket_path);
+        let target_display = target_path.to_string_lossy().into_owned();
+
+        if !enabled {
+            if let Ok(mut snap) = self.ngc_uds_snapshot.write() {
+                *snap = NgcUdsSnapshot {
+                    enabled: false,
+                    bound: false,
+                    socket_path: target_display,
+                    error: None,
+                };
+            }
+            return Ok(self.subgraph_summary());
+        }
+
+        let listener = match gap_ngc_sdk::uds::bind_secure_uds(&target_path) {
+            Ok(l) => l,
+            Err(e) => {
+                let msg = format!("failed to bind NGC UDS `{target_display}`: {e}");
+                if let Ok(mut snap) = self.ngc_uds_snapshot.write() {
+                    *snap = NgcUdsSnapshot {
+                        enabled: true,
+                        bound: false,
+                        socket_path: target_display,
+                        error: Some(msg.clone()),
+                    };
+                }
+                return Err(msg);
+            }
+        };
+        let owner_uid = gap_ngc_sdk::uds::socket_owner_uid(&target_path)
+            .map_err(|e| format!("failed to inspect owner UID of `{target_display}`: {e}"))?;
+
+        let connector = peer_connector::ColimaPeerConnector::new(
+            Arc::clone(self),
+            TransportOrigin::LocalUnixSocket,
+            "colima-uds-peer",
+        )
+        .with_peer_uid(Some(owner_uid));
+        let core = Arc::new(ServerCore::new(connector, SdkServerConfig::default()));
+        let token = CancellationToken::new();
+        let serve_tok = token.clone();
+        let serve_path = target_path.clone();
+        let snap_ref = Arc::clone(&self.ngc_uds_snapshot);
+        let handle = tokio::spawn(async move {
+            let res = gap_ngc_sdk::uds::serve_uds_with_listener(
+                listener,
+                owner_uid,
+                core,
+                gap_ngc_sdk::uds::UdsServeOptions::default(),
+                serve_tok,
+            )
+            .await;
+            let _ = fs::remove_file(&serve_path);
+            if let Ok(mut snap) = snap_ref.write() {
+                snap.bound = false;
+                if let Err(err) = res {
+                    snap.error = Some(err.to_string());
+                }
+            }
+        });
+
+        rt.cancel = Some(token.clone());
+        rt.handle = Some(handle);
+        rt.socket_path = Some(target_path);
+        if let Ok(mut guard) = self.ngc_uds_cancel.lock() {
+            *guard = Some(token);
+        }
+        if let Ok(mut snap) = self.ngc_uds_snapshot.write() {
+            *snap = NgcUdsSnapshot {
+                enabled: true,
+                bound: true,
+                socket_path: target_display,
+                error: None,
+            };
+        }
+        Ok(self.subgraph_summary())
+    }
+
+    #[cfg(not(unix))]
+    pub async fn enable_ngc_peer_uds(
+        self: &Arc<Self>,
+        _enabled: bool,
+        _socket_override: Option<PathBuf>,
+    ) -> Result<GapSubgraphSummary, String> {
+        Err("NGC Unix domain socket listener is unavailable on non-Unix platforms".to_owned())
+    }
+
+    /// Hot-mounts an external local `unix://` or `stdio://` NGC peer subgraph (`FED-020`, `FED-021`).
+    /// Defaults to `TrustTier::T2` quarantine (`FED-025`).
+    pub async fn attach_local_peer(&self, input: AttachLocalPeerInput) -> Result<Value, String> {
+        let branch_id = input.branch_id.trim().to_ascii_lowercase();
+        if branch_id.len() < 2
+            || branch_id.len() > 62
+            || !branch_id.starts_with(|c: char| c.is_ascii_lowercase())
+            || !branch_id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        {
+            return Err(format!(
+                "Invalid branchId `{branch_id}` (must match [a-z][a-z0-9_-]{{1,61}})"
+            ));
+        }
+        if CORE_BRANCH_IDS.contains(&branch_id.as_str()) {
+            return Err(format!(
+                "Cannot override core ColimaUI branch `{branch_id}` with an external peer"
+            ));
+        }
+
+        let trust = match input
+            .trust_tier
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            None | Some("T2") | Some("t2") => TrustTier::T2,
+            Some("T1") | Some("t1") => TrustTier::T1,
+            Some(other) => {
+                return Err(format!(
+                    "Invalid trustTier `{other}` for local peer (expected T2 or T1; T0 reserved)"
+                ));
+            }
+        };
+
+        let transport_kind = match input.transport.trim().to_ascii_lowercase().as_str() {
+            "unix" | "uds" => PeerTransportKind::Unix,
+            "stdio" | "exec" => PeerTransportKind::Stdio,
+            other => {
+                return Err(format!(
+                    "Unsupported local peer transport `{other}` (expected unix or stdio)"
+                ));
+            }
+        };
+
+        let endpoint = input.endpoint.trim().to_owned();
+        let mut pcfg = PeerConnectorConfig::new(&branch_id, "colima-ui", &endpoint);
+        pcfg.transport = transport_kind;
+        pcfg.trust_tier = trust;
+
+        let redactor = Arc::new(Redactor::new());
+        let generation = match transport_kind {
+            PeerTransportKind::Unix => {
+                let mut uds_cfg = UdsPeerConfig::from_endpoint(&endpoint)
+                    .map_err(|e| format!("Invalid unix:// endpoint: {e}"))?;
+                uds_cfg.redactor = Arc::clone(&redactor);
+                let transport = UdsPeerTransport::new(uds_cfg);
+                let connector = PeerConnector::with_security(pcfg, transport, redactor, None)
+                    .map_err(|e| format!("Failed to build unix PeerConnector: {e}"))?;
+                self.gateway
+                    .register_branch(&branch_id, connector, trust)
+                    .await
+                    .map_err(|e| format!("Failed to register unix peer `{branch_id}`: {e}"))?
+            }
+            PeerTransportKind::Stdio => {
+                let parsed = EndpointUri::parse(&endpoint)
+                    .map_err(|e| format!("Invalid stdio:// endpoint: {}", e.reason))?;
+                let binary_path = parsed
+                    .path()
+                    .filter(|p| parsed.host().is_none() && p.starts_with('/'))
+                    .map(PathBuf::from)
+                    .ok_or_else(|| {
+                        "stdio:// endpoint must specify an absolute binary path (FED-021)"
+                            .to_owned()
+                    })?;
+                let sha256 = input
+                    .sha256
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        "stdio peer requires 64-hex `sha256` binary pinning (SEC-062)".to_owned()
+                    })?;
+                let mut allow_list = gap_sec::manifest::ExecAllowList::new();
+                allow_list
+                    .register(&binary_path, Some(sha256))
+                    .map_err(|e| format!("ExecAllowList rejected binary: {e}"))?;
+                let launcher = gap_sec::sandbox::SandboxLauncher::new(allow_list);
+                let mut stdio_cfg = StdioPeerConfig::new(
+                    binary_path,
+                    trust,
+                    self.base_dir.clone(),
+                    launcher,
+                )
+                .with_args(input.args);
+                if let Some(ttl_ms) = input.idle_ttl_ms {
+                    if !(1_000..=86_400_000).contains(&ttl_ms) {
+                        return Err("idleTtlMs must be within 1000..=86400000".to_owned());
+                    }
+                    stdio_cfg = stdio_cfg.with_idle_ttl(Duration::from_millis(ttl_ms));
+                }
+                stdio_cfg.redactor = Arc::clone(&redactor);
+                stdio_cfg.endpoint_hint = Some(endpoint.clone());
+                let transport = StdioPeerTransport::new(stdio_cfg)
+                    .map_err(|e| format!("Invalid stdio peer config: {e}"))?;
+                let connector = PeerConnector::with_security(pcfg, transport, redactor, None)
+                    .map_err(|e| format!("Failed to build stdio PeerConnector: {e}"))?;
+                self.gateway
+                    .register_branch(&branch_id, connector, trust)
+                    .await
+                    .map_err(|e| format!("Failed to register stdio peer `{branch_id}`: {e}"))?
+            }
+            _ => unreachable!("filtered above"),
+        };
+
+        Ok(json!({
+            "branchId": branch_id,
+            "transport": match transport_kind {
+                PeerTransportKind::Unix => "unix",
+                PeerTransportKind::Stdio => "stdio",
+                _ => "unknown",
+            },
+            "endpoint": endpoint,
+            "trustTier": match trust {
+                TrustTier::T0 => "T0",
+                TrustTier::T1 => "T1",
+                TrustTier::T2 => "T2",
+            },
+            "snapshotGeneration": generation,
+        }))
+    }
+
+    /// Detaches an externally mounted local peer branch (refuses core 8 ColimaUI branches).
+    pub async fn detach_local_peer(&self, branch_id: &str) -> Result<u64, String> {
+        let trimmed = branch_id.trim();
+        if CORE_BRANCH_IDS.contains(&trimmed) {
+            return Err(format!("Cannot detach core ColimaUI branch `{trimmed}`"));
+        }
+        self.gateway
+            .unregister_branch(trimmed)
+            .await
+            .map_err(|e| format!("Failed to detach peer branch `{trimmed}`: {e}"))
     }
 
     /// Returns the live status of opt-in `M19` Computer-Use branches (`browser`, `computer`).
@@ -1417,7 +1893,7 @@ impl ColimaGapGateway {
         self.base_dir.join("hub.sock")
     }
 
-    /// Returns live status across all 3 `GraphProtocol v1.5.1` transport modes (`OPS-050`).
+    /// Returns live status across all 3 `GraphProtocol v2.0.1` transport modes (`OPS-050`).
     pub fn transport_modes_status(&self) -> TransportModesStatusSnapshot {
         self.gateway.transport_controller().status()
     }
@@ -1673,6 +2149,44 @@ impl ColimaGapGateway {
         .map_err(|e| format!("failed to build GAP RequestContext: {}", e.message()))
     }
 
+    fn build_peer_context(
+        &self,
+        origin: TransportOrigin,
+        peer_subject: &str,
+        peer_uid: Option<u32>,
+        idempotency_key: Option<&str>,
+    ) -> Result<RequestContext, String> {
+        let principal = Principal::new(peer_subject, PrincipalKind::Service, self.tenant.clone())
+            .with_transport_origin(origin, peer_uid, None);
+        let mut principal = principal;
+        // Local peer callers intentionally exclude `admin:schema` and `tasks:decide`
+        // so desktop_local Cedar policies (INV-05) and human approval gates hold strictly.
+        principal.scopes = BTreeSet::from(["read:all".to_owned(), "mutate:run".to_owned()]);
+
+        let idem = match idempotency_key.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => Some(
+                IdempotencyKey::new(raw)
+                    .map_err(|e| format!("invalid idempotency key: {e}"))?,
+            ),
+            None => None,
+        };
+
+        let snap = self.gateway.assembled().snapshot_handle.pin();
+        let deadline = Instant::now() + Duration::from_secs(GATEWAY_DEADLINE_SECS);
+        RequestContext::try_new(
+            uuid::Uuid::now_v7(),
+            self.tenant.clone(),
+            principal,
+            deadline,
+            Budget::new(GATEWAY_BUDGET_UNITS),
+            TraceCtx::generate_root(true),
+            0,
+            idem,
+            snap,
+        )
+        .map_err(|e| format!("failed to build peer GAP RequestContext: {}", e.message()))
+    }
+
     /// Executes a GAP-QL document in-process as `colima-desktop-human` (`INV-03`).
     pub async fn execute_local(&self, req: GapExecuteRequest) -> GapExecuteResponse {
         let ctx = match self.build_desktop_context(req.idempotency_key.as_deref()) {
@@ -1689,6 +2203,45 @@ impl ColimaGapGateway {
                 };
             }
         };
+        self.execute_with_context(ctx, DESKTOP_HUMAN_ID, req).await
+    }
+
+    /// Executes a GAP-QL document as a `PrincipalKind::Service` peer with server-stamped [`TransportOrigin`].
+    pub async fn execute_as_peer(
+        &self,
+        req: GapExecuteRequest,
+        origin: TransportOrigin,
+        peer_subject: &str,
+        peer_uid: Option<u32>,
+    ) -> GapExecuteResponse {
+        let ctx = match self.build_peer_context(
+            origin,
+            peer_subject,
+            peer_uid,
+            req.idempotency_key.as_deref(),
+        ) {
+            Ok(c) => c,
+            Err(msg) => {
+                return GapExecuteResponse {
+                    data: None,
+                    errors: vec![GapErrorView {
+                        message: msg,
+                        code: Some("GAP_VALIDATION_ERROR".to_owned()),
+                        extensions: None,
+                    }],
+                    extensions: None,
+                };
+            }
+        };
+        self.execute_with_context(ctx, peer_subject, req).await
+    }
+
+    async fn execute_with_context(
+        &self,
+        ctx: RequestContext,
+        actor_id: &str,
+        req: GapExecuteRequest,
+    ) -> GapExecuteResponse {
 
         let mut ext_map = req
             .extensions
@@ -1786,7 +2339,7 @@ impl ColimaGapGateway {
                     policy_version_hex: self.policy_version_hex.clone(),
                     policy_version_u64: policy_u64,
                     decision,
-                    actor_chain: vec![DESKTOP_HUMAN_ID.to_owned()],
+                    actor_chain: vec![actor_id.to_owned()],
                     approval_proof_ref: None,
                     branches: Vec::new(),
                     operation_name: op_label,
@@ -1842,7 +2395,7 @@ impl ColimaGapGateway {
             .execute_local(GapExecuteRequest {
                 query: r#"{
                     gap {
-                        tasks(first: 50) {
+                        tasks(first: 100) {
                             nodes {
                                 id
                                 contextId
@@ -1879,6 +2432,9 @@ impl ColimaGapGateway {
             .iter()
             .filter(|n| {
                 n.get("pendingApproval").is_some_and(|p| !p.is_null())
+                    || n.get("pendingApprovals")
+                        .and_then(Value::as_array)
+                        .is_some_and(|arr| !arr.is_empty())
                     || n.get("state").and_then(Value::as_str) == Some("INPUT_REQUIRED")
             })
             .cloned()
@@ -1886,6 +2442,7 @@ impl ColimaGapGateway {
 
         json!({
             "pending": pending,
+            "pendingCount": pending.len(),
             "tasks": nodes,
             "errors": res.errors,
         })
@@ -1932,15 +2489,26 @@ pub async fn global_gateway() -> Result<Arc<ColimaGapGateway>, String> {
                     .ok()
                     .flatten()
                     .is_none_or(|v| !v.trim().eq_ignore_ascii_case("false"));
-            let gw = ColimaGapGateway::build_with_full_options(
-                &base_dir,
-                &[("colima-api-client", token.as_str())],
-                peer_inbound,
-                response_cache_enabled,
-                None,
-                router_config,
-            )
-            .await?;
+            #[cfg(unix)]
+            let ngc_uds_enabled =
+                crate::commands::knowledge_bank::get_setting("gap_ngc_uds".to_owned())
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_none_or(|v| !v.trim().eq_ignore_ascii_case("false"));
+            let http_server_enabled = crate::api_server::is_http_server_enabled().await;
+            let gw = Arc::new(
+                ColimaGapGateway::build_with_full_options(
+                    &base_dir,
+                    &[("colima-api-client", token.as_str())],
+                    peer_inbound,
+                    response_cache_enabled,
+                    None,
+                    router_config,
+                )
+                .await?,
+            );
+            gw.set_http_server_enabled(http_server_enabled);
             if !crate::path_util::is_test_environment() {
                 if let Some(raw_browser) =
                     crate::commands::knowledge_bank::get_setting("gap_cua_browser_config".to_owned())
@@ -1972,12 +2540,18 @@ pub async fn global_gateway() -> Result<Arc<ColimaGapGateway>, String> {
                 }
             }
             #[cfg(unix)]
-            if local_ipc_enabled && !crate::path_util::is_test_environment() {
+            if local_ipc_enabled && !crate::path_util::is_test_environment() && !is_headless_stdio_mode() {
                 if let Err(err) = gw.enable_local_ipc(true, None).await {
                     eprintln!("[colima-ui] warning: failed to bind local_ipc hub.sock: {err}");
                 }
             }
-            Ok(Arc::new(gw))
+            #[cfg(unix)]
+            if ngc_uds_enabled && !crate::path_util::is_test_environment() && !is_headless_stdio_mode() {
+                if let Err(err) = gw.enable_ngc_peer_uds(true, None).await {
+                    eprintln!("[colima-ui] warning: failed to bind NGC peer UDS colima-ui.sock: {err}");
+                }
+            }
+            Ok(gw)
         })
         .await
         .cloned()

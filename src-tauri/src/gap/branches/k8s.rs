@@ -23,7 +23,7 @@ use super::{
 use crate::commands::{k8s_cluster, k8s_migration, k8s_resources, kind, kubernetes};
 use crate::validation::is_valid_k8s_name;
 
-const TYPES_SDL: &str = r#"
+pub(crate) const TYPES_SDL: &str = r#"
 type K8sPayload {
   ok: Boolean!
   data: JSON
@@ -35,7 +35,7 @@ type K8sEvent {
 }
 "#;
 
-const OPS: &[BranchOpSpec] = &[
+pub(crate) const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("k8sCheck", "K8sPayload!", "Check kubectl cluster connectivity."),
     BranchOpSpec::query("k8sNamespaces", "K8sPayload!", "List Kubernetes namespaces."),
     BranchOpSpec::query("k8sPods", "K8sPayload!", "List pods in a namespace (or all)."),
@@ -47,7 +47,9 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("k8sNodesJson", "K8sPayload!", "List Kubernetes cluster nodes as JSON."),
     BranchOpSpec::query("k8sEvents", "K8sPayload!", "List Kubernetes events sorted by timestamp."),
     BranchOpSpec::query("k8sEventsJson", "K8sPayload!", "List Kubernetes events as JSON."),
-    BranchOpSpec::query("k8sResources", "K8sPayload!", "List arbitrary allowlisted Kubernetes resource kinds."),
+    BranchOpSpec::query("k8sResources", "K8sPayload!", "List arbitrary allowlisted Kubernetes resource kinds.")
+        .with_schema(r#"{"type":"object","properties":{"kind":{"type":"string"},"namespace":{"type":"string"}},"required":["kind"]}"#)
+        .with_example("List Deployments in default namespace", "{ k8sResources(input: { kind: \"deployments\", namespace: \"default\" }) { ok data } }"),
     BranchOpSpec::query("k8sYaml", "K8sPayload!", "Fetch live YAML manifest for a Kubernetes resource."),
     BranchOpSpec::query("k8sContexts", "K8sPayload!", "List available kubeconfig contexts."),
     BranchOpSpec::query("k8sCurrentContext", "K8sPayload!", "Get the active kubeconfig context."),
@@ -62,20 +64,27 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("k8sRoutes", "K8sPayload!", "Inspect OpenShift Routes (degrades cleanly when route.openshift.io is absent)."),
     BranchOpSpec::query("k8sWorkloadExport", "K8sPayload!", "Export sanitized portable YAML for an allowlisted Kubernetes workload."),
     // Mutations
-    BranchOpSpec::mutation("k8sDeletePod", SideEffectHint::SeIrreversible, "K8sPayload!", "Delete a Kubernetes pod."),
-    BranchOpSpec::mutation("k8sScale", SideEffectHint::SeNone, "K8sPayload!", "Scale a Kubernetes deployment replica count."),
+    BranchOpSpec::mutation("k8sDeletePod", SideEffectHint::SeIrreversible, "K8sPayload!", "Delete a Kubernetes pod.")
+        .with_schema(r#"{"type":"object","properties":{"namespace":{"type":"string"},"name":{"type":"string"}},"required":["namespace","name"]}"#),
+    BranchOpSpec::mutation("k8sScale", SideEffectHint::SeNone, "K8sPayload!", "Scale a Kubernetes deployment replica count.")
+        .with_schema(r#"{"type":"object","properties":{"namespace":{"type":"string"},"name":{"type":"string"},"replicas":{"type":"integer","minimum":0}},"required":["namespace","name","replicas"]}"#)
+        .with_example("Scale deployment to 3 replicas", "mutation { k8sScale(input: { namespace: \"default\", name: \"web\", replicas: 3 }) { ok data } }"),
     BranchOpSpec::mutation("k8sGenericScale", SideEffectHint::SeNone, "K8sPayload!", "Scale any scalable Kubernetes workload resource."),
-    BranchOpSpec::mutation("k8sNodeAction", SideEffectHint::SeNone, "K8sPayload!", "Cordon, uncordon, or drain a Kubernetes node."),
+    BranchOpSpec::mutation("k8sNodeAction", SideEffectHint::SeNone, "K8sPayload!", "Cordon, uncordon, or drain a Kubernetes node.")
+        .with_schema(r#"{"type":"object","properties":{"node":{"type":"string"},"action":{"type":"string","enum":["cordon","uncordon","drain"]}},"required":["node","action"]}"#)
+        .with_example("Cordon a Kubernetes node", "mutation { k8sNodeAction(input: { node: \"colima\", action: \"cordon\" }) { ok data } }"),
     BranchOpSpec::mutation("k8sDeleteResource", SideEffectHint::SeIrreversible, "K8sPayload!", "Delete an allowlisted Kubernetes resource."),
     BranchOpSpec::mutation("k8sRestart", SideEffectHint::SeNone, "K8sPayload!", "Rollout-restart a Kubernetes workload."),
-    BranchOpSpec::mutation("k8sSetContext", SideEffectHint::SeNone, "K8sPayload!", "Switch active kubeconfig context."),
+    BranchOpSpec::mutation("k8sSetContext", SideEffectHint::SeNone, "K8sPayload!", "Switch active kubeconfig context.")
+        .with_schema(r#"{"type":"object","properties":{"context":{"type":"string"}},"required":["context"]}"#),
     BranchOpSpec::mutation("k8sApply", SideEffectHint::SeNone, "K8sPayload!", "Apply a Kubernetes YAML manifest."),
     BranchOpSpec::mutation_reversible("k8sPfStart", "k8sPfStop", "K8sPayload!", "Start a managed kubectl port-forward."),
     BranchOpSpec::mutation("k8sPfStop", SideEffectHint::SeNone, "K8sPayload!", "Stop a managed kubectl port-forward by local port."),
     BranchOpSpec::mutation("k8sExec", SideEffectHint::SeNone, "K8sPayload!", "Open or run exec shell on a pod."),
     BranchOpSpec::mutation("kindCreate", SideEffectHint::SeNone, "K8sPayload!", "Create a local kind cluster."),
     BranchOpSpec::mutation("kindDelete", SideEffectHint::SeIrreversible, "K8sPayload!", "Permanently delete a local kind cluster."),
-    BranchOpSpec::mutation("k8sWorkloadMigrate", SideEffectHint::SeNone, "K8sPayload!", "Clean and apply (or dry-run) a Kubernetes workload manifest across namespaces or contexts."),
+    BranchOpSpec::mutation("k8sWorkloadMigrate", SideEffectHint::SeNone, "K8sPayload!", "Clean and apply (or dry-run) a Kubernetes workload manifest across namespaces or contexts.")
+        .with_schema(r#"{"type":"object","properties":{"yaml":{"type":"string"},"targetNamespace":{"type":"string"},"targetContext":{"type":"string"},"dryRun":{"type":"boolean"}},"required":["yaml"]}"#),
     // Subscription
     BranchOpSpec::subscription(
         "k8sPodLogStream",

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, cleanup, screen, waitFor } from "@testing-library/svelte";
+import { render, cleanup, screen, waitFor, fireEvent } from "@testing-library/svelte";
 
 const { mockGapOp, mockGapExecute, mockInvokeThinShell } = vi.hoisted(() => ({
   mockGapOp: vi.fn(),
@@ -110,16 +110,37 @@ describe("Settings.svelte", () => {
           customCaEnvVar: null,
         };
       }
+      if (op === "containerModes") {
+        return {
+          profile: "default",
+          activeMode: "normal",
+          autoSave: true,
+          confirmBeforeSwitch: false,
+          linkVmResources: false,
+          autoRestartVm: false,
+          pinnedContainers: ["traefik"],
+          lastSwitchedAt: 1700000000,
+          inSync: true,
+          liveRunningCount: 1,
+          unsavedAdded: [],
+          unsavedRemoved: [],
+          modes: [
+            { mode: "minimum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 2, memoryGib: 4 } },
+            { mode: "normal", initialized: true, savedCount: 1, containers: [{ name: "web", lastId: "1", image: "nginx", desiredState: "running" }], updatedAt: 1700000000, source: "auto", vmProfile: { cpu: 4, memoryGib: 8 } },
+            { mode: "maximum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 8, memoryGib: 16 } },
+          ],
+        };
+      }
       if (op === "gapStatus") {
         return {
-          protocolVersion: "1.5.1",
+          protocolVersion: "2.0.1",
           issuer: "did:web:localhost:colima-ui",
           snapshotGeneration: 1,
           branchSetHash: "abc",
           branchCount: 8,
-          operationCount: 311,
-          readOnlyCount: 161,
-          mutatingCount: 150,
+          operationCount: 321,
+          readOnlyCount: 164,
+          mutatingCount: 157,
           policyVersionHex: "0x1",
           policyVersionU64: 1,
           ed25519KeyId: "k1",
@@ -127,6 +148,20 @@ describe("Settings.svelte", () => {
           pendingApprovals: 0,
           receiptCount: 0,
           peerInbound: false,
+          subgraph: {
+            ngcUdsEnabled: true,
+            ngcUdsBound: true,
+            ngcUdsSocket: "/Users/test/.gap/run/colima-ui.sock",
+            ngcUdsError: null,
+            httpServerEnabled: true,
+            httpServerRunning: true,
+            pureChildMode: false,
+            peerCallableOps: 300,
+            cuiBinaryPath: "/Users/test/.cargo/bin/cui",
+            cuiSha256: "abcdef",
+            unixGapToml: "[[branches]]\nid = \"colima_ui\"\n[branches.peer]\ntransport = \"unix\"",
+            stdioGapToml: "[[branches]]\nid = \"colima_ui\"\n[branches.peer]\ntransport = \"stdio\"",
+          },
           warnings: [],
           endpoints: {
             graphql: "/graphql",
@@ -163,7 +198,7 @@ describe("Settings.svelte", () => {
     cleanup();
   });
 
-  it("renders Settings sections, TLS trust metrics, and About badge", async () => {
+  it("renders 5-category Settings tabs, switches categories, jumps via search, and loads API sections", async () => {
     render(Settings, {
       props: {
         systemInfo: {
@@ -179,7 +214,30 @@ describe("Settings.svelte", () => {
 
     expect(screen.getAllByText("About ColimaUI").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("navigation", { name: /settings sections/i })).toBeInTheDocument();
-    expect(screen.getByRole("searchbox", { name: /search settings/i })).toBeInTheDocument();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent?.trim())).toEqual([
+      "General",
+      "Runtime & Containers",
+      "Registries & Security",
+      "AI & Decision Engine",
+      "Protocol & Extensions",
+    ]);
+    const searchBox = screen.getByRole("searchbox", { name: /search settings/i });
+    expect(searchBox).toBeInTheDocument();
+
+    // Switch to Runtime & Containers and verify Container Modes settings card
+    await fireEvent.click(screen.getByRole("tab", { name: /runtime & containers/i }));
+    expect(screen.getByRole("tab", { name: /runtime & containers/i })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText(/Auto-save last used containers/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /AI Suggest by Hardware/i })).toBeInTheDocument();
+
+    // Search cross-category for registries and jump directly into Registries & Security tab
+    await fireEvent.input(searchBox, { target: { value: "keychain" } });
+    const hit = await screen.findByRole("option", { name: /Container Registries & Proxy/i });
+    await fireEvent.click(hit);
+    expect(screen.getByRole("tab", { name: /registries & security/i })).toHaveAttribute("aria-selected", "true");
+    expect(searchBox).toHaveValue("");
+
     expect(await screen.findByText("291")).toBeInTheDocument();
     expect(await screen.findByText("Docker Hub (docker.io)")).toBeInTheDocument();
     await waitFor(() => {
@@ -190,6 +248,10 @@ describe("Settings.svelte", () => {
       expect(mockGapOp).toHaveBeenCalledWith("query", "registryPresets");
       expect(mockGapOp).toHaveBeenCalledWith("query", "registryList");
       expect(mockGapOp).toHaveBeenCalledWith("query", "registryProxyGet");
+      expect(mockGapOp).toHaveBeenCalledWith("query", "containerModes", { profile: "default" });
     });
+    await fireEvent.click(screen.getByRole("tab", { name: /protocol & extensions/i }));
+    expect(await screen.findByText(/NGC Subgraph Socket/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Connect to a Master Supergraph/i)).toBeInTheDocument();
   });
 });

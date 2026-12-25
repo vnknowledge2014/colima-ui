@@ -7,6 +7,7 @@ import { setVisibleInterval } from "./visibleInterval";
 import { globalToast } from "./globalToast";
 import { t } from "./i18n.svelte";
 import { normalizeError, errorMessage } from "./errors";
+import { applyModeOverview, recomputeLiveModeDrift } from "../store/containerModes.svelte";
 
 import { isRunningInTauri } from "./env";
 let _refetchRetryCount = 0;
@@ -45,6 +46,28 @@ export function mergeSystemInfo(prev: SystemInfo | null, next: SystemInfo): Syst
   return next;
 }
 
+export async function refreshInstancesFast() {
+  try {
+    const instanceList = await colimaApi.listInstances();
+    dashboardState.colimaInstances = instanceList;
+    dashboardState.instancesLoaded = true;
+  } catch {
+    // Keep existing instances visible during transient probe failures.
+  }
+}
+
+export async function refreshContainersFast() {
+  try {
+    const list = await dockerApi.listContainers(true);
+    dockerState.containers = list;
+    dockerState.containersError = null;
+    dockerState.loading = false;
+    recomputeLiveModeDrift(dockerState.containers);
+  } catch {
+    // Keep existing containers visible during transient daemon errors.
+  }
+}
+
 export async function refreshManual() {
   try {
     const [instanceList, sysInfo] = await Promise.all([
@@ -73,6 +96,7 @@ export async function refetchAllResources() {
     dockerState.containers = containersRes.value;
     dockerState.containersError = null;
     dockerState.loading = false;
+    recomputeLiveModeDrift(dockerState.containers);
   } else {
     fetchFailed = true;
     dockerState.containers = [];
@@ -136,6 +160,7 @@ function handleDockerStateUpdated(data: { containers?: unknown[]; images?: unkno
   dockerState.images = (data.images || []).map((i) => normalizeImage(i as Record<string, unknown>));
   dockerState.containersError = null;
   dockerState.loading = false;
+  recomputeLiveModeDrift(dockerState.containers);
   
   setTimeout(() => {
     volumesApi.listVolumes().then((v) => { resourceState.volumes = v; resourceState.volumesLoading = false; }).catch(() => {});
@@ -226,6 +251,11 @@ export function startDataPoller() {
           showUnsupportedRuntimeToast(event.payload)
         )
       );
+      trackUnlisten(
+        mod.listen("container-modes-updated", (event: { payload: unknown }) => {
+          applyModeOverview(event.payload);
+        })
+      );
       // Tray menu navigation (container click / Help) drives the active page.
       trackUnlisten(
         mod.listen("navigate", (event: { payload?: { page?: unknown } }) => {
@@ -288,6 +318,7 @@ export function startDataPoller() {
           "docker-connection-lost",
           "docker-reconnected",
           "docker-unsupported-runtime",
+          "container-modes-updated",
         ],
       },
       field: "dockerEvents",
@@ -301,6 +332,8 @@ export function startDataPoller() {
           handleConnectionLost();
         } else if (ev.topic === "docker-reconnected") {
           refetchAllResources();
+        } else if (ev.topic === "container-modes-updated") {
+          applyModeOverview(ev.data);
         } else if (
           ev.topic === "docker-unsupported-runtime" &&
           ev.data &&

@@ -16,14 +16,14 @@ use super::{
 };
 use crate::commands::sandbox;
 
-const TYPES_SDL: &str = r#"
+pub(crate) const TYPES_SDL: &str = r#"
 type SandboxPayload {
   ok: Boolean!
   data: JSON
 }
 "#;
 
-const OPS: &[BranchOpSpec] = &[
+pub(crate) const OPS: &[BranchOpSpec] = &[
     // Queries
     BranchOpSpec::query(
         "sandboxList",
@@ -39,7 +39,9 @@ const OPS: &[BranchOpSpec] = &[
         "sandboxDiff",
         "SandboxPayload!",
         "Compute unified diff and line statistics inside a sandbox workspace.",
-    ),
+    )
+    .with_schema(r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#)
+    .with_example("Inspect diff for agent-fix sandbox", "{ sandboxDiff(input: { name: \"agent-fix\" }) { ok data } }"),
     BranchOpSpec::query(
         "sandboxMcpConfig",
         "SandboxPayload!",
@@ -51,7 +53,9 @@ const OPS: &[BranchOpSpec] = &[
         SideEffectHint::SeNone,
         "SandboxPayload!",
         "Create an isolated Git archive sandbox workspace and hardened container.",
-    ),
+    )
+    .with_schema(r#"{"type":"object","properties":{"name":{"type":"string"},"repoPath":{"type":"string"},"gitRef":{"type":"string"},"baseImage":{"type":"string"},"allowNetwork":{"type":"boolean"}},"required":["name","repoPath"]}"#)
+    .with_example("Create an isolated coding sandbox", "mutation { sandboxCreate(input: { name: \"agent-fix\", repoPath: \".\", gitRef: \"HEAD\" }) { ok data } }"),
     BranchOpSpec::mutation(
         "sandboxExec",
         SideEffectHint::SeNone,
@@ -75,7 +79,8 @@ const OPS: &[BranchOpSpec] = &[
         SideEffectHint::SeIrreversible,
         "SandboxPayload!",
         "Permanently remove a sandbox container and its isolated workspace directory.",
-    ),
+    )
+    .with_schema(r#"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#),
 ];
 
 #[derive(Debug, Default)]

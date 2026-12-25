@@ -17,13 +17,13 @@
     {
       targetSelector: '[data-tour-id="sidebar-nav"]',
       title: "Sidebar Navigation",
-      body: "Navigate between features using the sidebar. It's organized into sections: Overview, Docker, Infrastructure, and Tools.",
+      body: "Navigate across five clear groups: Workspace, Docker Resources, Infrastructure, Observe & Secure, and AI & Developer.",
       position: "right",
     },
     {
       targetSelector: '[data-tour-id="nav-dashboard"]',
       title: "Dashboard",
-      body: "Monitor your VMs and Docker resources at a glance. See real-time stats for instances, containers, images, and more.",
+      body: "Monitor VMs, engine resources, and switch Container Modes (Minimum / Normal / Maximum) at a glance.",
       position: "right",
     },
     {
@@ -34,26 +34,20 @@
     },
     {
       targetSelector: '[data-tour-id="nav-containers"]',
-      title: "Docker Containers",
-      body: "View and manage Docker containers. Run new containers, inspect logs, execute commands, and monitor resource usage.",
+      title: "Containers & Modes",
+      body: "Manage Docker containers and switch instantaneously between Minimum, Normal, and Maximum modes that remember your last-used containers.",
       position: "right",
     },
     {
       targetSelector: '[data-tour-id="nav-terminal"]',
       title: "Terminal Access",
-      body: "SSH into your Colima instances directly from the browser. Open multiple terminal sessions in tabs.",
-      position: "right",
-    },
-    {
-      targetSelector: '[data-tour-id="nav-dockerfile"]',
-      title: "Dockerfile Generator",
-      body: "Generate Dockerfiles with pre-built templates and AI assistance. Supports Node.js, Python, Go, Rust, and more.",
+      body: "SSH into your Colima instances or open interactive container shells directly inside tabbed PTY sessions.",
       position: "right",
     },
     {
       targetSelector: '[data-tour-id="nav-settings"]',
-      title: "Settings & System",
-      body: "Check system dependency status, view Docker disk usage, and manage application preferences.",
+      title: "Settings (⌘,)",
+      body: "Pinned in the footer and organized into 5 searchable categories: General, Runtime & Containers, Registries & Security, AI & Decision Engine, and Protocol & Extensions.",
       position: "right",
     },
   ];

@@ -20,7 +20,7 @@ describe("gapApi", () => {
 
   it("calls system.gapStatus via gapOp and normalizes endpoints", async () => {
     const status = {
-      protocolVersion: "1.5.1",
+      protocolVersion: "2.0.1",
       issuer: "did:web:localhost:colima-ui",
       snapshotGeneration: 2,
       branchSetHash: "hash-branches-2",
@@ -41,6 +41,19 @@ describe("gapApi", () => {
       preParseResponseCache: true,
       ipcFraming: "gapb-v1+ndjson",
       ipcSocketPath: "/Users/test/.colima-ui/gap/hub.sock",
+      adaptiveEngine: {
+        simdTier: "avx2",
+        logicalCores: 16,
+        cacheLineBytes: 64,
+        recommendedHotShards: 12,
+        recommendedBgThreads: 4,
+        bloomSemiJoin: true,
+        idempotencyShield: true,
+        quantizedVectorMode: "auto",
+        redactorAutomaton: true,
+        cedarBitsetEval: true,
+        slotPoolRing: true,
+      },
       warnings: [],
       endpoints: {
         graphql: "/graphql",
@@ -58,7 +71,9 @@ describe("gapApi", () => {
     const res = await gapApi.getStatus();
 
     expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapStatus");
-    expect(res.protocolVersion).toBe("1.5.1");
+    expect(res.protocolVersion).toBe("2.0.1");
+    expect(res.adaptiveEngine?.simdTier).toBe("avx2");
+    expect(res.adaptiveEngine?.cedarBitsetEval).toBe(true);
     expect(res.snapshotCacheHit).toBe(true);
     expect(res.responseCacheEnabled).toBe(true);
     expect(res.operationCacheEnabled).toBe(true);
@@ -213,6 +228,37 @@ describe("gapApi", () => {
     expect(approvals[0]?.id).toBe("appr-1");
     expect(approvals[0]?.taskId).toBe("task-1");
 
+    vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
+      pending: [
+        {
+          id: "task-multi",
+          contextId: "ctx-multi",
+          state: "INPUT_REQUIRED",
+          pendingApprovals: [
+            {
+              id: "appr-m1",
+              action: "docker.removeContainer",
+              summary: "Remove c1",
+              sideEffect: "IRREVERSIBLE",
+              expiresAt: "2026-12-10T00:00:00Z",
+            },
+            {
+              id: "appr-m2",
+              action: "docker.removeContainer",
+              summary: "Remove c2",
+              sideEffect: "IRREVERSIBLE",
+              expiresAt: "2026-12-10T00:00:00Z",
+            },
+          ],
+          createdAt: "2026-12-09T00:00:00Z",
+        },
+      ],
+      pendingCount: 1,
+    });
+    const multiApprovals = await gapApi.listApprovals();
+    expect(multiApprovals).toHaveLength(2);
+    expect(multiApprovals.map((a) => a.id)).toEqual(["appr-m1", "appr-m2"]);
+
     vi.mocked(gapClient.gapExecute).mockResolvedValueOnce({
       data: {
         gap: {
@@ -263,7 +309,7 @@ describe("gapApi", () => {
     expect(builtinExplain.operations).toEqual(["__metaGraph"]);
   });
 
-  it("supports v1.5.1 transport mode toggles, caching settings, and LAN QR pairing ops", async () => {
+  it("supports v2.0.1 transport mode toggles, caching settings, and LAN QR pairing ops", async () => {
     vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
       local_ipc: { mode: "local_ipc", enabled: true, bound_endpoint: "unix:///tmp/hub.sock", auxiliary_endpoint: null, active_connections: 0 },
       offline_lan: { mode: "offline_lan", enabled: false, bound_endpoint: null, auxiliary_endpoint: null, active_connections: 0 },
@@ -331,7 +377,7 @@ describe("gapApi", () => {
     });
   });
 
-  it("supports v1.5.1 CUA and System-1 Router v2 ops", async () => {
+  it("supports v2.0.1 CUA and System-1 Router v2 ops", async () => {
     vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
       browser: { enabled: false, trustTier: "T2", killSwitchTripped: false },
       computer: { enabled: false, trustTier: "T2", killSwitchTripped: false },

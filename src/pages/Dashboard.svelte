@@ -4,6 +4,7 @@
   import { parseItems } from "../lib/k8sUtils";
   import { dashboardState, dockerState, resourceState } from "../store.svelte";
   import { t } from "../lib/i18n.svelte";
+  import ContainerModeBar from "../components/containers/ContainerModeBar.svelte";
 
   let { systemInfo, loading, onNavigate }: {
     systemInfo: SystemInfo | null;
@@ -311,6 +312,9 @@
           </svg>
         </div>
         <span class="dash-section-title">Docker Engine</span>
+        <div class="dash-header-modes">
+          <ContainerModeBar compact />
+        </div>
       </div>
       <div class="dash-grid-5">
         <button class="metric-card metric-card-blue" onclick={() => onNavigate("containers")}>
@@ -545,8 +549,15 @@
   .dash-section-header {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
     margin-bottom: 14px;
+  }
+
+  .dash-header-modes {
+    margin-left: auto;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .dash-section-icon {

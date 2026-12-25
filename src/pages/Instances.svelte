@@ -3,11 +3,20 @@
   import { colimaApi, kindApi, sysMethods, aiApi, type ColimaInstance, type StartConfig, type HostSpecs } from "../lib/api";
   import { globalToast } from "../lib/globalToast";
   import { t } from "../lib/i18n.svelte";
-  import { dashboardState } from "../store.svelte";
+  import { dashboardState, dockerState } from "../store.svelte";
   import { handleInstanceStarted, handleInstanceStopping, getCurrentPresetForInstance, BUILT_IN_PRESETS } from "../lib/presetStateManager";
   import { getAppSetting } from "../lib/settingsStore.svelte";
   import { setVisibleInterval } from "../lib/visibleInterval";
   import { normalizeMemoryToGiB, normalizeDiskToGiB } from "../lib/normalizers";
+  import { refreshContainersFast } from "../lib/dataPoller";
+  import ContainerModeBar from "../components/containers/ContainerModeBar.svelte";
+  import {
+    clearPendingVmRestart,
+    containerModeState,
+    getModeOverview,
+    loadContainerModes,
+  } from "../store/containerModes.svelte";
+  import type { ContainerMode } from "../lib/api/containerModes";
 
   interface InstancePreset {
     id: string; label: string; cpus: number; memory: number; disk: number;
@@ -45,8 +54,18 @@
   });
   let confirm = $state<{ title: string; message: string; confirmLabel: string; danger: boolean; onConfirm: () => void; onCancel?: () => void } | null>(null);
   let selected = $state<{ type: "colima"; data: ColimaInstance } | { type: "kind"; name: string } | null>(null);
-  let kindClusters = $state<string[]>([]);
-  let kindLoading = $state(true);
+  const kindClusters = $derived(dashboardState.kindClusters);
+  const kindLoading = $derived(!dashboardState.kindLoaded);
+
+  function profileIdFor(name: string): string {
+    return name === "colima" ? "default" : name.replace(/^colima-/, "");
+  }
+
+  function modeShortLabel(mode: ContainerMode): string {
+    if (mode === "minimum") return t("modes.minimum_short", { default: "Min" });
+    if (mode === "maximum") return t("modes.maximum_short", { default: "Max" });
+    return t("modes.normal_short", { default: "Normal" });
+  }
 
   // New Instance State
   let newConfig = $state<StartConfig>({
@@ -148,15 +167,22 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
   async function fetchKind() {
     try {
       const raw = await kindApi.list();
-      kindClusters = raw.trim().split("\n").filter(Boolean).filter(c => c !== "No kind clusters found.");
+      dashboardState.kindClusters = raw
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .filter((c) => c !== "No kind clusters found.");
     } catch {
-      kindClusters = [];
+      if (!dashboardState.kindLoaded) {
+        dashboardState.kindClusters = [];
+      }
     }
-    kindLoading = false;
+    dashboardState.kindLoaded = true;
   }
 
   onMount(() => {
     fetchKind();
+    void loadContainerModes("default");
     // Keep the Kind cluster list current even when clusters are created or
     // deleted outside this page (CLI, other tabs, the AI assistant). Without
     // polling, a stale in-memory list silently omits new clusters until the
@@ -239,7 +265,14 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
       }
       const past: Record<string, string> = { start: "started", stop: "stopped", restart: "restarted" };
       globalToast("success", `Instance '${profile}' ${past[action]}`);
+      clearPendingVmRestart(profile);
       onRefresh();
+      void Promise.allSettled([
+        loadContainerModes(profile, { force: true, silent: true }),
+        typeof refreshContainersFast === "function"
+          ? refreshContainersFast()
+          : Promise.resolve(),
+      ]);
     } catch (e) {
       globalToast("error", `${action} failed: ${e}`);
     } finally {
@@ -359,11 +392,16 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
           {@const isStarting = statusLower === "starting"}
           {@const isUnhealthy = statusLower === "unhealthy"}
           {@const isSelected = selected?.type === "colima" && selected.data.name === inst.name}
+          {@const itemProfile = profileIdFor(inst.name)}
+          {@const itemModeOv = getModeOverview(itemProfile)}
           <div role="button" tabindex="0" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => selected = { type: "colima", data: inst }} class="inst-item" style="padding: 10px 14px; cursor: pointer; display: flex; align-items: center; gap: 10px; background: {isSelected ? 'var(--bg-card-hover)' : 'transparent'}; border-left: 3px solid {isSelected ? 'var(--accent-blue)' : 'transparent'};">
             <div style="width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: {isRunning ? 'var(--accent-green)' : isStarting ? 'var(--accent-yellow)' : isUnhealthy ? 'var(--accent-red)' : 'var(--text-muted)'}; box-shadow: {isRunning ? '0 0 6px var(--accent-green)' : isStarting ? '0 0 6px var(--accent-yellow)' : isUnhealthy ? '0 0 6px var(--accent-red)' : 'none'};"></div>
             <div style="flex: 1; min-width: 0;">
-              <div style="font-weight: 600; font-size: var(--text-sm); color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+              <div style="font-weight: 600; font-size: var(--text-sm); color: var(--text-primary); display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                 {inst.name}
+                {#if itemModeOv}
+                  <span class="inst-mode-chip" data-mode={itemModeOv.activeMode}>{modeShortLabel(itemModeOv.activeMode)}</span>
+                {/if}
                 {#if inst.kubernetes}
                   <span class="k8s-pill" title="Kubernetes enabled">k8s</span>
                 {/if}
@@ -410,12 +448,17 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
         {:else if selected.type === "colima"}
           <!-- Inline ColimaDetail equivalent for brevity in this rewrite -->
           {@const inst = selected.data}
-          {@const profileId = inst.name === "colima" ? "default" : inst.name.replace("colima-", "")}
+          {@const profileId = profileIdFor(inst.name)}
           {@const statusLower = (inst.status || "stopped").toLowerCase()}
           {@const isRunning = statusLower === "running"}
           {@const isStarting = statusLower === "starting"}
           {@const isUnhealthy = statusLower === "unhealthy"}
           {@const isLoading = actionLoading?.startsWith(profileId)}
+          {@const modeOv = getModeOverview(profileId)}
+          {@const pendingRestart = containerModeState.pendingVmRestartByProfile[profileId]}
+          {@const instMemGib = normalizeMemoryToGiB(inst.memory)}
+          {@const matchedPreset = allPresets.find(p => p.cpus === inst.cpus && p.memory === instMemGib)}
+          {@const runningContainers = dockerState.containers.filter((c) => c.State === "running").length}
           
           <div class="detail-header">
             <div style="min-width: 0;">
@@ -425,12 +468,20 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
                 {inst.status || "Stopped"}
               </span>
               <h2 style="margin: 0; font-size: var(--text-xl); font-weight: 700;">{inst.name}</h2>
-              <span style="padding: 2px 6px; border-radius: 10px; font-size: 10px; font-weight: 600; background: {allPresets.find(p => p.cpus === inst.cpus && p.memory === inst.memory) ? 'rgba(63,185,80,0.1)' : 'rgba(139,148,158,0.1)'}; color: {allPresets.find(p => p.cpus === inst.cpus && p.memory === inst.memory) ? 'var(--accent-green)' : 'var(--text-muted)'}; margin-left: 8px;">
-                {allPresets.find(p => p.cpus === inst.cpus && p.memory === inst.memory) ? allPresets.find(p => p.cpus === inst.cpus && p.memory === inst.memory)?.label : "Custom"}
+              {#if modeOv}
+                <span class="inst-mode-chip inst-mode-chip-lg" data-mode={modeOv.activeMode}>
+                  {modeShortLabel(modeOv.activeMode)}
+                </span>
+              {/if}
+              <span class="inst-preset-chip" class:matched={Boolean(matchedPreset)}>
+                {matchedPreset ? matchedPreset.label : "Custom"}
               </span>
             </div>
-              <div style="font-size: var(--text-xs); color: var(--text-muted); margin-left: 22px;">
-                Profile: <span style="font-family: var(--font-mono); color: var(--accent-blue);">{profileId}</span>
+              <div style="font-size: var(--text-xs); color: var(--text-muted); margin-left: 22px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <span>Profile: <span style="font-family: var(--font-mono); color: var(--accent-blue);">{profileId}</span></span>
+                {#if isRunning && dockerState.containers.length > 0}
+                  <span class="mono">· {runningContainers}/{dockerState.containers.length} {t('containers.running_lower', { default: 'running' })}</span>
+                {/if}
               </div>
             </div>
             <div style="display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0;">
@@ -464,6 +515,33 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
               <div class="stat-label">Disk</div>
               <div class="stat-value" style="color: var(--accent-orange);">{formatBytes(inst.disk)}</div>
             </div>
+          </div>
+
+          <!-- Runtime Mode (synced live with Containers page) -->
+          <div class="inst-mode-section">
+            <div class="inst-mode-section-title">
+              {t('instances.runtime_mode_title', { default: 'Runtime Mode' })}
+            </div>
+            <ContainerModeBar profile={profileId} embedded />
+            {#if pendingRestart}
+              <div class="inst-pending-restart" role="status">
+                <span>
+                  {t('instances.pending_vm_restart', {
+                    default: 'colima.yaml updated to {cpu}C/{mem}G — restart VM to apply.',
+                    cpu: pendingRestart.targetCpu,
+                    mem: pendingRestart.targetMemoryGib,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  disabled={!!isLoading}
+                  onclick={() => handleAction(profileId, "restart")}
+                >
+                  {t('instances.apply_restart_vm', { default: 'Apply & Restart VM' })}
+                </button>
+              </div>
+            {/if}
           </div>
 
           <!-- Instance details -->
@@ -963,5 +1041,70 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
   .inst-k8s-indent {
     margin-left: clamp(0px, 3cqi, 24px);
     margin-bottom: 12px;
+  }
+  .inst-mode-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    border: 1px solid color-mix(in srgb, var(--accent-blue) 35%, transparent);
+    background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
+    color: var(--accent-blue);
+    white-space: nowrap;
+  }
+  .inst-mode-chip[data-mode="minimum"] {
+    border-color: color-mix(in srgb, var(--accent-green) 35%, transparent);
+    background: color-mix(in srgb, var(--accent-green) 12%, transparent);
+    color: var(--accent-green);
+  }
+  .inst-mode-chip[data-mode="maximum"] {
+    border-color: color-mix(in srgb, var(--accent-purple) 35%, transparent);
+    background: color-mix(in srgb, var(--accent-purple) 12%, transparent);
+    color: var(--accent-purple);
+  }
+  .inst-mode-chip-lg {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  .inst-preset-chip {
+    padding: 2px 6px;
+    border-radius: 10px;
+    font-size: 10px;
+    font-weight: 600;
+    background: var(--bg-secondary);
+    color: var(--text-muted);
+  }
+  .inst-preset-chip.matched {
+    background: color-mix(in srgb, var(--accent-green) 14%, transparent);
+    color: var(--accent-green);
+  }
+  .inst-mode-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+    min-inline-size: 0;
+  }
+  .inst-mode-section-title {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+  }
+  .inst-pending-restart {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-xs);
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-yellow) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-yellow) 35%, transparent);
   }
 </style>

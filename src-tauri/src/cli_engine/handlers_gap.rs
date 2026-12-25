@@ -1,4 +1,4 @@
-//! Native GraphProtocol (`GAP v1.5.1`) CLI handlers (`cui gap ...`).
+//! Native GraphProtocol (`GAP v2.0.1`) CLI handlers (`cui gap ...`).
 //!
 //! All operations execute exclusively through GraphQL (`/graphql`) when ColimaUI Desktop is
 //! running, or fall back to the embedded in-process `ColimaGapGateway`.
@@ -73,7 +73,7 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
         let proto = val
             .get("protocolVersion")
             .and_then(Value::as_str)
-            .unwrap_or("1.5.1");
+            .unwrap_or("2.0.1");
         let issuer = val
             .get("issuer")
             .and_then(Value::as_str)
@@ -152,6 +152,34 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
         println!(
             "  Fast-Path    : OperationCache={op_cache} | PreParseCache={pre_parse} | IPC={ipc_framing}"
         );
+        if let Some(eng) = val.get("adaptiveEngine") {
+            let simd = eng.get("simdTier").and_then(Value::as_str).unwrap_or("scalar");
+            let cores = eng.get("logicalCores").and_then(Value::as_u64).unwrap_or(1);
+            let line = eng.get("cacheLineBytes").and_then(Value::as_u64).unwrap_or(64);
+            let red = if eng.get("redactorAutomaton").and_then(Value::as_bool) == Some(true) {
+                "on"
+            } else {
+                "off"
+            };
+            let cedar = if eng.get("cedarBitsetEval").and_then(Value::as_bool) == Some(true) {
+                "on"
+            } else {
+                "off"
+            };
+            let shield = if eng.get("idempotencyShield").and_then(Value::as_bool) == Some(true) {
+                "on"
+            } else {
+                "off"
+            };
+            let bloom = if eng.get("bloomSemiJoin").and_then(Value::as_bool) == Some(true) {
+                "on"
+            } else {
+                "off"
+            };
+            println!(
+                "  Adaptive Eng : simd={simd} | cores={cores} | line={line}B | ac={red} | cedar={cedar} | shield={shield} | bloom={bloom}"
+            );
+        }
         println!(
             "  Branches/Ops : {branches} branches, {ops} ops ({ro} read-only, {mut_cnt} mutating)"
         );
@@ -160,6 +188,24 @@ pub async fn handle_gap_status(client: Option<&DesktopClient>, use_json: bool) -
             if ipc_on { "on" } else { "off" },
             if lan_on { "on" } else { "off" }
         );
+        if let Some(sub) = val.get("subgraph") {
+            let uds_bound = sub.get("ngcUdsBound").and_then(Value::as_bool).unwrap_or(false);
+            let uds_sock = sub.get("ngcUdsSocket").and_then(Value::as_str).unwrap_or("-");
+            let pure = sub.get("pureChildMode").and_then(Value::as_bool).unwrap_or(false);
+            let http_run = sub.get("httpServerRunning").and_then(Value::as_bool).unwrap_or(false);
+            let peer_ops = sub.get("peerCallableOps").and_then(Value::as_u64).unwrap_or(0);
+            println!(
+                "  NGC Subgraph : uds={} ({uds_sock}) | peer_ops={peer_ops} | mode={}",
+                if uds_bound { "bound" } else { "off" },
+                if pure {
+                    "pure-child (0 TCP)"
+                } else if http_run {
+                    "dual (IPC+HTTP)"
+                } else {
+                    "ipc-ready"
+                }
+            );
+        }
         let b_on = val.pointer("/cua/browser/enabled").and_then(Value::as_bool).unwrap_or(false);
         let c_on = val.pointer("/cua/computer/enabled").and_then(Value::as_bool).unwrap_or(false);
         let r_prov = val.pointer("/router/provider").and_then(Value::as_str).unwrap_or("local");
@@ -531,11 +577,27 @@ pub async fn handle_gap_approvals_list(
             println!("{:<22} {:<24} {:<14} ACTION", "TASK ID", "APPROVAL ID", "STATE");
             for item in &pending {
                 let tid = item.get("id").and_then(Value::as_str).unwrap_or("-");
+                let state = item.get("state").and_then(Value::as_str).unwrap_or("-");
+                if let Some(arr) = item.get("pendingApprovals").and_then(Value::as_array) {
+                    if !arr.is_empty() {
+                        for pa in arr {
+                            let aid = pa.get("id").and_then(Value::as_str).unwrap_or("-");
+                            let action = pa.get("action").and_then(Value::as_str).unwrap_or("-");
+                            println!(
+                                "{:<22} {:<24} {:<14} {}",
+                                truncate(tid, 21),
+                                truncate(aid, 23),
+                                state,
+                                action
+                            );
+                        }
+                        continue;
+                    }
+                }
                 let aid = item
                     .pointer("/pendingApproval/id")
                     .and_then(Value::as_str)
                     .unwrap_or("-");
-                let state = item.get("state").and_then(Value::as_str).unwrap_or("-");
                 let action = item
                     .pointer("/pendingApproval/action")
                     .and_then(Value::as_str)
@@ -587,10 +649,17 @@ pub async fn handle_gap_approvals_decide(
             .and_then(Value::as_array)
             .and_then(|arr| {
                 arr.iter().find_map(|item| {
+                    let tid = item.get("id").and_then(Value::as_str)?;
+                    if let Some(pas) = item.get("pendingApprovals").and_then(Value::as_array) {
+                        for pa in pas {
+                            if pa.get("id").and_then(Value::as_str) == Some(approval_id.as_str()) {
+                                return Some((tid.to_owned(), approval_id.clone()));
+                            }
+                        }
+                    }
                     let pa_id = item.pointer("/pendingApproval/id").and_then(Value::as_str);
-                    let tid = item.get("id").and_then(Value::as_str);
-                    if pa_id == Some(approval_id.as_str()) || tid == Some(approval_id.as_str()) {
-                        Some((tid?.to_owned(), pa_id.unwrap_or(&approval_id).to_owned()))
+                    if pa_id == Some(approval_id.as_str()) || tid == approval_id.as_str() {
+                        Some((tid.to_owned(), pa_id.unwrap_or(&approval_id).to_owned()))
                     } else {
                         None
                     }
@@ -705,9 +774,12 @@ fn parse_toggle_flag(raw: Option<&str>, flag: &str) -> Result<Option<bool>, Stri
     }
 }
 
-/// Handle `cui gap modes [--ipc on|off] [--lan on|off] [--lan-listen ADDR] [--lan-cidr CIDR]`.
+/// Handle `cui gap modes [--ipc on|off] [--ngc-uds on|off] [--http-server on|off] [--lan on|off] [--lan-listen ADDR] [--lan-cidr CIDR]`.
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_gap_modes(
     ipc: Option<String>,
+    ngc_uds: Option<String>,
+    http_server: Option<String>,
     lan: Option<String>,
     lan_listen: Option<String>,
     lan_cidrs: Vec<String>,
@@ -715,9 +787,13 @@ pub async fn handle_gap_modes(
     use_json: bool,
 ) -> Result<(), String> {
     let ipc_bool = parse_toggle_flag(ipc.as_deref(), "--ipc")?;
+    let ngc_uds_bool = parse_toggle_flag(ngc_uds.as_deref(), "--ngc-uds")?;
+    let http_bool = parse_toggle_flag(http_server.as_deref(), "--http-server")?;
     let lan_bool = parse_toggle_flag(lan.as_deref(), "--lan")?;
 
     let val = if ipc_bool.is_some()
+        || ngc_uds_bool.is_some()
+        || http_bool.is_some()
         || lan_bool.is_some()
         || lan_listen.is_some()
         || !lan_cidrs.is_empty()
@@ -725,6 +801,12 @@ pub async fn handle_gap_modes(
         let mut input = serde_json::Map::new();
         if let Some(b) = ipc_bool {
             input.insert("localIpcEnabled".to_owned(), Value::Bool(b));
+        }
+        if let Some(b) = ngc_uds_bool {
+            input.insert("ngcUdsEnabled".to_owned(), Value::Bool(b));
+        }
+        if let Some(b) = http_bool {
+            input.insert("httpServerEnabled".to_owned(), Value::Bool(b));
         }
         if let Some(b) = lan_bool {
             input.insert("offlineLanEnabled".to_owned(), Value::Bool(b));
@@ -776,10 +858,148 @@ pub async fn handle_gap_modes(
             .pointer("/http_server/bound_endpoint")
             .and_then(Value::as_str)
             .unwrap_or("desktop-managed");
-        println!("GAP v1.5.1 Transport Modes ({active} controller doors active)");
+        println!("GAP v2.0.1 Transport Modes ({active} controller doors active)");
         println!("  local_ipc   : {ipc_ep}");
         println!("  offline_lan : {lan_ep}");
         println!("  http_server : {http_ep}");
+        if let Some(sub) = val.get("ngcPeerUds") {
+            let bound = sub.get("ngcUdsBound").and_then(Value::as_bool).unwrap_or(false);
+            let sock = sub.get("ngcUdsSocket").and_then(Value::as_str).unwrap_or("-");
+            println!("  ngc_uds     : {} ({sock})", if bound { "bound" } else { "disabled" });
+        }
+        if val.get("restartRequired").and_then(Value::as_bool) == Some(true) {
+            println!("  note        : restart ColimaUI to apply http_server change");
+        }
+    }
+    Ok(())
+}
+
+/// Handle `cui gap subgraph-config [--mode unix|stdio|both]`.
+pub async fn handle_gap_subgraph_config(
+    mode: String,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let uds_path = crate::gap::peer_connector::default_ngc_uds_socket_path();
+    let cui_path = crate::gap::peer_connector::resolve_cui_binary_path();
+    let cui_sha = cui_path
+        .as_deref()
+        .and_then(crate::gap::peer_connector::compute_file_sha256_hex);
+    let (local_unix, local_stdio) = crate::gap::peer_connector::build_master_gap_toml_snippets(
+        &uds_path,
+        cui_path.as_deref(),
+        cui_sha.as_deref(),
+    );
+
+    let (unix_toml, stdio_toml, sock_str) = if let Ok(st) =
+        gap_call(client, "query", "gapStatus", json!({}), Duration::from_secs(5)).await
+    {
+        let u = st
+            .pointer("/subgraph/unixGapToml")
+            .and_then(Value::as_str)
+            .map_or_else(|| local_unix.clone(), str::to_owned);
+        let s = st
+            .pointer("/subgraph/stdioGapToml")
+            .and_then(Value::as_str)
+            .map_or_else(|| local_stdio.clone(), str::to_owned);
+        let p = st
+            .pointer("/subgraph/ngcUdsSocket")
+            .and_then(Value::as_str)
+            .map_or_else(|| uds_path.to_string_lossy().into_owned(), str::to_owned);
+        (u, s, p)
+    } else {
+        (
+            local_unix,
+            local_stdio,
+            uds_path.to_string_lossy().into_owned(),
+        )
+    };
+
+    if use_json {
+        print_json_ok(&json!({
+            "ngcUdsSocket": sock_str,
+            "cuiBinaryPath": cui_path.map(|p| p.to_string_lossy().into_owned()),
+            "cuiSha256": cui_sha,
+            "unixGapToml": unix_toml,
+            "stdioGapToml": stdio_toml,
+        }));
+    } else {
+        match mode.trim().to_ascii_lowercase().as_str() {
+            "unix" | "uds" => println!("{unix_toml}"),
+            "stdio" | "exec" => println!("{stdio_toml}"),
+            _ => {
+                println!("# Model C — Local IPC Socket (ColimaUI running)");
+                println!("{unix_toml}");
+                println!("# Model B — Serverless Stdio Subgraph (0 RAM when idle)");
+                println!("{stdio_toml}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Handle `cui gap attach-peer`.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_gap_attach_peer(
+    branch_id: String,
+    transport: String,
+    endpoint: String,
+    args: Vec<String>,
+    sha256: Option<String>,
+    trust: String,
+    idle_ttl_ms: Option<u64>,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let mut input = json!({
+        "branchId": branch_id,
+        "transport": transport,
+        "endpoint": endpoint,
+        "trustTier": trust,
+    });
+    if !args.is_empty() {
+        input["args"] = json!(args);
+    }
+    if let Some(s) = sha256 {
+        input["sha256"] = json!(s);
+    }
+    if let Some(ttl) = idle_ttl_ms {
+        input["idleTtlMs"] = json!(ttl);
+    }
+    let val = gap_call(
+        client,
+        "mutation",
+        "gapAttachLocalPeer",
+        input,
+        Duration::from_secs(20),
+    )
+    .await?;
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        print_human_value(&val);
+    }
+    Ok(())
+}
+
+/// Handle `cui gap detach-peer`.
+pub async fn handle_gap_detach_peer(
+    branch_id: String,
+    client: Option<&DesktopClient>,
+    use_json: bool,
+) -> Result<(), String> {
+    let val = gap_call(
+        client,
+        "mutation",
+        "gapDetachLocalPeer",
+        json!({ "branchId": branch_id }),
+        Duration::from_secs(15),
+    )
+    .await?;
+    if use_json {
+        print_json_ok(&val);
+    } else {
+        print_human_value(&val);
     }
     Ok(())
 }
@@ -892,7 +1112,7 @@ pub async fn handle_gap_cua_status(
         let b_kill = val.pointer("/browser/killSwitchTripped").and_then(Value::as_bool).unwrap_or(false);
         let c_on = val.pointer("/computer/enabled").and_then(Value::as_bool).unwrap_or(false);
         let c_kill = val.pointer("/computer/killSwitchTripped").and_then(Value::as_bool).unwrap_or(false);
-        println!("GAP v1.5.1 Computer-Use (M19 · TrustTier T2 · ResponseCache excluded)");
+        println!("GAP v2.0.1 Computer-Use (M19 · TrustTier T2 · ResponseCache excluded)");
         println!("  browser  : enabled={b_on} killSwitchTripped={b_kill}");
         println!("  computer : enabled={c_on} killSwitchTripped={c_kill}");
     }

@@ -23,7 +23,7 @@ export type {
   GapExecuteResponse,
 } from "./gapClient";
 
-/** Discovery endpoints exposed by the native `GraphProtocol v1.5.1` gateway. */
+/** Discovery endpoints exposed by the native `GraphProtocol v2.0.1` gateway. */
 export interface GapEndpoints {
   graphql: string;
   graphqlStream: string;
@@ -35,7 +35,7 @@ export interface GapEndpoints {
   jwks: string;
 }
 
-/** Single GAP v1.5.1 transport door status (`local_ipc`, `offline_lan`, `http_server`). */
+/** Single GAP v2.0.1 transport door status (`local_ipc`, `offline_lan`, `http_server`). */
 export interface GapTransportModeStatus {
   mode: string;
   enabled: boolean;
@@ -89,9 +89,28 @@ export interface GapLanQrToken {
 export interface GapSetTransportModesInput {
   localIpcEnabled?: boolean;
   localIpcSocket?: string;
+  ngcUdsEnabled?: boolean;
+  ngcUdsSocket?: string;
+  httpServerEnabled?: boolean;
   offlineLanEnabled?: boolean;
   offlineLanListen?: string;
   offlineLanCidrs?: string[];
+}
+
+/** Unified local subgraph status (`~/.gap/run/colima-ui.sock`, `cui ngc-stdio`, pure child mode & `gap.toml`). */
+export interface GapSubgraphSummary {
+  ngcUdsEnabled: boolean;
+  ngcUdsBound: boolean;
+  ngcUdsSocket: string;
+  ngcUdsError?: string | null;
+  httpServerEnabled: boolean;
+  httpServerRunning: boolean;
+  pureChildMode: boolean;
+  peerCallableOps: number;
+  cuiBinaryPath?: string | null;
+  cuiSha256?: string | null;
+  unixGapToml: string;
+  stdioGapToml: string;
 }
 
 /** Live status of the opt-in `M19` Browser (`gap-ngc-browser`) CUA branch. */
@@ -204,6 +223,21 @@ export interface GapSseEvent {
   data: string;
 }
 
+/** Live `M21` Adaptive Hardware-Symbiotic Engine telemetry (`spec/20-adaptive-engine.md`). */
+export interface GapAdaptiveEngineSummary {
+  simdTier: string;
+  logicalCores: number;
+  cacheLineBytes: number;
+  recommendedHotShards: number;
+  recommendedBgThreads: number;
+  bloomSemiJoin: boolean;
+  idempotencyShield: boolean;
+  quantizedVectorMode: string;
+  redactorAutomaton: boolean;
+  cedarBitsetEval: boolean;
+  slotPoolRing: boolean;
+}
+
 /** Gateway status summary returned by `system.gapStatus`. */
 export interface GapStatusSummary {
   protocolVersion: string;
@@ -229,6 +263,8 @@ export interface GapStatusSummary {
   ipcFraming?: string;
   ipcSocketPath?: string | null;
   transportModes?: GapTransportModesStatus;
+  adaptiveEngine?: GapAdaptiveEngineSummary;
+  subgraph?: GapSubgraphSummary;
   cua?: GapCuaStatusSummary;
   router?: GapRouterStatusSummary;
   warnings: string[];
@@ -460,18 +496,10 @@ function inferOperationKind(doc: string): string {
   return "query";
 }
 
-function mapApprovalTaskNode(raw: unknown): PendingApprovalItem | null {
-  if (!raw || typeof raw !== "object") return null;
-  const node = raw as Record<string, unknown>;
-  if (typeof node.operation === "string" && typeof node.id === "string") {
-    return raw as PendingApprovalItem;
-  }
-  const pa =
-    node.pendingApproval && typeof node.pendingApproval === "object"
-      ? (node.pendingApproval as Record<string, unknown>)
-      : null;
-  if (!pa && node.state !== "INPUT_REQUIRED") return null;
-
+function mapApprovalRecord(
+  node: Record<string, unknown>,
+  pa: Record<string, unknown> | null,
+): PendingApprovalItem {
   const action = String(pa?.action ?? "");
   const [branchPart] = action.includes(".") ? action.split(".", 1) : ["colima"];
   return {
@@ -492,6 +520,29 @@ function mapApprovalTaskNode(raw: unknown): PendingApprovalItem | null {
     note: null,
     approvalSignatureHash: null,
   };
+}
+
+function mapApprovalTaskNodes(raw: unknown): PendingApprovalItem[] {
+  if (!raw || typeof raw !== "object") return [];
+  const node = raw as Record<string, unknown>;
+  if (typeof node.operation === "string" && typeof node.id === "string") {
+    return [raw as PendingApprovalItem];
+  }
+  const items: PendingApprovalItem[] = [];
+  if (Array.isArray(node.pendingApprovals) && node.pendingApprovals.length > 0) {
+    for (const entry of node.pendingApprovals) {
+      if (entry && typeof entry === "object") {
+        items.push(mapApprovalRecord(node, entry as Record<string, unknown>));
+      }
+    }
+    if (items.length > 0) return items;
+  }
+  const pa =
+    node.pendingApproval && typeof node.pendingApproval === "object"
+      ? (node.pendingApproval as Record<string, unknown>)
+      : null;
+  if (!pa && node.state !== "INPUT_REQUIRED") return [];
+  return [mapApprovalRecord(node, pa)];
 }
 
 function defaultTransportMode(mode: string): GapTransportModeStatus {
@@ -516,12 +567,12 @@ function normalizeTransportModes(
   };
 }
 
-/** Native GraphProtocol (`GAP v1.5.1`) client spanning Tauri IPC (`gap_execute`/`gap_decide`), `/graphql`, and SSE `/graphql/stream`. */
+/** Native GraphProtocol (`GAP v2.0.1`) client spanning Tauri IPC (`gap_execute`/`gap_decide`), `/graphql`, and SSE `/graphql/stream`. */
 export const gapApi = {
   getStatus: async (): Promise<GapStatusSummary> => {
     const raw = await gapOp<Partial<GapStatusSummary>>("query", "gapStatus");
     return {
-      protocolVersion: raw?.protocolVersion ?? "1.5.1",
+      protocolVersion: raw?.protocolVersion ?? "2.0.1",
       issuer: raw?.issuer ?? "",
       snapshotGeneration: raw?.snapshotGeneration ?? 0,
       branchSetHash: raw?.branchSetHash ?? "",
@@ -544,6 +595,8 @@ export const gapApi = {
       ipcFraming: raw?.ipcFraming ?? "gapb-v1+ndjson",
       ipcSocketPath: raw?.ipcSocketPath ?? null,
       transportModes: normalizeTransportModes(raw?.transportModes),
+      adaptiveEngine: raw?.adaptiveEngine,
+      subgraph: raw?.subgraph,
       cua: raw?.cua,
       router: raw?.router,
       warnings: Array.isArray(raw?.warnings) ? raw.warnings : [],
@@ -750,9 +803,7 @@ export const gapApi = {
         : Array.isArray(res?.tasks)
           ? res.tasks
           : [];
-    return rawList
-      .map(mapApprovalTaskNode)
-      .filter((item): item is PendingApprovalItem => item !== null);
+    return rawList.flatMap(mapApprovalTaskNodes);
   },
 
   decideApproval: async (

@@ -27,11 +27,15 @@ vi.mock("../lib/dataPoller", () => ({
   refreshManual: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("../lib/presetStateManager", () => ({
-  getCurrentPresetForInstance: vi.fn().mockReturnValue(null),
-  getContainerPresetMap: vi.fn().mockResolvedValue(new Map()),
-  PRESET_LABELS: {},
-  PRESET_COLORS: {},
+const { mockGapOp } = vi.hoisted(() => ({
+  mockGapOp: vi.fn(),
+}));
+
+vi.mock("../lib/api/gapClient", () => ({
+  gapOp: mockGapOp,
+  gapExecute: vi.fn().mockResolvedValue({ data: {} }),
+  gapDecide: vi.fn(),
+  gapSubscribe: vi.fn(() => () => {}),
 }));
 
 vi.mock("../lib/settingsStore.svelte", () => ({
@@ -66,6 +70,30 @@ describe("Containers.svelte component & reactive selectedContainer derivation", 
     dockerState.containers = [c1];
     clearEventCooldown();
     vi.mocked(dockerApi.listContainers).mockResolvedValue([c1]);
+    mockGapOp.mockImplementation(async (_kind: string, op: string) => {
+      if (op === "containerModes") {
+        return {
+          profile: "default",
+          activeMode: "normal",
+          autoSave: true,
+          confirmBeforeSwitch: false,
+          linkVmResources: false,
+          autoRestartVm: false,
+          pinnedContainers: [],
+          lastSwitchedAt: 1700000000,
+          inSync: true,
+          liveRunningCount: 1,
+          unsavedAdded: [],
+          unsavedRemoved: [],
+          modes: [
+            { mode: "minimum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 2, memoryGib: 4 } },
+            { mode: "normal", initialized: true, savedCount: 1, containers: [{ name: "test-redis", lastId: "c-1234567890ab", image: "redis:alpine", desiredState: "running" }], updatedAt: 1700000000, source: "auto", vmProfile: { cpu: 4, memoryGib: 8 } },
+            { mode: "maximum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 8, memoryGib: 16 } },
+          ],
+        };
+      }
+      return null;
+    });
   });
 
   it("opens modal on row click, updates status reactively via selectedContainer derivation, and closes on removal", async () => {
@@ -73,6 +101,7 @@ describe("Containers.svelte component & reactive selectedContainer derivation", 
 
     const rowTitle = screen.getByText("test-redis");
     expect(rowTitle).toBeDefined();
+    expect(screen.getByRole("toolbar", { name: /container modes/i })).toBeDefined();
 
     await fireEvent.click(rowTitle);
 

@@ -20,6 +20,7 @@ pub(crate) mod handlers_gap;
 pub(crate) mod handlers_infra;
 pub(crate) mod handlers_kiri;
 pub(crate) mod handlers_labs;
+pub(crate) mod handlers_modes;
 pub(crate) mod handlers_ops;
 pub(crate) mod handlers_sandbox;
 pub mod output;
@@ -482,6 +483,9 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
     if let Commands::Mcp { .. } = command {
         return handlers_ops::handle_mcp().await;
     }
+    if let Commands::NgcStdio = command {
+        return handlers_ops::handle_ngc_stdio().await;
+    }
     if let Commands::Sandbox {
         action: SandboxCommand::Mcp { sandbox, repo },
     } = command
@@ -562,6 +566,7 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
         Commands::Doctor => handlers_ops::handle_doctor(client_ref, use_json).await,
         Commands::Chat(args) => handlers_ops::handle_chat(args, client_ref, use_json).await,
         Commands::Mcp { .. } => unreachable!("handled above"),
+        Commands::NgcStdio => unreachable!("handled above"),
         Commands::Gap { action } => match action {
             GapCommand::Status => handlers_gap::handle_gap_status(client_ref, use_json).await,
             GapCommand::Metagraph => handlers_gap::handle_gap_metagraph(client_ref, use_json).await,
@@ -613,12 +618,51 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
             }
             GapCommand::Modes {
                 ipc,
+                ngc_uds,
+                http_server,
                 lan,
                 lan_listen,
                 lan_cidrs,
             } => {
-                handlers_gap::handle_gap_modes(ipc, lan, lan_listen, lan_cidrs, client_ref, use_json)
-                    .await
+                handlers_gap::handle_gap_modes(
+                    ipc,
+                    ngc_uds,
+                    http_server,
+                    lan,
+                    lan_listen,
+                    lan_cidrs,
+                    client_ref,
+                    use_json,
+                )
+                .await
+            }
+            GapCommand::SubgraphConfig { mode } => {
+                handlers_gap::handle_gap_subgraph_config(mode, client_ref, use_json).await
+            }
+            GapCommand::AttachPeer {
+                branch_id,
+                transport,
+                endpoint,
+                args,
+                sha256,
+                trust,
+                idle_ttl_ms,
+            } => {
+                handlers_gap::handle_gap_attach_peer(
+                    branch_id,
+                    transport,
+                    endpoint,
+                    args,
+                    sha256,
+                    trust,
+                    idle_ttl_ms,
+                    client_ref,
+                    use_json,
+                )
+                .await
+            }
+            GapCommand::DetachPeer { branch_id } => {
+                handlers_gap::handle_gap_detach_peer(branch_id, client_ref, use_json).await
             }
             GapCommand::LanId => handlers_gap::handle_gap_lan_id(client_ref, use_json).await,
             GapCommand::Peers => handlers_gap::handle_gap_peers(client_ref, use_json).await,
@@ -728,6 +772,9 @@ async fn execute_command(command: Commands, use_json: bool) -> Result<(), String
         },
         Commands::Sandbox { action } => {
             handlers_sandbox::handle_sandbox(action, client_ref, use_json).await
+        }
+        Commands::Mode { action } => {
+            handlers_modes::handle_mode(action, client_ref, use_json).await
         }
         Commands::Buildx { action } => {
             handlers_buildx::handle_buildx(action, client_ref, use_json).await

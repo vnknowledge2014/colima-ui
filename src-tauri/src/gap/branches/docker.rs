@@ -17,11 +17,11 @@ use super::{
 };
 use crate::commands::{
     buildx, compose, compose_autofix, compose_autofix_apply, compose_diagnose, compose_intel,
-    container_diagnose, container_fs, containers, file_transfer, file_watch_bridge, image_inspect,
-    image_needs, models, networks, registries, topology, volumes,
+    container_diagnose, container_fs, container_modes, containers, file_transfer,
+    file_watch_bridge, image_inspect, image_needs, models, networks, registries, topology, volumes,
 };
 
-const TYPES_SDL: &str = r#"
+pub(crate) const TYPES_SDL: &str = r#"
 type DockerPayload {
   ok: Boolean!
   data: JSON
@@ -33,8 +33,10 @@ type DockerEvent {
 }
 "#;
 
-const OPS: &[BranchOpSpec] = &[
-    BranchOpSpec::query("containers", "DockerPayload!", "List Docker containers (Bollard fast-path with CLI fallback)."),
+pub(crate) const OPS: &[BranchOpSpec] = &[
+    BranchOpSpec::query("containers", "DockerPayload!", "List Docker containers (Bollard fast-path with CLI fallback).")
+        .with_schema(r#"{"type":"object","properties":{"all":{"type":"boolean"}}}"#)
+        .with_example("List all containers including stopped", "{ containers(input: { all: true }) { ok data } }"),
     BranchOpSpec::query("containerLogs", "DockerPayload!", "Fetch trailing container logs."),
     BranchOpSpec::query("inspectContainer", "DockerPayload!", "Inspect detailed container configuration and state."),
     BranchOpSpec::query("containerStats", "DockerPayload!", "Fetch single container resource usage stats."),
@@ -69,13 +71,38 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("imageLayers", "DockerPayload!", "Inspect Dockerfile layer history and image metadata."),
     BranchOpSpec::query("imageFsBrowse", "DockerPayload!", "Browse read-only directory entries inside an unstarted container image."),
     BranchOpSpec::query("imageFsPreview", "DockerPayload!", "Preview bounded redacted file contents inside an unstarted container image."),
+    BranchOpSpec::query("containerModes", "DockerPayload!", "Inspect Minimum/Normal/Maximum container modes, saved snapshots, pinned containers, and live sync drift.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"}}}"#)
+        .with_example("Check container modes for default profile", "{ containerModes(input: { profile: \"default\" }) { ok data } }"),
+    BranchOpSpec::query("previewContainerModeSwitch", "DockerPayload!", "Preview which containers will start, stop, stay running, or are missing when switching modes.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"targetMode":{"type":"string","enum":["minimum","normal","maximum"]}},"required":["targetMode"]}"#)
+        .with_example("Preview switching to minimum mode", "{ previewContainerModeSwitch(input: { targetMode: \"minimum\" }) { ok data } }"),
     // Mutations
-    BranchOpSpec::mutation_reversible("startContainer", "stopContainer", "DockerPayload!", "Start a stopped Docker container."),
-    BranchOpSpec::mutation("stopContainer", SideEffectHint::SeNone, "DockerPayload!", "Stop a running Docker container."),
-    BranchOpSpec::mutation("restartContainer", SideEffectHint::SeNone, "DockerPayload!", "Restart a Docker container."),
-    BranchOpSpec::mutation("removeContainer", SideEffectHint::SeIrreversible, "DockerPayload!", "Permanently remove a Docker container."),
-    BranchOpSpec::mutation_reversible("pauseContainer", "unpauseContainer", "DockerPayload!", "Pause processes in a running container."),
-    BranchOpSpec::mutation("unpauseContainer", SideEffectHint::SeNone, "DockerPayload!", "Unpause a paused container."),
+    BranchOpSpec::mutation_reversible("startContainer", "stopContainer", "DockerPayload!", "Start a stopped Docker container.")
+        .with_schema(r#"{"type":"object","properties":{"containerId":{"type":"string"}},"required":["containerId"]}"#),
+    BranchOpSpec::mutation("stopContainer", SideEffectHint::SeNone, "DockerPayload!", "Stop a running Docker container.")
+        .with_schema(r#"{"type":"object","properties":{"containerId":{"type":"string"}},"required":["containerId"]}"#),
+    BranchOpSpec::mutation("restartContainer", SideEffectHint::SeNone, "DockerPayload!", "Restart a Docker container.")
+        .with_schema(r#"{"type":"object","properties":{"containerId":{"type":"string"}},"required":["containerId"]}"#),
+    BranchOpSpec::mutation("removeContainer", SideEffectHint::SeIrreversible, "DockerPayload!", "Permanently remove a Docker container.")
+        .with_schema(r#"{"type":"object","properties":{"containerId":{"type":"string"},"force":{"type":"boolean"}},"required":["containerId"]}"#),
+    BranchOpSpec::mutation_reversible("pauseContainer", "unpauseContainer", "DockerPayload!", "Pause processes in a running container.")
+        .with_schema(r#"{"type":"object","properties":{"containerId":{"type":"string"}},"required":["containerId"]}"#),
+    BranchOpSpec::mutation("unpauseContainer", SideEffectHint::SeNone, "DockerPayload!", "Unpause a paused container.")
+        .with_schema(r#"{"type":"object","properties":{"containerId":{"type":"string"}},"required":["containerId"]}"#),
+    BranchOpSpec::mutation_reversible("switchContainerMode", "switchContainerMode", "DockerPayload!", "Save outgoing mode's live running containers and switch to Minimum, Normal, or Maximum mode.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"targetMode":{"type":"string","enum":["minimum","normal","maximum"]},"dryRun":{"type":"boolean"},"initStrategy":{"type":"string","enum":["empty","copy_current","all_existing","custom"]},"customNames":{"type":"array","items":{"type":"string"}},"saveOutgoing":{"type":"boolean"},"applyVmResources":{"type":"boolean"},"applyVmRestart":{"type":"boolean"}},"required":["targetMode"]}"#)
+        .with_example("Switch to minimum mode", "mutation { switchContainerMode(input: { targetMode: \"minimum\", dryRun: false }) { ok data } }"),
+    BranchOpSpec::mutation("saveContainerModeSnapshot", SideEffectHint::SeNone, "DockerPayload!", "Save live running containers (or an explicit custom list) as the snapshot for a container mode.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"mode":{"type":"string","enum":["minimum","normal","maximum"]},"customNames":{"type":"array","items":{"type":"string"}},"source":{"type":"string"}}}"#)
+        .with_example("Save current running containers to normal", "mutation { saveContainerModeSnapshot(input: { mode: \"normal\" }) { ok data } }"),
+    BranchOpSpec::mutation("setContainerModeConfig", SideEffectHint::SeNone, "DockerPayload!", "Update Container Modes auto-save, confirmation, pinned containers, and optional VM resource linking.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"autoSave":{"type":"boolean"},"confirmBeforeSwitch":{"type":"boolean"},"linkVmResources":{"type":"boolean"},"autoRestartVm":{"type":"boolean"},"pinnedContainers":{"type":"array","items":{"type":"string"}},"vmProfiles":{"type":"object"}}}"#),
+    BranchOpSpec::mutation("resetContainerMode", SideEffectHint::SeNone, "DockerPayload!", "Clear the saved snapshot for a container mode so the next switch runs first-time setup.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"mode":{"type":"string","enum":["minimum","normal","maximum"]}},"required":["mode"]}"#),
+    BranchOpSpec::mutation("suggestContainerModeProfiles", SideEffectHint::SeNone, "DockerPayload!", "Analyze host hardware (CPU, RAM, disk, arch, SIMD) and workload to suggest AI-tuned Minimum/Normal/Maximum VM CPU/RAM profiles, optionally applying them.")
+        .with_schema(r#"{"type":"object","properties":{"profile":{"type":"string"},"useAi":{"type":"boolean"},"apply":{"type":"boolean"},"enableLinkVm":{"type":"boolean"}}}"#)
+        .with_example("Suggest hardware-aware VM profiles for modes", "mutation { suggestContainerModeProfiles(input: { profile: \"default\", useAi: true, apply: false }) { ok data } }"),
     BranchOpSpec::mutation("renameContainer", SideEffectHint::SeNone, "DockerPayload!", "Rename a Docker container."),
     BranchOpSpec::mutation("runContainer", SideEffectHint::SeNone, "DockerPayload!", "Create and run a new container from an image."),
     BranchOpSpec::mutation("containerExec", SideEffectHint::SeNone, "DockerPayload!", "Execute a non-interactive command inside a container."),
@@ -109,8 +136,10 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("modelDelete", SideEffectHint::SeIrreversible, "DockerPayload!", "Delete a local AI model."),
     BranchOpSpec::mutation("registryLogin", SideEffectHint::SeNone, "DockerPayload!", "Log in to an OCI registry via Keychain and stdin `--password-stdin`."),
     BranchOpSpec::mutation("registryLogout", SideEffectHint::SeNone, "DockerPayload!", "Log out and remove Keychain credentials for an OCI registry."),
-    BranchOpSpec::mutation("registryProxySet", SideEffectHint::SeNone, "DockerPayload!", "Configure OCI registry HTTP/HTTPS/SOCKS5 proxy mode (`inherited`/`direct`/`manual`)."),
-    BranchOpSpec::mutation("buildxCreate", SideEffectHint::SeNone, "DockerPayload!", "Create a new Docker Buildx builder instance with validated driver and platforms."),
+    BranchOpSpec::mutation("registryProxySet", SideEffectHint::SeNone, "DockerPayload!", "Configure OCI registry HTTP/HTTPS/SOCKS5 proxy mode (`inherited`/`direct`/`manual`).")
+        .with_schema(r#"{"type":"object","properties":{"mode":{"type":"string","enum":["inherited","direct","manual"]},"httpProxy":{"type":"string"},"httpsProxy":{"type":"string"},"noProxy":{"type":"string"}},"required":["mode"]}"#),
+    BranchOpSpec::mutation("buildxCreate", SideEffectHint::SeNone, "DockerPayload!", "Create a new Docker Buildx builder instance with validated driver and platforms.")
+        .with_schema(r#"{"type":"object","properties":{"name":{"type":"string"},"driver":{"type":"string","enum":["docker-container","docker","kubernetes","remote"]},"platforms":{"type":"array","items":{"type":"string"}},"use":{"type":"boolean"},"bootstrap":{"type":"boolean"}},"required":["name"]}"#),
     BranchOpSpec::mutation("buildxUse", SideEffectHint::SeNone, "DockerPayload!", "Switch the active default Docker Buildx builder."),
     BranchOpSpec::mutation("buildxRemove", SideEffectHint::SeIrreversible, "DockerPayload!", "Remove a custom Docker Buildx builder instance."),
     // Subscription
@@ -313,6 +342,25 @@ impl Connector for DockerConnector {
                 )
                 .map_err(to_ngc_err)?
             }
+            "containerModes" => {
+                let profile = arg_str(&raw, &["profile"], "default");
+                serde_json::to_value(
+                    container_modes::get_container_modes(profile)
+                        .await
+                        .map_err(to_ngc_err)?,
+                )
+                .map_err(to_ngc_err)?
+            }
+            "previewContainerModeSwitch" => {
+                let profile = arg_str(&raw, &["profile"], "default");
+                let target = arg_req_str(&raw, &["targetMode", "target_mode", "mode"], "targetMode")?;
+                serde_json::to_value(
+                    container_modes::preview_container_mode_switch(profile, target)
+                        .await
+                        .map_err(to_ngc_err)?,
+                )
+                .map_err(to_ngc_err)?
+            }
             other => {
                 return Err(NgcErrorInfo::new(
                     NgcErrorCode::NotFound,
@@ -356,6 +404,127 @@ impl Connector for DockerConnector {
                     "unpauseContainer" => {
                         let id = arg_req_str(&raw, &["containerId", "container_id", "id"], "containerId")?;
                         Value::String(containers::unpause_container(id).await.map_err(to_ngc_err)?)
+                    }
+                    "switchContainerMode" => {
+                        let profile = arg_str(&raw, &["profile"], "default");
+                        let target = arg_req_str(&raw, &["targetMode", "target_mode", "mode"], "targetMode")?;
+                        let custom_names = raw
+                            .get("customNames")
+                            .or_else(|| raw.get("custom_names"))
+                            .or_else(|| raw.get("input").and_then(|i| i.get("customNames")))
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect()
+                            });
+                        let opts = container_modes::ModeSwitchOptions {
+                            dry_run: req.dry_run || arg_bool(&raw, &["dryRun", "dry_run"], false),
+                            init_strategy: arg_opt_str(&raw, &["initStrategy", "init_strategy"])
+                                .map(str::to_owned),
+                            custom_names,
+                            save_outgoing: raw
+                                .get("saveOutgoing")
+                                .or_else(|| raw.get("save_outgoing"))
+                                .or_else(|| raw.get("input").and_then(|i| i.get("saveOutgoing")))
+                                .and_then(Value::as_bool),
+                            apply_vm_resources: raw
+                                .get("applyVmResources")
+                                .or_else(|| raw.get("apply_vm_resources"))
+                                .or_else(|| raw.get("input").and_then(|i| i.get("applyVmResources")))
+                                .and_then(Value::as_bool),
+                            apply_vm_restart: raw
+                                .get("applyVmRestart")
+                                .or_else(|| raw.get("apply_vm_restart"))
+                                .or_else(|| raw.get("input").and_then(|i| i.get("applyVmRestart")))
+                                .and_then(Value::as_bool),
+                        };
+                        serde_json::to_value(
+                            container_modes::switch_container_mode(profile, target, opts)
+                                .await
+                                .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
+                    }
+                    "saveContainerModeSnapshot" => {
+                        let profile = arg_str(&raw, &["profile"], "default");
+                        let mode = arg_opt_str(&raw, &["mode"]).map(str::to_owned);
+                        let source = arg_opt_str(&raw, &["source"]).map(str::to_owned);
+                        let custom_names = raw
+                            .get("customNames")
+                            .or_else(|| raw.get("custom_names"))
+                            .or_else(|| raw.get("input").and_then(|i| i.get("customNames")))
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect()
+                            });
+                        serde_json::to_value(
+                            container_modes::save_container_mode_snapshot(
+                                profile,
+                                mode,
+                                custom_names,
+                                source,
+                            )
+                            .await
+                            .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
+                    }
+                    "setContainerModeConfig" => {
+                        let profile = arg_str(&raw, &["profile"], "default");
+                        let input_obj = raw.get("input").unwrap_or(&raw);
+                        let patch: container_modes::ModeConfigPatch =
+                            serde_json::from_value(input_obj.clone()).map_err(|e| {
+                                NgcErrorInfo::new(
+                                    NgcErrorCode::InvalidArgument,
+                                    format!("invalid setContainerModeConfig input: {e}"),
+                                )
+                            })?;
+                        serde_json::to_value(
+                            container_modes::set_container_mode_config(profile, patch)
+                                .await
+                                .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
+                    }
+                    "resetContainerMode" => {
+                        let profile = arg_str(&raw, &["profile"], "default");
+                        let mode = arg_req_str(&raw, &["mode"], "mode")?;
+                        serde_json::to_value(
+                            container_modes::reset_container_mode(profile, mode)
+                                .await
+                                .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
+                    }
+                    "suggestContainerModeProfiles" => {
+                        let profile = arg_str(&raw, &["profile"], "default");
+                        let opts = container_modes::ModeSuggestOptions {
+                            use_ai: raw
+                                .get("useAi")
+                                .or_else(|| raw.get("use_ai"))
+                                .or_else(|| raw.get("input").and_then(|i| i.get("useAi")))
+                                .and_then(Value::as_bool),
+                            apply: raw
+                                .get("apply")
+                                .or_else(|| raw.get("input").and_then(|i| i.get("apply")))
+                                .and_then(Value::as_bool),
+                            enable_link_vm: raw
+                                .get("enableLinkVm")
+                                .or_else(|| raw.get("enable_link_vm"))
+                                .or_else(|| raw.get("input").and_then(|i| i.get("enableLinkVm")))
+                                .and_then(Value::as_bool),
+                        };
+                        serde_json::to_value(
+                            container_modes::suggest_container_mode_profiles(profile, opts)
+                                .await
+                                .map_err(to_ngc_err)?,
+                        )
+                        .map_err(to_ngc_err)?
                     }
                     "renameContainer" => {
                         let id = arg_req_str(&raw, &["containerId", "container_id", "id"], "containerId")?;
@@ -662,6 +831,7 @@ impl Connector for DockerConnector {
                 "docker-connection-lost",
                 "docker-reconnected",
                 "docker-unsupported-runtime",
+                "container-modes-updated",
                 "transfer.progress",
                 "transfer.done",
                 "transfer.failed",

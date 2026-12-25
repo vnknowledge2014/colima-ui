@@ -1,7 +1,7 @@
 //! HTTP + UDS (`GAPB v1`) + GraphProtocol client for `cui` CLI -> ColimaUI Desktop communication.
 //!
 //! Connects via local Unix domain socket (`~/.colima-ui/gap/hub.sock`) using zero-copy `GAPB` v1 binary
-//! Protobuf framing (`GAP v1.5.1`), or probes `~/.colima-ui/api_port` (`11420..=11429`) over HTTP
+//! Protobuf framing (`GAP v2.0.1`), or probes `~/.colima-ui/api_port` (`11420..=11429`) over HTTP
 //! with `POST /graphql` and `/graphql/stream`.
 //!
 //! Every `reqwest::Client` explicitly calls `.no_proxy()` so proxy environment variables

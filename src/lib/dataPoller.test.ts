@@ -189,7 +189,7 @@ describe("teardown", () => {
     startDataPoller();
     await vi.runOnlyPendingTimersAsync();
 
-    expect(tauriUnlisteners.length).toBe(6);
+    expect(tauriUnlisteners.length).toBe(7);
 
     const navHandler = tauriListeners.get("navigate");
     expect(navHandler).toBeDefined();

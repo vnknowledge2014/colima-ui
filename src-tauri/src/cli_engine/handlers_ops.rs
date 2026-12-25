@@ -1434,7 +1434,7 @@ pub async fn handle_doctor(
             let card_ok = ep.get("agentCard").and_then(Value::as_bool).unwrap_or(false);
             let jwks_ok = ep.get("jwks").and_then(Value::as_bool).unwrap_or(false);
             println!(
-                "GAP v1.5.1 Endpoints  : /graphql={} /mcp={} agent-card={} jwks={}",
+                "GAP v2.0.1 Endpoints  : /graphql={} /mcp={} agent-card={} jwks={}",
                 if gql_ok { "ok" } else { "fail" },
                 if mcp_ok { "ok" } else { "fail" },
                 if card_ok { "ok" } else { "fail" },
@@ -1656,10 +1656,30 @@ pub async fn handle_chat(
 // ============================================================================
 
 pub async fn handle_mcp() -> Result<(), String> {
+    crate::gap::set_headless_stdio_mode(true);
     let gw = crate::gap::global_gateway().await?;
     gap_server::serve_stdio(gw.gateway().assembled())
         .await
         .map_err(|e| format!("MCP stdio server error: {e}"))
+}
+
+/// Serve ColimaUI's unified NGC subgraph over stdin/stdout (NDJSON-RPC 2.0, `FED-021`).
+/// Keeps `stdout` strictly protocol-clean and never binds/unlinks Desktop sockets.
+pub async fn handle_ngc_stdio() -> Result<(), String> {
+    crate::gap::set_headless_stdio_mode(true);
+    let gw = crate::gap::global_gateway().await?;
+    let connector = crate::gap::peer_connector::ColimaPeerConnector::new(
+        gw,
+        gap_core::transport_mode::TransportOrigin::LocalStdio,
+        "colima-stdio-peer",
+    );
+    let core = std::sync::Arc::new(gap_ngc_sdk::core::ServerCore::new(
+        connector,
+        gap_ngc_sdk::core::ServerConfig::default(),
+    ));
+    gap_ngc_sdk::stdio::serve_process_stdio(core)
+        .await
+        .map_err(|e| format!("NGC stdio server error: {e}"))
 }
 
 #[cfg(test)]

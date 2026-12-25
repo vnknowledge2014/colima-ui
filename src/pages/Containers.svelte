@@ -26,6 +26,7 @@
   import { viewInTopology, consumeFocus } from "../lib/topology-link";
 
   import {
+    dashboardState,
     dockerState,
     uiState,
     openSettingsSection,
@@ -39,7 +40,12 @@
   import ImageNeedsFields from "../components/containers/ImageNeedsFields.svelte";
   import ContainerFsDrawer from "../components/containers/ContainerFsDrawer.svelte";
   import FileWatchBridgeCard from "../components/containers/FileWatchBridgeCard.svelte";
-  import { getCurrentPresetForInstance, getContainerPresetMap, PRESET_LABELS, PRESET_COLORS } from "../lib/presetStateManager";
+  import ContainerModeBar from "../components/containers/ContainerModeBar.svelte";
+  import {
+    getContainerModeBadges,
+    scheduleAutoSaveCurrentMode,
+    togglePinContainer,
+  } from "../store/containerModes.svelte";
   import { refreshManual } from "../lib/dataPoller";
   import { blockingCapability, capabilityNotice } from "../store/capabilities.svelte";
   import { groupContainersByProject, type ContainerGroup } from "../lib/composeGrouping";
@@ -118,6 +124,23 @@
         icon: Icons.Topology,
         action: () => viewInTopology('container', c.Id),
       },
+      {
+        label: getContainerModeBadges(c.Names).pinned
+          ? t('modes.unpin_from_modes', { default: 'Unpin from modes' })
+          : t('modes.pin_across_modes', { default: 'Pin across all modes' }),
+        icon: Icons.Pin,
+        disabled: busy,
+        action: () => {
+          void togglePinContainer(c.Names).then((pinned) => {
+            globalToast(
+              "info",
+              pinned
+                ? t("modes.pinned_toast", { default: "Pinned '{name}' across all modes", name: c.Names })
+                : t("modes.unpinned_toast", { default: "Unpinned '{name}' from modes", name: c.Names }),
+            );
+          });
+        },
+      },
       { divider: true, label: '', action: () => {} },
       {
         label: t('containers.remove', { default: 'Remove' }),
@@ -150,12 +173,17 @@
   const selectedContainer = $derived(selectedContainerId ? dockerState.containers.find((c) => c.Id === selectedContainerId) ?? null : null);
   let showRunModal = $state(false);
   let runtimeName = $state("docker");
+  const activeProfile = $derived.by(() => {
+    const running = dashboardState.colimaInstances.find(
+      (i) => (i.status || "").toLowerCase() === "running",
+    );
+    const chosen = running ?? dashboardState.colimaInstances[0];
+    if (!chosen?.name) return "default";
+    return chosen.name === "colima" ? "default" : chosen.name.replace(/^colima-/, "");
+  });
   let selected = $state<Set<string>>(new Set());
   let batchLoading = $state(false);
   let confirm = $state<{ title: string; message: string; confirmLabel: string; danger: boolean; onConfirm: () => void; onCancel?: () => void } | null>(null);
-  
-  let presetMap = $state<Map<string, string>>(new Map());
-  let activePreset = getCurrentPresetForInstance("default");
 
   async function refreshContainers() {
     try {
@@ -166,10 +194,6 @@
       dockerState.containersError = errorMessage(normalizeError(e));
     }
   }
-
-  $effect(() => {
-    getContainerPresetMap("default").then((map) => presetMap = map).catch(() => {});
-  });
 
   $effect(() => {
     // Clear selection on filter change
@@ -235,6 +259,7 @@
                 selected = new Set();
                 globalToast("success", `Container '${name}' removed`);
                 await refreshContainers();
+                scheduleAutoSaveCurrentMode();
                 resolve();
               } catch (e) {
                 reportError(e, { action: `Remove container '${name}'` });
@@ -257,6 +282,7 @@
       globalToast("success", `Container '${name}' ${past[action] || action}`);
       clearRowError(id);
       await refreshContainers();
+      scheduleAutoSaveCurrentMode();
     } catch (e) {
       reportError(e, { action: `${action} container '${name}'` });
       setRowError(id, e);
@@ -323,6 +349,7 @@
         selected = new Set();
         batchLoading = false;
         refreshContainers();
+        if (ok > 0) scheduleAutoSaveCurrentMode();
       },
       onCancel: () => { confirm = null; }
     };
@@ -408,6 +435,7 @@
     }
     batchLoading = false;
     refreshContainers();
+    if (ok > 0) scheduleAutoSaveCurrentMode();
   }
 
   function toggleSelect(id: string) {
@@ -642,6 +670,7 @@
       globalToast("success", "Container started!");
       showRunModal = false;
       refreshContainers();
+      scheduleAutoSaveCurrentMode();
     } catch (e) {
       reportError(e, { action: "Run container" });
     } finally {
@@ -1029,11 +1058,7 @@
       </button>
     </div>
   {/if}
-  {#if activePreset && activePreset !== "custom" && presetMap.size > 0}
-    <div style="display: flex; align-items: center; gap: 10px; padding: 8px 14px; margin-bottom: 12px; border-radius: var(--radius-md); background: {PRESET_COLORS[activePreset] || PRESET_COLORS.custom}08; border: 1px solid {PRESET_COLORS[activePreset] || PRESET_COLORS.custom}20;">
-      <span style="font-size: var(--text-xs); color: var(--text-secondary);">{t('containers.active_workspace', { default: 'Active Workspace' })}: {PRESET_LABELS[activePreset] || activePreset}</span>
-    </div>
-  {/if}
+  <ContainerModeBar profile={activeProfile} />
 
   {#if selected.size > 0}
     <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 16px; margin-bottom: 12px; background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.25); border-radius: var(--radius-md);">
@@ -1104,15 +1129,22 @@
           {@const isRunning = c.State === "running"}
           {@const isPaused = c.Status.toLowerCase().includes("paused")}
           {@const isLoading = actionLoading?.startsWith(c.Id)}
+          {@const modeBadges = getContainerModeBadges(c.Names)}
           <div role="button" tabindex="0" class="vtable-row {selected.has(c.Id) ? 'selected' : ''}" style="opacity: {isLoading ? 0.6 : 1};" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => selectedContainerId = c.Id}>
             <div role="button" tabindex="0" class="vtable-cell" style="text-align: center;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <input type="checkbox" class="checkbox" checked={selected.has(c.Id)} onchange={() => toggleSelect(c.Id)} />
             </div>
             <div class="vtable-cell vtable-cell-primary">
               <div class="vtable-primary-stack">
-                <div style="display: flex; align-items: center; gap: 8px; min-inline-size: 0;">
+                <div style="display: flex; align-items: center; gap: 6px; min-inline-size: 0;">
                   <div style="width: 8px; height: 8px; border-radius: 50%; background: {isPaused ? 'var(--accent-yellow)' : isRunning ? 'var(--status-running)' : 'var(--status-stopped)'}; box-shadow: {isRunning && !isPaused ? '0 0 6px var(--status-running)' : 'none'}; flex-shrink: 0;"></div>
-                  <span style="font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title={c.Names}>{c.Names}</span>
+                  <span style="font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;" title={c.Names}>{c.Names}</span>
+                  {#if modeBadges.pinned}
+                    <span class="mode-row-badge mode-row-pinned" title={t('modes.pinned_badge_title', { default: 'Pinned across all modes' })}>{t('modes.pinned_short', { default: 'Pin' })}</span>
+                  {/if}
+                  {#each modeBadges.modes as modeBadge (modeBadge)}
+                    <span class="mode-row-badge mode-row-{modeBadge}">{modeBadge === 'minimum' ? t('modes.minimum_short', { default: 'Min' }) : modeBadge === 'maximum' ? t('modes.maximum_short', { default: 'Max' }) : t('modes.normal_short', { default: 'Normal' })}</span>
+                  {/each}
                   {#if rowErrors[c.Id]}
                     <span class="row-error-badge" role="img" aria-label={rowErrors[c.Id]} data-tooltip={rowErrors[c.Id]}>!</span>
                   {/if}
@@ -1499,6 +1531,41 @@
     display: flex;
     gap: 4px;
     flex-shrink: 0;
+  }
+
+  .mode-row-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+    flex-shrink: 0;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+  }
+  .mode-row-pinned {
+    color: var(--accent-yellow);
+    border-color: color-mix(in srgb, var(--accent-yellow) 40%, transparent);
+    background: color-mix(in srgb, var(--accent-yellow) 12%, transparent);
+  }
+  .mode-row-minimum {
+    color: var(--accent-green);
+    border-color: color-mix(in srgb, var(--accent-green) 35%, transparent);
+    background: color-mix(in srgb, var(--accent-green) 10%, transparent);
+  }
+  .mode-row-normal {
+    color: var(--accent-blue);
+    border-color: color-mix(in srgb, var(--accent-blue) 35%, transparent);
+    background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+  }
+  .mode-row-maximum {
+    color: var(--accent-purple);
+    border-color: color-mix(in srgb, var(--accent-purple) 35%, transparent);
+    background: color-mix(in srgb, var(--accent-purple) 10%, transparent);
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -11,7 +11,7 @@
     closeSidebarDrawer,
   } from "../lib/layout.svelte";
   import { t, getLanguage } from "../lib/i18n.svelte";
-  import { dashboardState } from "../store.svelte";
+  import { dashboardState, dockerState } from "../store.svelte";
   import type { SystemInfo } from "../lib/api";
   import { Bell } from "./Icons.svelte";
   import {
@@ -65,46 +65,65 @@
     return () => { clearTimeout(align); if (clockInterval) clearInterval(clockInterval); };
   });
 
+  const containerCounts = $derived({
+    running: dockerState.containers.filter((c) => c.State === "running").length,
+    total: dockerState.containers.length,
+  });
+  const runningInstanceCount = $derived(
+    instances.filter((i) => i.status?.toLowerCase() === "running").length,
+  );
+
   const navGroups = $derived([
     {
-      label: t("sidebar.overview", { default: "Overview" }),
+      label: t("sidebar.workspace", { default: "Workspace" }),
       items: [
-        { id: "dashboard", label: t("sidebar.dashboard", { default: "Dashboard" }), icon: Icons.Dashboard },
-        { id: "instances", label: t("sidebar.colima_instances", { default: "Instances" }), icon: Icons.Server },
-        { id: "environment", label: t("sidebar.environment", { default: "Environment" }), icon: Icons.LinuxVM },
+        { id: "dashboard", label: t("sidebar.dashboard", { default: "Dashboard" }), icon: Icons.Dashboard, badge: null as string | null },
+        {
+          id: "containers",
+          label: t("sidebar.containers", { default: "Containers" }),
+          icon: Icons.Container,
+          badge: containerCounts.total > 0 ? `${containerCounts.running}/${containerCounts.total}` : null,
+        },
+        { id: "compose", label: t("sidebar.compose", { default: "Compose" }), icon: Icons.Compose, badge: null as string | null },
       ],
     },
     {
-      label: t("sidebar.docker", { default: "Docker" }),
+      label: t("sidebar.docker_resources", { default: "Docker Resources" }),
       items: [
-        { id: "containers", label: t("sidebar.containers", { default: "Containers" }), icon: Icons.Container },
-        { id: "images", label: t("sidebar.images", { default: "Images" }), icon: Icons.Image },
-        { id: "volumes", label: t("sidebar.volumes", { default: "Volumes" }), icon: Icons.Volume },
-        { id: "networks", label: t("sidebar.networks", { default: "Networks" }), icon: Icons.Network },
-        { id: "compose", label: t("sidebar.compose", { default: "Compose" }), icon: Icons.Compose },
-        { id: "topology", label: t("sidebar.topology", { default: "Topology" }), icon: Icons.Topology },
-        { id: "activity", label: t("sidebar.activity", { default: "Activity" }), icon: Icons.Activity },
-        { id: "security", label: t("sidebar.security", { default: "Security" }), icon: Icons.Shield },
+        { id: "images", label: t("sidebar.images", { default: "Images" }), icon: Icons.Image, badge: null as string | null },
+        { id: "volumes", label: t("sidebar.volumes", { default: "Volumes" }), icon: Icons.Volume, badge: null as string | null },
+        { id: "networks", label: t("sidebar.networks", { default: "Networks" }), icon: Icons.Network, badge: null as string | null },
+        { id: "topology", label: t("sidebar.topology", { default: "Topology" }), icon: Icons.Topology, badge: null as string | null },
       ],
     },
     {
-      label: t("sidebar.clusters_vms", { default: "Clusters & VMs" }),
+      label: t("sidebar.infrastructure", { default: "Infrastructure" }),
       items: [
-        { id: "kubernetes", label: t("sidebar.kubernetes", { default: "Kubernetes" }), icon: Icons.Kubernetes },
-        { id: "linux-vms", label: t("sidebar.linux_vms", { default: "Linux VMs" }), icon: Icons.LinuxVM },
+        {
+          id: "instances",
+          label: t("sidebar.colima_instances", { default: "Instances" }),
+          icon: Icons.Server,
+          badge: runningInstanceCount > 0 ? `${runningInstanceCount}` : null,
+        },
+        { id: "kubernetes", label: t("sidebar.kubernetes", { default: "Kubernetes" }), icon: Icons.Kubernetes, badge: null as string | null },
+        { id: "linux-vms", label: t("sidebar.linux_vms", { default: "Linux VMs" }), icon: Icons.LinuxVM, badge: null as string | null },
       ],
     },
     {
-      label: t("sidebar.ai_tools", { default: "AI & Tools" }),
+      label: t("sidebar.observe_secure", { default: "Observe & Secure" }),
       items: [
-        { id: "models", label: t("sidebar.local_ai_models", { default: "Local AI Models" }), icon: Icons.Models },
-        { id: "ai-chat", label: t("sidebar.ai_chat", { default: "AI Assistant" }), icon: Icons.AiCenter },
-        { id: "sandboxes", label: t("sidebar.sandboxes", { default: "Sandboxes" }), icon: Icons.Package },
-        { id: "terminal", label: t("sidebar.terminal", { default: "Terminal" }), icon: Icons.Terminal },
-        { id: "settings", label: t("sidebar.settings", { default: "Settings" }), icon: Icons.Settings },
-        // Help deliberately lives in the footer, not here: it is a reference
-        // you consult, not a place you work, and a 15th nav item pushed the
-        // list past the viewport so Dashboard scrolled under the header.
+        { id: "activity", label: t("sidebar.activity", { default: "Activity" }), icon: Icons.Activity, badge: null as string | null },
+        { id: "security", label: t("sidebar.security", { default: "Security" }), icon: Icons.Shield, badge: null as string | null },
+        { id: "environment", label: t("sidebar.environment", { default: "Environment" }), icon: Icons.Environment, badge: null as string | null },
+      ],
+    },
+    {
+      label: t("sidebar.ai_developer", { default: "AI & Developer" }),
+      items: [
+        { id: "ai-chat", label: t("sidebar.ai_chat", { default: "AI Assistant" }), icon: Icons.AiCenter, badge: null as string | null },
+        { id: "models", label: t("sidebar.local_ai_models", { default: "Local AI Models" }), icon: Icons.Models, badge: null as string | null },
+        { id: "sandboxes", label: t("sidebar.sandboxes", { default: "Sandboxes" }), icon: Icons.Package, badge: null as string | null },
+        { id: "terminal", label: t("sidebar.terminal", { default: "Terminal" }), icon: Icons.Terminal, badge: null as string | null },
       ],
     },
   ]);
@@ -248,7 +267,37 @@
     line-height: 1;
     color: var(--text-muted);
   }
-  :global(.sidebar.collapsed) .nav-panel-hint {
+  .nav-count-badge {
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--bg-card-hover);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 10px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+    flex-shrink: 0;
+  }
+  .footer-settings-btn {
+    width: 100%;
+    margin-bottom: 4px;
+  }
+  .footer-kbd {
+    margin-left: auto;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-primary);
+    color: var(--text-muted);
+    font-size: 10px;
+    font-family: var(--font-mono);
+    line-height: 1.2;
+  }
+  :global(.sidebar.collapsed) .nav-panel-hint,
+  :global(.sidebar.collapsed) .nav-count-badge,
+  :global(.sidebar.collapsed) .footer-kbd {
     display: none;
   }
 
@@ -481,6 +530,8 @@
               <span class="nav-panel-hint" aria-hidden="true">
                 {uiState.aiPanelOpen ? "◧" : "◫"}
               </span>
+            {:else if item.badge}
+              <span class="nav-count-badge" aria-hidden="true">{item.badge}</span>
             {/if}
           </button>
         {/each}
@@ -489,6 +540,23 @@
   </nav>
 
   <div class="sidebar-footer">
+    <!-- Settings pinned in the footer so it never scrolls out of sight regardless of viewport height. -->
+    <button
+      type="button"
+      class="nav-item footer-settings-btn {uiState.currentPage === 'settings' ? 'active' : ''}"
+      data-tour-id="nav-settings"
+      title={t("sidebar.settings_shortcut", { default: "Settings (⌘,)" })}
+      aria-label={t("sidebar.settings", { default: "Settings" })}
+      onclick={() => {
+        uiState.currentPage = "settings";
+        if (layoutState.sidebarMode === "drawer") closeSidebarDrawer();
+      }}
+    >
+      {@html Icons.Settings}
+      <span class="nav-item-text">{t("sidebar.settings", { default: "Settings" })}</span>
+      <kbd class="footer-kbd" aria-hidden="true">⌘,</kbd>
+    </button>
+
     <!-- Status row. Actionable: a dead "Colima not detected" label told the
          user something was wrong and gave them nowhere to go. -->
     <button

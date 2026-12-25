@@ -26,7 +26,7 @@ use crate::commands::{
 };
 use crate::helpers::run_blocking;
 
-const TYPES_SDL: &str = r#"
+pub(crate) const TYPES_SDL: &str = r#"
 type SecurityPayload {
   ok: Boolean!
   data: JSON
@@ -38,7 +38,7 @@ type SecurityEvent {
 }
 "#;
 
-const OPS: &[BranchOpSpec] = &[
+pub(crate) const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("securityHistory", "SecurityPayload!", "Query historical image scan score timeline."),
     BranchOpSpec::query("securityPolicyList", "SecurityPayload!", "List configured image security policies."),
     BranchOpSpec::query("securityWatchState", "SecurityPayload!", "Get scheduled image rescan watcher state."),
@@ -49,14 +49,18 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("falcoState", "SecurityPayload!", "Detect Falco runtime sensor installation and state."),
     BranchOpSpec::query("falcoEvents", "SecurityPayload!", "List recorded Falco runtime security alerts."),
     BranchOpSpec::query("falcoWatching", "SecurityPayload!", "Return whether Falco stream watcher is active."),
-    BranchOpSpec::mutation("securityScan", SideEffectHint::SeNone, "SecurityPayload!", "Run Trivy vulnerability scan on a container image."),
+    BranchOpSpec::mutation("securityScan", SideEffectHint::SeNone, "SecurityPayload!", "Run Trivy vulnerability scan on a container image.")
+        .with_schema(r#"{"type":"object","properties":{"image":{"type":"string"}},"required":["image"]}"#)
+        .with_example("Scan nginx:latest for CVEs", "mutation { securityScan(input: { image: \"nginx:latest\" }) { ok data } }"),
     BranchOpSpec::mutation("securityScanCancel", SideEffectHint::SeNone, "SecurityPayload!", "Cancel an active Trivy scan job."),
     BranchOpSpec::mutation("securitySbom", SideEffectHint::SeNone, "SecurityPayload!", "Export CycloneDX/SPDX SBOM for a container image."),
     BranchOpSpec::mutation("securityAudit", SideEffectHint::SeNone, "SecurityPayload!", "Scan, evaluate configuration rules, and score an image."),
     BranchOpSpec::mutation("securityTriage", SideEffectHint::SeNone, "SecurityPayload!", "Re-rank failing security findings by fix impact."),
     BranchOpSpec::mutation("securityAutofixPropose", SideEffectHint::SeNone, "SecurityPayload!", "Propose Dockerfile hardening patches."),
-    BranchOpSpec::mutation("securityPolicySave", SideEffectHint::SeNone, "SecurityPayload!", "Create or update an image security policy rule."),
-    BranchOpSpec::mutation("securityPolicyDelete", SideEffectHint::SeIrreversible, "SecurityPayload!", "Delete an image security policy rule."),
+    BranchOpSpec::mutation("securityPolicySave", SideEffectHint::SeNone, "SecurityPayload!", "Create or update an image security policy rule.")
+        .with_schema(r#"{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"minScore":{"type":"integer"},"maxSeverity":{"type":"string","enum":["LOW","MEDIUM","HIGH","CRITICAL"]}}}"#),
+    BranchOpSpec::mutation("securityPolicyDelete", SideEffectHint::SeIrreversible, "SecurityPayload!", "Delete an image security policy rule.")
+        .with_schema(r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#),
     BranchOpSpec::mutation("securityWatchSet", SideEffectHint::SeNone, "SecurityPayload!", "Configure scheduled image rescan watcher enabled flag and interval."),
     BranchOpSpec::mutation_reversible("detonationStart", "detonationCancel", "SecurityPayload!", "Start an isolated disposable VM detonation session."),
     BranchOpSpec::mutation("detonationCancel", SideEffectHint::SeNone, "SecurityPayload!", "Cancel and tear down a running detonation session."),

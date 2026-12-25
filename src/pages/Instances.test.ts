@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/svelte";
 import Instances from "./Instances.svelte";
 import { dashboardState } from "../store.svelte";
+import { containerModeState } from "../store/containerModes.svelte";
 import { colimaApi } from "../lib/api";
 import {
   normalizeResourceToGiB,
@@ -62,13 +63,17 @@ vi.mock("../lib/api", () => ({
 
 vi.mock("../lib/dataPoller", () => ({
   refreshManual: vi.fn().mockResolvedValue(undefined),
+  refreshInstancesFast: vi.fn().mockResolvedValue(undefined),
+  refreshContainersFast: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../lib/presetStateManager", () => ({
   handleInstanceStarted: vi.fn().mockResolvedValue(undefined),
   handleInstanceStopping: vi.fn().mockResolvedValue(undefined),
   getCurrentPresetForInstance: vi.fn().mockReturnValue(null),
-  BUILT_IN_PRESETS: [],
+  BUILT_IN_PRESETS: [
+    { id: "development", label: "Development", cpus: 4, memory: 8, disk: 60 },
+  ],
 }));
 
 vi.mock("../lib/settingsStore.svelte", () => ({
@@ -88,6 +93,16 @@ vi.mock("../lib/globalToast", () => ({
 describe("Instances byte-to-GiB normalization & component integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    containerModeState.overview = null;
+    containerModeState.overviewsByProfile = {};
+    containerModeState.lastFetchedAtByProfile = {};
+    containerModeState.pendingVmRestartByProfile = {};
+    containerModeState.switching = false;
+    containerModeState.switchingTarget = null;
+    containerModeState.switchingProfile = null;
+    containerModeState.switchingPhase = null;
+    dashboardState.kindClusters = [];
+    dashboardState.kindLoaded = true;
   });
 
   describe("Unit: Exported Resource Normalization Functions", () => {
@@ -327,6 +342,64 @@ describe("Instances byte-to-GiB normalization & component integration", () => {
           disk: 60,
         })
       );
+
+      unmount();
+    });
+
+    it("embeds synced ContainerModeBar, shows active mode badge, matches byte-encoded preset, and offers Apply & Restart VM", async () => {
+      dashboardState.colimaInstances = [
+        {
+          name: "default",
+          status: "Running",
+          arch: "x86_64",
+          cpus: 4,
+          memory: 8_589_934_592, // 8 GiB in bytes
+          disk: 64_424_509_440,
+          runtime: "docker",
+          address: "127.0.0.1",
+          kubernetes: false,
+        },
+      ];
+      const ov = {
+        profile: "default",
+        activeMode: "maximum" as const,
+        autoSave: true,
+        confirmBeforeSwitch: false,
+        linkVmResources: true,
+        autoRestartVm: false,
+        pinnedContainers: [],
+        lastSwitchedAt: 1700000000,
+        inSync: true,
+        liveRunningCount: 2,
+        unsavedAdded: [],
+        unsavedRemoved: [],
+        currentVmCpu: 4,
+        currentVmMemoryGib: 8,
+        modes: [
+          { mode: "minimum" as const, initialized: true, savedCount: 1, containers: [], updatedAt: 1700000000, source: "auto", vmProfile: { cpu: 2, memoryGib: 4 } },
+          { mode: "normal" as const, initialized: true, savedCount: 2, containers: [], updatedAt: 1700000000, source: "auto", vmProfile: { cpu: 4, memoryGib: 8 } },
+          { mode: "maximum" as const, initialized: true, savedCount: 4, containers: [], updatedAt: 1700000000, source: "auto", vmProfile: { cpu: 8, memoryGib: 16 } },
+        ],
+      };
+      containerModeState.overviewsByProfile = { default: ov };
+      containerModeState.overview = ov;
+      containerModeState.lastFetchedAtByProfile = { default: Date.now() };
+      containerModeState.pendingVmRestartByProfile = {
+        default: { targetCpu: 8, targetMemoryGib: 16, mode: "maximum" },
+      };
+
+      const { unmount } = render(Instances, {
+        props: { onRefresh: vi.fn() },
+      });
+
+      expect(screen.getByText("Runtime Mode")).toBeInTheDocument();
+      expect(screen.getByText("Development")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /maximum/i })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(screen.getByRole("button", { name: /Apply & Restart VM/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Restart" })).toBeInTheDocument();
 
       unmount();
     });

@@ -808,6 +808,10 @@ pub async fn apply_colima_config(
         .outcome_of(&result),
     );
 
+    if matches!(&result, Ok(r) if r.backup_path.is_some()) {
+        crate::poller::broadcast_instances_now().await;
+    }
+
     result
 }
 

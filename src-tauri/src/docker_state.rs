@@ -1,12 +1,217 @@
 use bollard::query_parameters::{EventsOptions, ListContainersOptions, ListImagesOptions};
 use bollard::Docker;
 use futures_util::stream::StreamExt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::RwLock;
 
+#[derive(Debug, Clone)]
+pub(crate) struct DockerSnapshot {
+    pub containers: Vec<serde_json::Value>,
+    pub images: Vec<serde_json::Value>,
+    pub updated_at_ms: u64,
+    pub generation: u64,
+    pub connected: bool,
+    containers_ready: bool,
+    images_ready: bool,
+}
+
+impl DockerSnapshot {
+    const fn empty() -> Self {
+        Self {
+            containers: Vec::new(),
+            images: Vec::new(),
+            updated_at_ms: 0,
+            generation: 0,
+            connected: false,
+            containers_ready: false,
+            images_ready: false,
+        }
+    }
+}
+
 static GLOBAL_DOCKER_STATE: OnceLock<Arc<RwLock<DockerState>>> = OnceLock::new();
 static GLOBAL_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+static RECONNECT_NOTIFY: OnceLock<Arc<tokio::sync::Notify>> = OnceLock::new();
+static DOCKER_SNAPSHOT: OnceLock<arc_swap::ArcSwap<DockerSnapshot>> = OnceLock::new();
+static SNAPSHOT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn docker_snapshot() -> &'static arc_swap::ArcSwap<DockerSnapshot> {
+    DOCKER_SNAPSHOT.get_or_init(|| arc_swap::ArcSwap::from_pointee(DockerSnapshot::empty()))
+}
+
+fn snapshot_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn next_snapshot_generation() -> u64 {
+    SNAPSHOT_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
+fn publish_snapshot_event(snap: &DockerSnapshot) {
+    let _ = crate::event_ring::publish(
+        "docker-snapshot-updated",
+        serde_json::json!({
+            "generation": snap.generation,
+            "connected": snap.connected,
+            "containerCount": snap.containers.len(),
+            "imageCount": snap.images.len(),
+            "updatedAtMs": snap.updated_at_ms,
+        }),
+    );
+}
+
+fn filter_snapshot_containers(
+    containers: &[serde_json::Value],
+    all: bool,
+) -> Vec<serde_json::Value> {
+    if all {
+        containers.to_vec()
+    } else {
+        containers
+            .iter()
+            .filter(|c| {
+                c.get("State")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("running"))
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+fn read_containers_from_cell(
+    cell: &arc_swap::ArcSwap<DockerSnapshot>,
+    all: bool,
+) -> Option<Vec<serde_json::Value>> {
+    let snap = cell.load();
+    if !snap.connected || snap.generation == 0 || !snap.containers_ready {
+        return None;
+    }
+    Some(filter_snapshot_containers(&snap.containers, all))
+}
+
+fn read_images_from_cell(
+    cell: &arc_swap::ArcSwap<DockerSnapshot>,
+) -> Option<Vec<serde_json::Value>> {
+    let snap = cell.load();
+    if !snap.connected || snap.generation == 0 || !snap.images_ready {
+        return None;
+    }
+    Some(snap.images.clone())
+}
+
+fn store_containers_in_cell(
+    cell: &arc_swap::ArcSwap<DockerSnapshot>,
+    mapped: Vec<serde_json::Value>,
+) -> Arc<DockerSnapshot> {
+    let updated_at_ms = snapshot_now_ms();
+    let generation = next_snapshot_generation();
+    cell.rcu(|prev| {
+        Arc::new(DockerSnapshot {
+            containers: mapped.clone(),
+            images: prev.images.clone(),
+            updated_at_ms,
+            generation,
+            connected: true,
+            containers_ready: true,
+            images_ready: prev.images_ready,
+        })
+    });
+    cell.load_full()
+}
+
+fn store_images_in_cell(
+    cell: &arc_swap::ArcSwap<DockerSnapshot>,
+    mapped: Vec<serde_json::Value>,
+) -> Arc<DockerSnapshot> {
+    let updated_at_ms = snapshot_now_ms();
+    let generation = next_snapshot_generation();
+    cell.rcu(|prev| {
+        Arc::new(DockerSnapshot {
+            containers: prev.containers.clone(),
+            images: mapped.clone(),
+            updated_at_ms,
+            generation,
+            connected: true,
+            containers_ready: prev.containers_ready,
+            images_ready: true,
+        })
+    });
+    cell.load_full()
+}
+
+fn invalidate_cell(cell: &arc_swap::ArcSwap<DockerSnapshot>) {
+    let updated_at_ms = snapshot_now_ms();
+    cell.rcu(|prev| {
+        Arc::new(DockerSnapshot {
+            containers: prev.containers.clone(),
+            images: prev.images.clone(),
+            updated_at_ms,
+            generation: 0,
+            connected: prev.connected,
+            containers_ready: false,
+            images_ready: false,
+        })
+    });
+}
+
+fn clear_cell_disconnected(cell: &arc_swap::ArcSwap<DockerSnapshot>) -> Arc<DockerSnapshot> {
+    let snap = Arc::new(DockerSnapshot {
+        containers: Vec::new(),
+        images: Vec::new(),
+        updated_at_ms: snapshot_now_ms(),
+        generation: 0,
+        connected: false,
+        containers_ready: false,
+        images_ready: false,
+    });
+    cell.store(Arc::clone(&snap));
+    snap
+}
+
+/// Returns true when `state` is the process-wide global `DockerState` instance
+/// (and not an isolated unit-test state).
+pub(crate) fn is_global_docker_state(state: &Arc<RwLock<DockerState>>) -> bool {
+    GLOBAL_DOCKER_STATE
+        .get()
+        .is_some_and(|global| Arc::ptr_eq(global, state))
+}
+
+/// Wait-free snapshot read for containers (< 10 us). Returns `None` when disconnected,
+/// invalidated (`generation == 0`), or not yet populated with a full container list.
+pub(crate) fn snapshot_containers_waitfree(all: bool) -> Option<Vec<serde_json::Value>> {
+    read_containers_from_cell(docker_snapshot(), all)
+}
+
+/// Wait-free snapshot read for images (< 10 us). Returns `None` when disconnected,
+/// invalidated (`generation == 0`), or not yet populated with a fresh image list.
+pub(crate) fn snapshot_images_waitfree() -> Option<Vec<serde_json::Value>> {
+    read_images_from_cell(docker_snapshot())
+}
+
+/// Invalidate the wait-free snapshot (`generation = 0`) so the next read hits the daemon fresh.
+pub(crate) fn invalidate_docker_snapshot() {
+    invalidate_cell(docker_snapshot());
+}
+
+/// Atomically warm the wait-free snapshot with a freshly fetched full container list.
+pub(crate) fn store_fresh_containers(mapped: Vec<serde_json::Value>) {
+    let _ = store_containers_in_cell(docker_snapshot(), mapped);
+}
+
+/// Atomically warm the wait-free snapshot with a freshly fetched image list.
+pub(crate) fn store_fresh_images(mapped: Vec<serde_json::Value>) {
+    let _ = store_images_in_cell(docker_snapshot(), mapped);
+}
+
+fn reconnect_notify() -> &'static Arc<tokio::sync::Notify> {
+    RECONNECT_NOTIFY.get_or_init(|| Arc::new(tokio::sync::Notify::new()))
+}
 
 /// Initialize global references to DockerState and AppHandle for lifecycle notifications.
 pub fn init_global_docker_state(state: Arc<RwLock<DockerState>>, app: AppHandle) {
@@ -52,6 +257,9 @@ pub fn notify_instance_stopping(profile: &str) {
         }
     }
 
+    let snap = clear_cell_disconnected(docker_snapshot());
+    publish_snapshot_event(&snap);
+
     let payload = serde_json::json!({ "profile": profile });
     let empty_state = serde_json::json!({ "containers": [], "images": [] });
     crate::sse::publish_sse_event("docker-connection-lost", &payload);
@@ -83,6 +291,29 @@ pub fn notify_instance_started(_profile: &str) {
             }
         }
     }
+    invalidate_docker_snapshot();
+    reconnect_notify().notify_waiters();
+}
+
+/// Immediately push an updated containers snapshot to both Desktop Tauri IPC
+/// and SSE clients, preserving the cached images list without an extra daemon query.
+pub(crate) async fn broadcast_containers_now(mapped_containers: Vec<serde_json::Value>) {
+    let images = if let Some(state) = GLOBAL_DOCKER_STATE.get() {
+        let mut lock = state.write().await;
+        lock.containers_cache = mapped_containers.clone();
+        lock.images_cache.clone()
+    } else {
+        Vec::new()
+    };
+    let snap = store_containers_in_cell(docker_snapshot(), mapped_containers.clone());
+    publish_snapshot_event(&snap);
+    crate::sse::emit_all(
+        "docker-state-updated",
+        &serde_json::json!({
+            "containers": mapped_containers,
+            "images": images,
+        }),
+    );
 }
 
 /// Returns true if an instance stop/delete operation is actively suppressing reconnection.
@@ -102,17 +333,36 @@ pub fn is_suppressed() -> bool {
 /// own copy, and when that copy was removed in favour of calling this, the
 /// difference between them turned out to be the `connect_with_defaults()`
 /// fallback — i.e. every machine running Docker Desktop rather than colima.
+fn normalize_docker_host_uri(host: &str) -> String {
+    let trimmed = host.trim();
+    if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("unix://{trimmed}")
+    }
+}
+
+/// Connect to `host` with an unpinned API version (`bollard 0.22+` sends `/v1.57`
+/// on explicit `connect_with_unix`, which Docker 29.5.2 / API 1.54 rejects with HTTP 400).
+/// `Docker::connect_with_host` unpins the version so requests resolve against the daemon default
+/// until `negotiate_version()` pins to `min(client, server)`.
+fn connect_host_unpinned(host: &str) -> Result<Docker, bollard::errors::Error> {
+    Docker::connect_with_host(&normalize_docker_host_uri(host))
+        .map(|d| d.with_timeout(std::time::Duration::from_secs(5)))
+}
+
 pub(crate) fn connect_bollard() -> Option<Docker> {
     // Try Colima socket detection first
     if let Some((host, _)) = crate::path_util::detect_docker_host() {
         // host is like "unix:///Users/mike/.colima/default/docker.sock"
-        let socket_path = host.trim_start_matches("unix://");
-        if let Ok(d) = Docker::connect_with_unix(socket_path, 5, bollard::API_DEFAULT_VERSION) {
+        if let Ok(d) = connect_host_unpinned(&host) {
             return Some(d);
         }
     }
     // Fallback to defaults (works if /var/run/docker.sock exists or DOCKER_HOST is set)
-    Docker::connect_with_defaults().ok()
+    Docker::connect_with_defaults()
+        .ok()
+        .map(|d| d.with_timeout(std::time::Duration::from_secs(5)))
 }
 
 pub struct DockerState {
@@ -182,7 +432,10 @@ pub async fn start_docker_watcher(app: AppHandle, state: Arc<RwLock<DockerState>
                     // Socket gone → clear suppression so watcher can reconnect when instance starts again
                     state.write().await.suppressed = false;
                 }
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                    _ = reconnect_notify().notified() => {}
+                }
                 continue;
             }
         }
@@ -190,17 +443,35 @@ pub async fn start_docker_watcher(app: AppHandle, state: Arc<RwLock<DockerState>
         // Try to connect (or reconnect) to Docker daemon via Colima socket
         let docker = match connect_bollard() {
             Some(d) => {
-                // Verify connection is actually alive with a ping (with timeout)
-                match tokio::time::timeout(std::time::Duration::from_secs(5), d.ping()).await {
-                    Ok(Ok(_)) => {
-                        eprintln!("[DockerWatcher] Connected to Docker daemon");
-                        d
+                // Negotiate API version against the daemon (e.g. Docker 29.5.2 caps at 1.54
+                // while bollard 0.22 defaults to 1.57). Falls back to unversioned ping.
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    d.clone().negotiate_version(),
+                )
+                .await
+                {
+                    Ok(Ok(negotiated)) => {
+                        eprintln!(
+                            "[DockerWatcher] Connected to Docker daemon (API v{})",
+                            negotiated.client_version()
+                        );
+                        negotiated
                     }
-                    _ => {
-                        eprintln!("[DockerWatcher] Docker ping failed or timed out");
-                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                        continue;
-                    }
+                    _ => match tokio::time::timeout(std::time::Duration::from_secs(5), d.ping()).await {
+                        Ok(Ok(_)) => {
+                            eprintln!("[DockerWatcher] Connected to Docker daemon (unversioned API)");
+                            d
+                        }
+                        _ => {
+                            eprintln!("[DockerWatcher] Docker ping failed or timed out");
+                            tokio::select! {
+                                _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                                _ = reconnect_notify().notified() => {}
+                            }
+                            continue;
+                        }
+                    },
                 }
             }
             None => {
@@ -223,7 +494,10 @@ pub async fn start_docker_watcher(app: AppHandle, state: Arc<RwLock<DockerState>
                 } else {
                     state.write().await.containerd_warned = false;
                 }
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                    _ = reconnect_notify().notified() => {}
+                }
                 continue;
             }
         };
@@ -385,6 +659,8 @@ pub async fn start_docker_watcher(app: AppHandle, state: Arc<RwLock<DockerState>
             lock.containers_cache = vec![];
             lock.images_cache = vec![];
         }
+        let snap = clear_cell_disconnected(docker_snapshot());
+        publish_snapshot_event(&snap);
         crate::path_util::invalidate_probe_cache();
 
         let (host, profile) = match crate::path_util::detect_docker_host() {
@@ -534,16 +810,41 @@ pub(crate) async fn update_cache(
     };
 
     let mapped_containers = map_containers(&containers);
+    let mapped_images_opt = images_opt.as_deref().map(map_images);
 
-    let mut lock = state.write().await;
-    lock.containers_cache = mapped_containers.clone();
-    let final_images = if let Some(images) = images_opt {
-        let mapped = map_images(&images);
-        lock.images_cache = mapped.clone();
-        mapped
-    } else {
-        lock.images_cache.clone()
+    let final_images = {
+        let mut lock = state.write().await;
+        lock.containers_cache = mapped_containers.clone();
+        if let Some(ref mapped_images) = mapped_images_opt {
+            lock.images_cache = mapped_images.clone();
+            mapped_images.clone()
+        } else {
+            lock.images_cache.clone()
+        }
     };
+
+    if is_global_docker_state(state) {
+        let updated_at_ms = snapshot_now_ms();
+        let generation = next_snapshot_generation();
+        docker_snapshot().rcu(|prev| {
+            let (images, images_ready) = if let Some(ref fresh_images) = mapped_images_opt {
+                (fresh_images.clone(), true)
+            } else {
+                (prev.images.clone(), prev.images_ready)
+            };
+            Arc::new(DockerSnapshot {
+                containers: mapped_containers.clone(),
+                images,
+                updated_at_ms,
+                generation,
+                connected: true,
+                containers_ready: true,
+                images_ready,
+            })
+        });
+        let snap = docker_snapshot().load();
+        publish_snapshot_event(&snap);
+    }
 
     Ok(serde_json::json!({
         "containers": mapped_containers,
@@ -661,6 +962,35 @@ mod tests {
         assert_eq!(mapped[3]["Tag"], "<none>");
     }
 
+    #[test]
+    fn normalize_docker_host_uri_handles_bare_and_schemed_paths() {
+        assert_eq!(
+            normalize_docker_host_uri("/Users/demo/.colima/default/docker.sock"),
+            "unix:///Users/demo/.colima/default/docker.sock"
+        );
+        assert_eq!(
+            normalize_docker_host_uri("unix:///var/run/docker.sock"),
+            "unix:///var/run/docker.sock"
+        );
+        assert_eq!(
+            normalize_docker_host_uri("tcp://127.0.0.1:2375"),
+            "tcp://127.0.0.1:2375"
+        );
+    }
+
+    #[test]
+    fn connect_host_unpinned_accepts_existing_socket_path_with_5s_timeout() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let tmp = std::env::temp_dir().join(format!("colima-ui-bollard-test-{nanos}.sock"));
+        std::fs::write(&tmp, b"").expect("create temp placeholder");
+        let res = connect_host_unpinned(&tmp.to_string_lossy());
+        let _ = std::fs::remove_file(&tmp);
+        let docker = res.expect("connect_host_unpinned should succeed for existing path");
+        assert_eq!(docker.timeout(), std::time::Duration::from_secs(5));
+    }
+
     #[tokio::test]
     async fn update_cache_fails_with_err_when_disconnected() {
         if let Ok(docker) = Docker::connect_with_unix("/tmp/nonexistent_mock_socket.sock", 1, bollard::API_DEFAULT_VERSION) {
@@ -676,5 +1006,48 @@ mod tests {
             let lock = state.read().await;
             assert_eq!(lock.containers_cache.len(), 1, "Cache must not be clobbered on failure");
         }
+    }
+
+    #[test]
+    fn waitfree_snapshot_store_filter_invalidate_and_disconnect() {
+        let cell = arc_swap::ArcSwap::from_pointee(DockerSnapshot::empty());
+        assert!(read_containers_from_cell(&cell, true).is_none());
+        assert!(read_images_from_cell(&cell).is_none());
+
+        let containers = vec![
+            serde_json::json!({ "Id": "c1", "State": "running" }),
+            serde_json::json!({ "Id": "c2", "State": "exited" }),
+        ];
+        let snap1 = store_containers_in_cell(&cell, containers);
+        assert!(snap1.connected);
+        assert!(snap1.generation > 0);
+        // Only containers were warmed; images must still report None instead of fake [].
+        assert_eq!(read_containers_from_cell(&cell, true).unwrap().len(), 2);
+        let running = read_containers_from_cell(&cell, false).unwrap();
+        assert_eq!(running.len(), 1);
+        assert_eq!(running[0]["Id"], "c1");
+        assert!(read_images_from_cell(&cell).is_none());
+
+        let images = vec![serde_json::json!({ "Id": "img1", "Repository": "alpine" })];
+        let snap2 = store_images_in_cell(&cell, images);
+        assert!(snap2.generation > snap1.generation);
+        assert_eq!(read_images_from_cell(&cell).unwrap().len(), 1);
+        assert_eq!(read_containers_from_cell(&cell, true).unwrap().len(), 2);
+
+        invalidate_cell(&cell);
+        assert_eq!(cell.load().generation, 0);
+        assert!(read_containers_from_cell(&cell, true).is_none());
+        assert!(read_images_from_cell(&cell).is_none());
+
+        // Re-warming only images after invalidation must not expose stale containers.
+        let _ = store_images_in_cell(&cell, vec![serde_json::json!({ "Id": "img2" })]);
+        assert_eq!(read_images_from_cell(&cell).unwrap()[0]["Id"], "img2");
+        assert!(read_containers_from_cell(&cell, true).is_none());
+
+        let cleared = clear_cell_disconnected(&cell);
+        assert!(!cleared.connected);
+        assert_eq!(cleared.generation, 0);
+        assert!(read_images_from_cell(&cell).is_none());
+        assert!(read_containers_from_cell(&cell, true).is_none());
     }
 }

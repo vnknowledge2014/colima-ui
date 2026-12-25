@@ -16,14 +16,14 @@ use super::{
 };
 use crate::commands::{local_domains, share_tunnel};
 
-const TYPES_SDL: &str = r#"
+pub(crate) const TYPES_SDL: &str = r#"
 type NetPayload {
   ok: Boolean!
   data: JSON
 }
 "#;
 
-const OPS: &[BranchOpSpec] = &[
+pub(crate) const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::query("localDomainsStatus", "NetPayload!", "Inspect *.colima.localhost HTTP/HTTPS proxy status."),
     BranchOpSpec::query("localDomainsList", "NetPayload!", "List discovered *.colima.localhost container proxy routes."),
     BranchOpSpec::query("localCaStatus", "NetPayload!", "Inspect Constrained Local Root CA trust status."),
@@ -35,8 +35,11 @@ const OPS: &[BranchOpSpec] = &[
     BranchOpSpec::mutation("localCaInit", SideEffectHint::SeNone, "NetPayload!", "Initialize constrained *.colima.localhost root CA."),
     BranchOpSpec::mutation("localCaInstall", SideEffectHint::SeNone, "NetPayload!", "Install *.colima.localhost root CA into macOS trust store."),
     BranchOpSpec::mutation("localCaUninstall", SideEffectHint::SeIrreversible, "NetPayload!", "Uninstall *.colima.localhost root CA from trust store."),
-    BranchOpSpec::mutation_reversible("shareStart", "shareStop", "NetPayload!", "Start a metered public share tunnel for a container port."),
-    BranchOpSpec::mutation("shareStop", SideEffectHint::SeNone, "NetPayload!", "Stop a running public share tunnel."),
+    BranchOpSpec::mutation_reversible("shareStart", "shareStop", "NetPayload!", "Start a metered public share tunnel for a container port.")
+        .with_schema(r#"{"type":"object","properties":{"provider":{"type":"string","enum":["cloudflared","tailscale"]},"port":{"type":"integer","minimum":1,"maximum":65535}},"required":["port"]}"#)
+        .with_example("Share port 3000 via cloudflared", "mutation { shareStart(input: { provider: \"cloudflared\", port: 3000 }) { ok data } }"),
+    BranchOpSpec::mutation("shareStop", SideEffectHint::SeNone, "NetPayload!", "Stop a running public share tunnel.")
+        .with_schema(r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#),
 ];
 
 #[derive(Debug, Default)]

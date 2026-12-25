@@ -29,5 +29,6 @@ export * from "./secrets";
 export * from "./shareTunnel";
 export * from "./watchFs";
 export * from "./gap";
+export * from "./containerModes";
 export * from "./extensions";
 export * from "./labs";

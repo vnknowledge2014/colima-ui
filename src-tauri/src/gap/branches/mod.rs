@@ -1,4 +1,4 @@
-//! In-process zero-spawn GraphProtocol NGC (`gap.ngc.v1.Connector`) branches for ColimaUI (`v1.5.1`).
+//! In-process zero-spawn GraphProtocol NGC (`gap.ngc.v1.Connector`) branches for ColimaUI (`v2.0.1`).
 //!
 //! All 8 domain branches (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox`) share this
 //! module's schema generator, prost<->JSON converters, bounded idempotency replay cache (`FED-010`),
@@ -38,6 +38,13 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_REPLAY_ENTRIES: usize = 256;
 
+/// Caller scope classification emitted in `OperationDescriptor.annotations` and enforced by Cedar (`INV-05`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OpScope {
+    PeerCallable,
+    DesktopLocal,
+}
+
 /// Single source of truth describing both a GraphQL field in `schema_sdl` and its
 /// matching `OperationDescriptor` so composition never hits field/descriptor drift.
 #[derive(Clone, Copy)]
@@ -51,6 +58,10 @@ pub struct BranchOpSpec {
     pub return_type: &'static str,
     pub idempotent: bool,
     pub cost_weight: u32,
+    pub input_schema_json: Option<&'static str>,
+    pub example_intent: Option<&'static str>,
+    pub example_gapql: Option<&'static str>,
+    pub scope: OpScope,
 }
 
 impl BranchOpSpec {
@@ -65,6 +76,10 @@ impl BranchOpSpec {
             return_type,
             idempotent: true,
             cost_weight: 1,
+            input_schema_json: None,
+            example_intent: None,
+            example_gapql: None,
+            scope: OpScope::PeerCallable,
         }
     }
 
@@ -84,6 +99,10 @@ impl BranchOpSpec {
             return_type,
             idempotent: true,
             cost_weight: 1,
+            input_schema_json: None,
+            example_intent: None,
+            example_gapql: None,
+            scope: OpScope::PeerCallable,
         }
     }
 
@@ -103,6 +122,10 @@ impl BranchOpSpec {
             return_type,
             idempotent: false,
             cost_weight: 2,
+            input_schema_json: None,
+            example_intent: None,
+            example_gapql: None,
+            scope: OpScope::PeerCallable,
         }
     }
 
@@ -122,6 +145,10 @@ impl BranchOpSpec {
             return_type,
             idempotent: false,
             cost_weight: 2,
+            input_schema_json: None,
+            example_intent: None,
+            example_gapql: None,
+            scope: OpScope::PeerCallable,
         }
     }
 
@@ -141,11 +168,73 @@ impl BranchOpSpec {
             return_type,
             idempotent: true,
             cost_weight: 1,
+            input_schema_json: None,
+            example_intent: None,
+            example_gapql: None,
+            scope: OpScope::PeerCallable,
         }
+    }
+
+    /// Attach a JSON Schema describing accepted `input` arguments (including enums and required keys).
+    pub const fn with_schema(mut self, schema_json: &'static str) -> Self {
+        self.input_schema_json = Some(schema_json);
+        self
+    }
+
+    /// Attach a canonical positive natural-language intent + GAPQL example.
+    pub const fn with_example(mut self, intent: &'static str, gapql: &'static str) -> Self {
+        self.example_intent = Some(intent);
+        self.example_gapql = Some(gapql);
+        self
+    }
+
+    /// Mark an operation as restricted to local desktop callers (blocked for federated `service` peers).
+    pub const fn desktop_local(mut self) -> Self {
+        self.scope = OpScope::DesktopLocal;
+        self
     }
 }
 
-/// Builds a valid [`DescribeResponse`] with deterministic BLAKE3 `spec_hash` and `capabilities.idempotency = true`.
+fn summarize_input_schema(schema: &Map<String, Value>) -> (Option<String>, Option<String>) {
+    let Some(props) = schema.get("properties").and_then(Value::as_object) else {
+        return (None, None);
+    };
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map_or_default(|arr| arr.iter().filter_map(Value::as_str).collect());
+    let mut keys = Vec::with_capacity(props.len());
+    let mut parts = Vec::with_capacity(props.len());
+    for (k, v) in props {
+        keys.push(k.as_str());
+        let req_mark = if required.contains(&k.as_str()) { "*" } else { "" };
+        if let Some(enum_vals) = v.get("enum").and_then(Value::as_array) {
+            let rendered: Vec<String> = enum_vals
+                .iter()
+                .filter_map(|ev| ev.as_str().map(str::to_owned).or_else(|| Some(ev.to_string())))
+                .collect();
+            parts.push(format!("{k}{req_mark}: {{{}}}", rendered.join("|")));
+        } else if let Some(ty) = v.get("type").and_then(Value::as_str) {
+            parts.push(format!("{k}{req_mark}: {ty}"));
+        } else {
+            parts.push(format!("{k}{req_mark}"));
+        }
+    }
+    let keys_csv = if keys.is_empty() {
+        None
+    } else {
+        Some(keys.join(","))
+    };
+    let doc_hint = if parts.is_empty() {
+        None
+    } else {
+        Some(format!("Args: {}", parts.join(", ")))
+    };
+    (keys_csv, doc_hint)
+}
+
+/// Builds a valid [`DescribeResponse`] with deterministic BLAKE3 `spec_hash`, `capabilities.idempotency = true`,
+/// JSON Schema `input_schema`, canonical `examples`, and Cedar/approval/scope `annotations`.
 pub fn build_describe_response(
     req: &DescribeRequest,
     connector_id: &str,
@@ -173,9 +262,45 @@ pub fn build_describe_response(
         let comp_dir = spec
             .compensate
             .map_or_else(String::new, |c| format!(" @compensate(with: \"{c}\")"));
+
+        let parsed_schema: Option<Map<String, Value>> = spec
+            .input_schema_json
+            .and_then(|s| serde_json::from_str::<Map<String, Value>>(s).ok());
+        let (input_keys_csv, schema_doc_hint) = parsed_schema
+            .as_ref()
+            .map_or((None, None), summarize_input_schema);
+
+        let side_effect_label = match spec.side_effect {
+            SideEffectHint::SeIrreversible => "IRREVERSIBLE",
+            SideEffectHint::SeReversible => "REVERSIBLE",
+            _ => "NONE",
+        };
+        let scope_label = match spec.scope {
+            OpScope::DesktopLocal => "desktop_local",
+            OpScope::PeerCallable => "peer_callable",
+        };
+        let approval_gate = if spec.side_effect == SideEffectHint::SeIrreversible {
+            "required_for_non_desktop"
+        } else {
+            "none"
+        };
+
+        let mut doc = spec.description.to_owned();
+        if let Some(ref hint) = schema_doc_hint {
+            doc.push(' ');
+            doc.push_str(hint);
+            doc.push('.');
+        }
+        if spec.scope == OpScope::DesktopLocal {
+            doc.push_str(" [scope: desktop_local]");
+        }
+        if spec.side_effect == SideEffectHint::SeIrreversible {
+            doc.push_str(" [approval: required_for_non_desktop]");
+        }
+
         let line = format!(
             "  \"\"\"{}\"\"\"\n  {}{}: {}{}{} @cost(weight: {})\n",
-            spec.description.replace('"', "'"),
+            doc.replace('"', "'"),
             spec.name,
             spec.args_sdl,
             spec.return_type,
@@ -190,15 +315,49 @@ pub fn build_describe_response(
             _ => {}
         }
 
+        let mut annotations = std::collections::HashMap::new();
+        annotations.insert("side_effect".to_owned(), side_effect_label.to_owned());
+        annotations.insert("approval_gate".to_owned(), approval_gate.to_owned());
+        annotations.insert("principal_scope".to_owned(), scope_label.to_owned());
+        annotations.insert(
+            "dry_run_supported".to_owned(),
+            if spec.kind == OpKind::Mutation {
+                "true"
+            } else {
+                "false"
+            }
+            .to_owned(),
+        );
+        if let Some(comp) = spec.compensate {
+            annotations.insert("compensate".to_owned(), comp.to_owned());
+        }
+        if let Some(keys_csv) = input_keys_csv {
+            annotations.insert("input_keys".to_owned(), keys_csv);
+        }
+
+        let examples = match (spec.example_intent, spec.example_gapql) {
+            (Some(intent), Some(gapql)) => vec![gap_proto::ngc::v1::Example {
+                intent: intent.to_owned(),
+                gapql: gapql.to_owned(),
+                negative: false,
+            }],
+            _ => Vec::new(),
+        };
+
+        let input_schema = parsed_schema.as_ref().map(json_map_to_prost_struct);
+
         descriptors.push(OperationDescriptor {
             name: spec.name.to_owned(),
             kind: spec.kind as i32,
-            description: spec.description.to_owned(),
+            description: doc,
+            input_schema,
             side_effect_hint: spec.side_effect as i32,
             idempotent_hint: spec.idempotent,
             supports_dry_run: spec.kind == OpKind::Mutation,
             compensation_operation: spec.compensate.unwrap_or("").to_owned(),
+            examples,
             cost_weight: spec.cost_weight.max(1),
+            annotations,
             ..OperationDescriptor::default()
         });
     }
@@ -258,6 +417,71 @@ pub fn build_describe_response(
             auth: None,
         }),
     }
+}
+
+/// Combined GraphQL payload/event types SDL across all 8 core ColimaUI branches.
+pub(crate) fn combined_peer_types_sdl() -> String {
+    [
+        system::TYPES_SDL,
+        colima::TYPES_SDL,
+        docker::TYPES_SDL,
+        k8s::TYPES_SDL,
+        security::TYPES_SDL,
+        net::TYPES_SDL,
+        kb::TYPES_SDL,
+        sandbox::TYPES_SDL,
+    ]
+    .iter()
+    .map(|s| s.trim())
+    .collect::<Vec<_>>()
+    .join("\n\n")
+}
+
+/// All `Query` and `Mutation` descriptors exposed to external local/federated NGC peers.
+/// Excludes `OpScope::DesktopLocal` ops and `OpKind::Subscription` streams.
+pub(crate) fn all_peer_callable_ops() -> Vec<BranchOpSpec> {
+    let mut out = Vec::new();
+    for branch_ops in [
+        system::OPS,
+        colima::OPS,
+        docker::OPS,
+        k8s::OPS,
+        security::OPS,
+        net::OPS,
+        kb::OPS,
+        sandbox::OPS,
+    ] {
+        for spec in branch_ops {
+            if spec.scope == OpScope::PeerCallable
+                && matches!(spec.kind, OpKind::Query | OpKind::Mutation)
+            {
+                out.push(*spec);
+            }
+        }
+    }
+    out
+}
+
+/// Returns `true` when `op_name` is marked `OpScope::DesktopLocal` in any core branch.
+pub(crate) fn is_desktop_local_op(op_name: &str) -> bool {
+    for branch_ops in [
+        system::OPS,
+        colima::OPS,
+        docker::OPS,
+        k8s::OPS,
+        security::OPS,
+        net::OPS,
+        kb::OPS,
+        sandbox::OPS,
+    ] {
+        if branch_ops
+            .iter()
+            .any(|spec| spec.name == op_name && spec.scope == OpScope::DesktopLocal)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Strips an optional `<branch>.` prefix emitted by GraphProtocol `runPipeline`/`submitTask` dispatchers.

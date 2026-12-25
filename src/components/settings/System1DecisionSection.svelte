@@ -184,7 +184,7 @@
 </script>
 
 <SettingsSection
-  title={t("s1.section_title", { default: "System-1 Decision Engine (GAP v1.5.1)" })}
+  title={t("s1.section_title", { default: "System-1 Decision Engine (GAP v2.0.1)" })}
   icon="Bolt"
   description={t("s1.section_desc", {
     default:

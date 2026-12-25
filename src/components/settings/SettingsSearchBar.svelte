@@ -5,6 +5,7 @@
   export interface SettingsSearchEntry {
     id: string;
     title: string;
+    categoryLabel?: string;
     keywords: string[];
   }
 
@@ -44,6 +45,7 @@
 
   function handlePick(id: string) {
     onSelect(id);
+    query = "";
   }
 
   function handleInputKeydown(e: KeyboardEvent) {
@@ -97,7 +99,12 @@
             aria-selected="false"
             onclick={() => handlePick(m.id)}
           >
-            <span class="settings-search-hit-title">{m.title}</span>
+            <span class="settings-search-hit-meta">
+              <span class="settings-search-hit-title">{m.title}</span>
+              {#if m.categoryLabel}
+                <span class="settings-search-hit-cat">{m.categoryLabel}</span>
+              {/if}
+            </span>
             <span class="settings-search-hit-hint">
               {t("settings.search_jump", { default: "Jump to section" })}
             </span>
@@ -168,9 +175,27 @@
     background: var(--bg-card-hover);
   }
 
+  .settings-search-hit-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
   .settings-search-hit-title {
     font-size: var(--text-xs);
     font-weight: 600;
+  }
+
+  .settings-search-hit-cat {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    white-space: nowrap;
   }
 
   .settings-search-hit-hint,

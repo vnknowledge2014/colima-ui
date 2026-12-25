@@ -50,6 +50,13 @@ export function handleGlobalKeydown(e: KeyboardEvent): void {
   // The user is typing: ⌘C/⌘V/⌘A belong to the input, not to the app.
   if (isTypingTarget(e.target)) return;
 
+  // ⌘, — jump directly to Settings (standard macOS shortcut).
+  if (e.key === ",") {
+    e.preventDefault();
+    uiState.currentPage = "settings";
+    return;
+  }
+
   // ⌘K — toggle the AI panel. Same one-panel-at-a-time rule as the sidebar item.
   if (e.key.toLowerCase() === "k") {
     e.preventDefault();

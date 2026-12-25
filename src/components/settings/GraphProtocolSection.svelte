@@ -116,6 +116,59 @@
     }
   }
 
+  async function handleToggleNgcUds() {
+    if (!status) return;
+    togglingSetting = "ngc_uds";
+    try {
+      const nextEnabled = !(status.subgraph?.ngcUdsEnabled ?? false);
+      const res = await gapApi.setTransportModes({ ngcUdsEnabled: nextEnabled });
+      const extra = res as unknown as { ngcPeerUds?: GapStatusSummary["subgraph"] };
+      status = {
+        ...status,
+        transportModes: res,
+        ...(extra.ngcPeerUds ? { subgraph: extra.ngcPeerUds } : {}),
+      };
+      globalToast(
+        "success",
+        t("gap.ngc_uds_updated_toast", {
+          default: "NGC subgraph Unix socket updated",
+        }),
+      );
+    } catch (e) {
+      globalToast("error", String(e));
+    } finally {
+      togglingSetting = null;
+    }
+  }
+
+  async function handleToggleHttpServer() {
+    if (!status) return;
+    togglingSetting = "http_server";
+    try {
+      const nextEnabled = !(status.subgraph?.httpServerEnabled ?? true);
+      const res = await gapApi.setTransportModes({ httpServerEnabled: nextEnabled });
+      const extra = res as unknown as { ngcPeerUds?: GapStatusSummary["subgraph"] };
+      status = {
+        ...status,
+        transportModes: res,
+        ...(extra.ngcPeerUds ? { subgraph: extra.ngcPeerUds } : {}),
+      };
+      globalToast(
+        "success",
+        t("gap.restart_required_toast", {
+          default: "{setting} saved — restart ColimaUI to apply",
+          setting: t("gap.toggle_http_server", {
+            default: "HTTP Loopback Server",
+          }),
+        }),
+      );
+    } catch (e) {
+      globalToast("error", String(e));
+    } finally {
+      togglingSetting = null;
+    }
+  }
+
   async function handleToggleResponseCache() {
     if (!status) return;
     togglingSetting = "response_cache";
@@ -196,7 +249,7 @@
 </script>
 
 <SettingsSection
-  title={t("gap.section_title", { default: "GraphProtocol (GAP v1.5.1)" })}
+  title={t("gap.section_title", { default: "GraphProtocol (GAP v2.0.1)" })}
   icon="Network"
   description={t("gap.section_desc", {
     default:
@@ -233,10 +286,32 @@
               {t("gap.local_ipc_badge", { default: "UDS IPC Active" })}
             </span>
           {/if}
+          {#if status.subgraph?.ngcUdsBound}
+            <span class="badge gap-badge-ipc">
+              <Icon name="Network" size={12} />
+              {t("gap.ngc_uds_badge", { default: "NGC UDS Active" })}
+            </span>
+          {/if}
+          {#if status.subgraph?.pureChildMode}
+            <span class="badge gap-badge-cache">
+              <Icon name="Shield" size={12} />
+              {t("gap.pure_child_badge", { default: "Pure Child (0 TCP)" })}
+            </span>
+          {/if}
           {#if status.operationCacheEnabled}
             <span class="badge gap-badge-cache">
               <Icon name="Bolt" size={12} />
               {t("gap.fast_path_badge", { default: "LMAX Fast-Path · GAPB v1" })}
+            </span>
+          {/if}
+          {#if status.adaptiveEngine}
+            <span class="badge gap-badge-cache">
+              <Icon name="Bolt" size={12} />
+              {t("gap.adaptive_badge", {
+                default: "M21 Adaptive · {simd} · {cores}C",
+                simd: status.adaptiveEngine.simdTier.toUpperCase(),
+                cores: status.adaptiveEngine.logicalCores,
+              })}
             </span>
           {/if}
           <span class="badge {cuaKillTripped ? 'gap-badge-danger' : cuaActiveCount > 0 ? 'gap-badge-ipc' : 'gap-badge-cache'}">
@@ -406,6 +481,55 @@
         <div class="gap-control-row">
           <div class="gap-control-copy">
             <span class="gap-control-title">
+              {t("gap.toggle_ngc_uds", { default: "NGC Subgraph Socket (colima-ui.sock)" })}
+            </span>
+            <span class="gap-control-desc">
+              {status.subgraph?.ngcUdsSocket ||
+                t("gap.toggle_ngc_uds_desc", {
+                  default: "Standard ~/.gap/run/colima-ui.sock peer socket for Master Supergraphs (Model C)",
+                })}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="btn gap-toggle-btn {status.subgraph?.ngcUdsEnabled ? 'btn-primary' : 'btn-ghost'}"
+            aria-pressed={Boolean(status.subgraph?.ngcUdsEnabled)}
+            disabled={togglingSetting !== null}
+            onclick={() => void handleToggleNgcUds()}
+          >
+            {status.subgraph?.ngcUdsEnabled
+              ? t("gap.state_on", { default: "On" })
+              : t("gap.state_off", { default: "Off" })}
+          </button>
+        </div>
+
+        <div class="gap-control-row">
+          <div class="gap-control-copy">
+            <span class="gap-control-title">
+              {t("gap.toggle_http_server", { default: "HTTP Loopback Server" })}
+            </span>
+            <span class="gap-control-desc">
+              {t("gap.toggle_http_server_desc", {
+                default: "Turn Off to run Pure Child IPC-only mode (0 TCP ports; restart required)",
+              })}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="btn gap-toggle-btn {(status.subgraph?.httpServerEnabled ?? true) ? 'btn-primary' : 'btn-ghost'}"
+            aria-pressed={Boolean(status.subgraph?.httpServerEnabled ?? true)}
+            disabled={togglingSetting !== null}
+            onclick={() => void handleToggleHttpServer()}
+          >
+            {(status.subgraph?.httpServerEnabled ?? true)
+              ? t("gap.state_on", { default: "On" })
+              : t("gap.state_off", { default: "Off" })}
+          </button>
+        </div>
+
+        <div class="gap-control-row">
+          <div class="gap-control-copy">
+            <span class="gap-control-title">
               {t("gap.toggle_response_cache", { default: "ResponseCache (15s)" })}
             </span>
             <span class="gap-control-desc">
@@ -513,6 +637,52 @@
         {/each}
       </div>
     </div>
+
+    {#if status?.subgraph}
+      <details class="gap-subgraph-details">
+        <summary class="gap-subgraph-summary">
+          {t("gap.master_config_title", {
+            default: "Connect to a Master Supergraph (gap.toml)",
+          })}
+          <span class="gap-key-id">
+            {t("gap.peer_ops_count", {
+              default: "{count} peer ops",
+              count: status.subgraph.peerCallableOps,
+            })}
+          </span>
+        </summary>
+        <div class="gap-subgraph-grid">
+          <div class="gap-subgraph-card">
+            <div class="gap-subgraph-card-head">
+              <strong>{t("gap.model_c_label", { default: "Model C — Local Unix Socket" })}</strong>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                onclick={() => void copyEndpoint("gap.toml (unix)", status!.subgraph!.unixGapToml)}
+              >
+                <Icon name="CopyOut" size={12} />
+                {t("gap.copy_toml", { default: "Copy" })}
+              </button>
+            </div>
+            <pre class="gap-toml-pre">{status.subgraph.unixGapToml}</pre>
+          </div>
+          <div class="gap-subgraph-card">
+            <div class="gap-subgraph-card-head">
+              <strong>{t("gap.model_b_label", { default: "Model B — Serverless Stdio" })}</strong>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                onclick={() => void copyEndpoint("gap.toml (stdio)", status!.subgraph!.stdioGapToml)}
+              >
+                <Icon name="CopyOut" size={12} />
+                {t("gap.copy_toml", { default: "Copy" })}
+              </button>
+            </div>
+            <pre class="gap-toml-pre">{status.subgraph.stdioGapToml}</pre>
+          </div>
+        </div>
+      </details>
+    {/if}
   </div>
 </SettingsSection>
 
@@ -573,6 +743,63 @@
     color: var(--accent-green);
     border: 1px solid var(--border-primary);
     text-transform: none;
+  }
+
+  .gap-subgraph-details {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-primary);
+    padding: 10px 12px;
+  }
+
+  .gap-subgraph-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .gap-subgraph-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+  }
+
+  .gap-subgraph-card {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .gap-subgraph-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--text-xs);
+    color: var(--text-primary);
+  }
+
+  .gap-toml-pre {
+    margin: 0;
+    padding: 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    overflow-x: auto;
+    white-space: pre;
   }
 
   .gap-badge-danger {

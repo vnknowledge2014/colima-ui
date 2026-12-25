@@ -59,6 +59,26 @@ describe("Dashboard.svelte", () => {
           return "No kind clusters found.";
         case "limaList":
           return [];
+        case "containerModes":
+          return {
+            profile: "default",
+            activeMode: "normal",
+            autoSave: true,
+            confirmBeforeSwitch: false,
+            linkVmResources: false,
+            autoRestartVm: false,
+            pinnedContainers: [],
+            lastSwitchedAt: 1700000000,
+            inSync: true,
+            liveRunningCount: 1,
+            unsavedAdded: [],
+            unsavedRemoved: [],
+            modes: [
+              { mode: "minimum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 2, memoryGib: 4 } },
+              { mode: "normal", initialized: true, savedCount: 1, containers: [], updatedAt: 1700000000, source: "auto", vmProfile: { cpu: 4, memoryGib: 8 } },
+              { mode: "maximum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 8, memoryGib: 16 } },
+            ],
+          };
         case "engineResources":
           return null;
         default:
@@ -85,6 +105,7 @@ describe("Dashboard.svelte", () => {
     });
 
     expect(screen.getByText("VM Instances")).toBeInTheDocument();
+    expect(screen.getByRole("toolbar", { name: /container modes/i })).toBeInTheDocument();
     const runningCard = screen.getByRole("button", { name: /Running VMs/i });
     expect(runningCard).toHaveTextContent("1");
 

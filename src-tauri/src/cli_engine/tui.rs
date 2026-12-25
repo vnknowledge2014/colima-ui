@@ -582,7 +582,7 @@ pub fn render_tui(frame: &mut Frame, state: &TuiState) {
 
     let titles: Vec<Line> = TuiTab::ALL.iter().map(|t| Line::from(t.title())).collect();
     let header_title = format!(
-        " ColimaUI TUI (GAP v1.5.1) — Updated {} ",
+        " ColimaUI TUI (GAP v2.0.1) — Updated {} ",
         if state.snapshot.fetched_at.is_empty() {
             "init"
         } else {
@@ -868,7 +868,7 @@ fn render_tab_body(frame: &mut Frame, state: &TuiState, area: Rect) {
             render_table(
                 frame,
                 area,
-                " GraphProtocol v1.5.1 Supergraph & PQC Telemetry ",
+                " GraphProtocol v2.0.1 Supergraph & PQC Telemetry ",
                 &["PROPERTY", "VALUE"],
                 rows,
                 &[Constraint::Percentage(32), Constraint::Percentage(68)],
@@ -1116,7 +1116,7 @@ mod tests {
                 json!({ "id": "sb-1", "name": "agent-fix", "status": "running", "image": "ubuntu:24.04", "repoPath": "/repo", "containerId": "cid-sb-1" }),
             ],
             gap_status: Some(json!({
-                "protocolVersion": "1.5.1",
+                "protocolVersion": "2.0.1",
                 "issuer": "did:web:localhost:colima-ui",
                 "snapshotGeneration": 1,
                 "branchCount": 8,
@@ -1197,7 +1197,7 @@ mod tests {
             for tab in TuiTab::ALL {
                 let st = TuiState::new(tab, sample_snapshot());
                 let out = render_snapshot_to_string(&st, w, h).expect("render frame");
-                assert!(out.contains("ColimaUI TUI (GAP v1.5.1)"));
+                assert!(out.contains("ColimaUI TUI (GAP v2.0.1)"));
                 if tab == TuiTab::Gap {
                     assert!(out.contains("310"));
                     assert!(out.contains("ML-DSA-65"));

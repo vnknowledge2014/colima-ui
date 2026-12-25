@@ -26,6 +26,8 @@ export const dashboardState = $state({
    * second as the first flashes an empty state on every cold start.
    */
   instancesLoaded: false,
+  kindClusters: [] as string[],
+  kindLoaded: false,
   composeProjectsCount: 0,
   k8sStatus: { connected: false, pods: 0, namespaces: 0, kindClusters: 0 },
   linuxVMs: [] as LimaInstance[],
