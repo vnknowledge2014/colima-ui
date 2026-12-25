@@ -107,6 +107,17 @@ describe("Sidebar and Settings runtime rendering without Sign-in / Account", () 
     expect(footer?.querySelector(".account-badge")).toBeNull();
     expect(footer?.querySelector(".footer-status")).not.toBeNull();
     expect(footer?.querySelector(".footer-controls")).not.toBeNull();
+    expect(footer?.querySelector('[data-tour-id="nav-settings"]')).not.toBeNull();
+    const groupLabels = Array.from(container.querySelectorAll(".nav-section-label")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(groupLabels).toEqual([
+      "Workspace",
+      "Docker Resources",
+      "Infrastructure",
+      "Observe & Secure",
+      "AI & Developer",
+    ]);
     expect(screen.queryByRole("button", { name: /sign\s*in|sign\s*out|account/i })).toBeNull();
 
     const collapseBtn = screen.getByRole("button", { name: /collapse sidebar/i });

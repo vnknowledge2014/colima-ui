@@ -42,7 +42,7 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
       id: "gap-audit-pack",
       name: "GraphProtocol Audit Pack",
       version: "1.0.0",
-      description: "Inspect GAP v1.5.1 supergraph health and receipts.",
+      description: "Inspect GAP v2.0.1 supergraph health and receipts.",
       author: "ColimaUI",
       category: "security",
       actions: [
@@ -66,7 +66,7 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
   labsList: [
     {
       id: "lab-gap-pqc",
-      title: "GraphProtocol v1.5.1 & PQC Receipt Verification",
+      title: "GraphProtocol v2.0.1 & PQC Receipt Verification",
       summary: "Inspect the 8-branch supergraph and hybrid keys.",
       difficulty: "advanced",
       estimatedMinutes: 10,
@@ -92,19 +92,19 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
     labId: "lab-gap-pqc",
     stepId: "check-gap-supergraph",
     passed: true,
-    message: "Embedded 8-branch GAP v1.5.1 supergraph healthy.",
-    observedSummary: "protocol=1.5.1, branches=8, ops=310",
+    message: "Embedded 8-branch GAP v2.0.1 supergraph healthy.",
+    observedSummary: "protocol=2.0.1, branches=8, ops=321",
     verifiedAt: "2026-12-14T00:00:00Z",
   },
   gapStatus: {
-    protocolVersion: "1.5.1",
+    protocolVersion: "2.0.1",
     issuer: "did:web:localhost:colima-ui",
     snapshotGeneration: 1,
     branchSetHash: "bhash-visual-matrix",
     branchCount: 8,
-    operationCount: 310,
-    readOnlyCount: 160,
-    mutatingCount: 150,
+    operationCount: 321,
+    readOnlyCount: 164,
+    mutatingCount: 157,
     policyVersionHex: "0xdeadbeef01",
     policyVersionU64: 1,
     ed25519KeyId: "colimaui-ed25519-1",
@@ -463,6 +463,37 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
     migratedCount: 0,
     plaintextRemaining: 0,
   },
+  containerModes: {
+    profile: "default",
+    activeMode: "normal",
+    autoSave: true,
+    confirmBeforeSwitch: false,
+    linkVmResources: false,
+    autoRestartVm: false,
+    pinnedContainers: ["traefik"],
+    lastSwitchedAt: 1700000000,
+    inSync: true,
+    liveRunningCount: 1,
+    unsavedAdded: [],
+    unsavedRemoved: [],
+    modes: [
+      { mode: "minimum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 2, memoryGib: 4 } },
+      { mode: "normal", initialized: true, savedCount: 1, containers: [{ name: "web", lastId: "c1", image: "nginx:latest", desiredState: "running" }], updatedAt: 1700000000, source: "auto", vmProfile: { cpu: 4, memoryGib: 8 } },
+      { mode: "maximum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 8, memoryGib: 16 } },
+    ],
+  },
+  previewContainerModeSwitch: {
+    currentMode: "normal",
+    targetMode: "minimum",
+    needsInit: true,
+    toStart: [],
+    toStop: [],
+    unchanged: [],
+    missing: [],
+    currentRunning: ["web"],
+    allExisting: ["web"],
+    vmResourceChange: null,
+  },
 };
 
 async function installMatrixRoutes(page: Page) {
@@ -478,7 +509,7 @@ async function installMatrixRoutes(page: Page) {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ ok: true, protocol: "gap-v1.5.1", service: "colima-ui" }),
+        body: JSON.stringify({ ok: true, protocol: "gap-v2.0.1", service: "colima-ui" }),
       });
       return;
     }
@@ -547,7 +578,7 @@ async function installMatrixRoutes(page: Page) {
           data: {
             __metaGraph: {
               generation: 1,
-              groupCount: 310,
+              groupCount: 321,
               tokensEstimate: 100,
               branches: [],
             },
@@ -755,6 +786,12 @@ test.describe("Playwright Visual Matrix QA", () => {
         }
       };
 
+      // 1b. Containers -> ContainerModeBar
+      await openNavIfDrawer();
+      await page.locator('[data-tour-id="nav-containers"]').click();
+      await expect(page.getByRole("toolbar", { name: /Container modes/i })).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:containers`);
+
       // 2. Images -> Adaptive vtable -> Priority+ overflow -> Image Inspector Drawer (Layers + Files) -> Buildx Builders
       await openNavIfDrawer();
       await page.locator('[data-tour-id="nav-images"]').click();
@@ -834,7 +871,7 @@ test.describe("Playwright Visual Matrix QA", () => {
       await expect(page.getByText(/OpenShift Route API/i)).toBeVisible();
       await assertNoHorizontalOverflow(page, `${vp.name}:k8s-routes`);
 
-      // 5. Settings -> Search Bar, CLI Installer & Registries/Proxy + GAP v1.5.1 CUA tab
+      // 5. Settings -> 5-category accessible tabs, Search Bar, Container Modes, Registries/Proxy, System-1 & GAP v2.0.1 CUA tab
       await openNavIfDrawer();
       await page.locator('[data-tour-id="nav-settings"]').click();
       const searchBox = page.getByRole("searchbox", { name: /Search settings/i });
@@ -844,34 +881,23 @@ test.describe("Playwright Visual Matrix QA", () => {
       if (box) {
         expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 1);
       }
-      await expect(page.getByText("Registry Login (Keychain)")).toBeVisible();
-      await expect(page.locator("option", { hasText: "Docker Hub (docker.io)" })).toHaveCount(1);
-      await expect(page.locator("#settings-extensions").getByText("Declarative Extensions")).toBeVisible();
-      await expect(page.getByText("GraphProtocol Audit Pack")).toBeVisible();
-      await expect(page.locator("#settings-system1-decision").getByText(/System-1 Decision Engine/i)).toBeVisible();
 
-      // Verify wide-screen Settings TOC navigation rail adapts cleanly without empty left-pinning void
-      const toc = page.locator("nav.settings-toc");
+      // Verify 5-category navigation rail (sticky left rail on wide panes, horizontal strip on narrow)
+      const settingsNav = page.locator("nav.settings-nav");
+      await expect(settingsNav).toBeVisible();
+      await expect(settingsNav.getByRole("tab")).toHaveCount(5);
       if (vp.width >= 1440) {
-        await expect(toc).toBeVisible();
         const layoutBox = await page.locator(".settings-layout").boundingBox();
         expect(layoutBox).not.toBeNull();
         if (layoutBox) {
           expect(layoutBox.width).toBeGreaterThan(950);
         }
-      } else if (vp.width <= 640) {
-        await expect(toc).toBeHidden();
       }
 
-      // Run System-1 live test inside Settings card
-      await page.getByRole("button", { name: /Run System-1 Test/i }).click();
-      await expect(page.getByText(/38 in \/ 0 out tokens/i)).toBeVisible();
-
-      // Verify Updates checks cleanly via GitHub Releases fallback in browser mode
+      // General tab (default): Updates & Announcements checkbox consistency
       await page.getByRole("button", { name: /Check for updates/i }).click();
       await expect(page.getByText(/You are on the latest version/i)).toBeVisible();
-
-      await assertConsistentCheckboxes(page, `${vp.name}:settings`);
+      await assertConsistentCheckboxes(page, `${vp.name}:settings-general`);
       const announcementsBox = page.getByRole("checkbox", {
         name: /Show release notes and security advisories/i,
       });
@@ -884,7 +910,32 @@ test.describe("Playwright Visual Matrix QA", () => {
       expect(hoveredBg, `Checked hover background stays solid at ${vp.name}`).not.toMatch(
         /rgba\([^)]*,\s*0(\.\d+)?\)|transparent|rgb\(255,\s*255,\s*255\)/,
       );
-      await assertNoHorizontalOverflow(page, `${vp.name}:settings`);
+      await assertNoHorizontalOverflow(page, `${vp.name}:settings-general`);
+
+      // Runtime & Containers tab: Container Modes settings + checkboxes
+      await settingsNav.getByRole("tab", { name: /Runtime & Containers/i }).click();
+      await expect(page.locator("#settings-container-modes").getByText(/Auto-save last used containers/i)).toBeVisible();
+      await assertConsistentCheckboxes(page, `${vp.name}:settings-runtime`);
+      await assertNoHorizontalOverflow(page, `${vp.name}:settings-runtime`);
+
+      // Registries & Security tab: Registry Login & Docker Hub preset
+      await settingsNav.getByRole("tab", { name: /Registries & Security/i }).click();
+      await expect(page.getByText("Registry Login (Keychain)")).toBeVisible();
+      await expect(page.locator("option", { hasText: "Docker Hub (docker.io)" })).toHaveCount(1);
+      await assertNoHorizontalOverflow(page, `${vp.name}:settings-security`);
+
+      // AI & Decision Engine tab: System-1 live test
+      await settingsNav.getByRole("tab", { name: /AI & Decision Engine/i }).click();
+      await expect(page.locator("#settings-system1-decision").getByText(/System-1 Decision Engine/i)).toBeVisible();
+      await page.getByRole("button", { name: /Run System-1 Test/i }).click();
+      await expect(page.getByText(/38 in \/ 0 out tokens/i)).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:settings-ai`);
+
+      // Protocol & Extensions tab: Extensions + GAP Explorer
+      await settingsNav.getByRole("tab", { name: /Protocol & Extensions/i }).click();
+      await expect(page.locator("#settings-extensions").getByText("Declarative Extensions")).toBeVisible();
+      await expect(page.getByText("GraphProtocol Audit Pack")).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${vp.name}:settings-protocol`);
 
       // Verify GAP Explorer CUA tab renders cleanly with zero overflow
       await page.getByRole("button", { name: /Open GAP Explorer/i }).click();
@@ -933,7 +984,7 @@ test.describe("Playwright Visual Matrix QA", () => {
       await page.getByRole("button", { name: "Help", exact: true }).click();
       await page.getByRole("tab", { name: "Interactive Labs" }).click();
       await expect(
-        page.getByRole("heading", { name: "GraphProtocol v1.5.1 & PQC Receipt Verification" }),
+        page.getByRole("heading", { name: "GraphProtocol v2.0.1 & PQC Receipt Verification" }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Verify Step" }).first().click();
       await expect(page.getByText("PASSED")).toBeVisible();

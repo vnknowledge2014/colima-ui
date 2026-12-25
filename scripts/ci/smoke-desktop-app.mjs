@@ -3,7 +3,7 @@
  * Live Desktop App & CLI Smoke Suite (`npm run test:e2e:app`).
  *
  * Verifies the running ColimaUI desktop app HTTP/GAP gateway (`127.0.0.1:11420..11429`),
- * loop-back Ollama model discovery, GraphQL v1.5.1 receipts, CUA & Router v2, MetaGraph, protobuf integer
+ * loop-back Ollama model discovery, GraphQL v2.0.1 receipts, CUA & Router v2, M21 Adaptive Engine, MetaGraph, protobuf integer
  * deserialization on `startInstance`, and the installed `cui` binary.
  */
 
@@ -75,8 +75,8 @@ async function main() {
   const { base, health } = await resolveLiveBase();
   assert(health.ok === true, `/api/health ok flag (${JSON.stringify(health)})`);
   assert(
-    health.protocol === "gap-v1.5.1",
-    `/api/health protocol expected gap-v1.5.1, got ${health.protocol}`,
+    health.protocol === "gap-v2.0.1",
+    `/api/health protocol expected gap-v2.0.1, got ${health.protocol}`,
   );
   console.log(`✅ /api/health (${base}): ${JSON.stringify(health)}`);
 
@@ -110,7 +110,7 @@ async function main() {
   const branches = mg.body?.data?.__metaGraph?.branches ?? [];
   const totalOps = branches.reduce((acc, b) => acc + (b.operationCount || 0), 0);
   assert(branches.length === 8, `expected 8 branches, got ${branches.length}`);
-  assert(totalOps === 311, `expected 311 operations, got ${totalOps}`);
+  assert(totalOps === 321, `expected 321 operations, got ${totalOps}`);
   console.log(`✅ __metaGraph OK: ${branches.length} branches, ${totalOps} ops`);
 
   // gapStatus + signed executionReceipt + extensions.gap.cost
@@ -120,8 +120,16 @@ async function main() {
   });
   assert(st.status === 200, `gapStatus HTTP ${st.status}`);
   assert(
-    st.body?.data?.gapStatus?.data?.protocolVersion === "1.5.1",
+    st.body?.data?.gapStatus?.data?.protocolVersion === "2.0.1",
     `gapStatus protocolVersion mismatch: ${JSON.stringify(st.body)}`,
+  );
+  const adapt = st.body?.data?.gapStatus?.data?.adaptiveEngine;
+  assert(
+    adapt &&
+      adapt.logicalCores >= 1 &&
+      adapt.cedarBitsetEval === true &&
+      adapt.redactorAutomaton === true,
+    `gapStatus expected valid M21 adaptiveEngine telemetry: ${JSON.stringify(st.body)}`,
   );
   assert(
     st.body?.data?.gapStatus?.data?.operationCacheEnabled === true,
@@ -141,9 +149,9 @@ async function main() {
     Boolean(receiptExt && (receiptExt.id || receiptExt.receiptId)),
     `missing execution receipt extension: ${JSON.stringify(st.body?.extensions)}`,
   );
-  console.log("✅ gapStatus + v1.5.1 fast-path + cost extension + W3C VC receipt OK");
+  console.log("✅ gapStatus + v2.0.1 fast-path + M21 adaptive + cost extension + W3C VC receipt OK");
 
-  // GAP v1.5.1 (M19) CUA fail-closed status & System-1 Router v2 query
+  // GAP v2.0.1 (M19) CUA fail-closed status & System-1 Router v2 query
   const cuaRes = await postGraphql(base, token, {
     query: "query { gapCuaStatus { ok data } gapRouterConfig { ok data } }",
   });
@@ -159,9 +167,47 @@ async function main() {
     cuaRes.body?.data?.gapRouterConfig?.ok === true,
     `gapRouterConfig ok flag missing: ${JSON.stringify(cuaRes.body)}`,
   );
-  console.log("✅ gapCuaStatus + gapRouterConfig (v1.5.1 / M19) OK");
 
-  // GAP v1.5.1 (M18/M19 RTE-047) System-1 decide with 2-key {true, false} NOUL criteria
+  // Container Modes (Minimum / Normal / Maximum) live query + dry-run
+  const modesRes = await postGraphql(base, token, {
+    query:
+      'query { containerModes(input: { profile: "default" }) { ok data } previewContainerModeSwitch(input: { profile: "default", targetMode: "minimum" }) { ok data } }',
+  });
+  assert(
+    modesRes.status === 200 && !modesRes.body?.errors?.length,
+    `containerModes failed: ${JSON.stringify(modesRes.body)}`,
+  );
+  assert(
+    Array.isArray(modesRes.body?.data?.containerModes?.data?.modes) &&
+      modesRes.body.data.containerModes.data.modes.length === 3,
+    `expected 3 container modes: ${JSON.stringify(modesRes.body)}`,
+  );
+  console.log("✅ containerModes + previewContainerModeSwitch OK");
+  console.log("✅ gapCuaStatus + gapRouterConfig (v2.0.1 / M19) OK");
+
+  // OTP Supervisor, ProfileActors, gap-balance Circuit Breakers & LMAX Event Ring health
+  const supRes = await postGraphql(base, token, {
+    query: "query { supervisorHealth { ok data } }",
+  });
+  assert(
+    supRes.status === 200 && !supRes.body?.errors?.length,
+    `supervisorHealth failed: ${JSON.stringify(supRes.body)}`,
+  );
+  const supData = supRes.body?.data?.supervisorHealth?.data;
+  assert(
+    supRes.body?.data?.supervisorHealth?.ok === true &&
+      supData &&
+      typeof supData.supervisor === "object" &&
+      typeof supData.profileActors === "object" &&
+      Array.isArray(supData.circuitBreakers?.services) &&
+      supData.eventRing?.ringEngine === "gap-core::SpmcBroadcastRing",
+    `supervisorHealth payload incomplete: ${JSON.stringify(supRes.body)}`,
+  );
+  console.log(
+    `✅ supervisorHealth OK (workers=${supData.supervisor?.workers?.length ?? 0}, breakers=${supData.circuitBreakers.services.length}, ring=${supData.eventRing.ringEngine})`,
+  );
+
+  // GAP v2.0.1 (M18/M19 RTE-047) System-1 decide with 2-key {true, false} NOUL criteria
   const decideRes = await postGraphql(base, token, {
     query: `query {
       gap {
@@ -193,7 +239,7 @@ async function main() {
     decPayload?.outputTokens === 0 && decPayload?.answers?.[0]?.yes === true,
     `unexpected gap.decide response: ${JSON.stringify(decPayload)}`,
   );
-  console.log("✅ gap.decide v1.5.1 NOUL true/false criteria OK (outputTokens=0)");
+  console.log("✅ gap.decide v2.0.1 NOUL true/false criteria OK (outputTokens=0)");
 
   // Protobuf int normalization on startInstance
   const startTest = await postGraphql(base, token, {

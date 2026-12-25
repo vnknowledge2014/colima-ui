@@ -90,6 +90,16 @@ pub fn init_knowledge_bank() {
             conversation_id TEXT NOT NULL DEFAULT 'default'
         );
 
+        CREATE TABLE IF NOT EXISTS ai_schedules (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            spec TEXT NOT NULL,
+            prompt TEXT NOT NULL,
+            conversation_id TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL
+        );
+
         -- Which terminal sessions were opened, never what was typed in them.
         -- Enough to offer reopening a recent session; storing content would mean
         -- storing whatever credentials the user pasted into a shell.
@@ -209,6 +219,7 @@ pub fn init_knowledge_bank() {
     // Help articles seed on every launch: the upsert is version-gated, so this
     // is a no-op until an app update ships new content.
     super::kb_articles::seed(&conn);
+    super::container_modes::init_tables(&conn);
 
     Mutex::new(conn)
     });
@@ -1098,6 +1109,248 @@ pub async fn delete_preset(id: String) -> Result<String, crate::error::ColimaErr
     .await.map_err(|e: String| crate::error::ColimaError::from(e))
 }
 
+// ===== Durable AI Schedules & Atomic Chat Truncation =====
+
+fn default_schedule_enabled() -> bool {
+    true
+}
+
+fn default_schedule_conversation_id() -> String {
+    super::ai_chat::DEFAULT_CONVERSATION_ID.to_string()
+}
+
+/// Durable scheduled AI prompt row persisted in SQLite `ai_schedules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiScheduleRow {
+    #[serde(default)]
+    pub id: String,
+    pub kind: String,
+    pub spec: String,
+    pub prompt: String,
+    #[serde(default = "default_schedule_conversation_id")]
+    pub conversation_id: String,
+    #[serde(default = "default_schedule_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+fn ensure_ai_schedules_schema(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ai_schedules (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            spec TEXT NOT NULL,
+            prompt TEXT NOT NULL,
+            conversation_id TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS chat_conversations (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+            updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+        );
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id TEXT PRIMARY KEY,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+            conversation_id TEXT NOT NULL DEFAULT 'default'
+        );",
+    )
+    .map_err(|e| format!("DB schema: {e}"))
+}
+
+fn with_kb_conn_mut<T, F>(f: F) -> Result<T, String>
+where
+    F: FnOnce(&mut Connection) -> Result<T, String>,
+{
+    if let Some(db_mutex) = super::ai_chat::ensure_knowledge_bank_initialized() {
+        let mut conn = db_mutex.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_ai_schedules_schema(&conn)?;
+        return f(&mut conn);
+    }
+
+    let path = db_path();
+    if let Some(dir) = path.parent() {
+        let _ = crate::path_util::ensure_private_dir(dir);
+    }
+    let mut conn = Connection::open(&path).map_err(|e| format!("DB open: {e}"))?;
+    crate::path_util::set_private_file_permissions(&path);
+    ensure_ai_schedules_schema(&conn)?;
+    f(&mut conn)
+}
+
+pub(crate) fn list_ai_schedules_on_conn(conn: &Connection) -> Result<Vec<AiScheduleRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, kind, spec, prompt, conversation_id, enabled, created_at
+             FROM ai_schedules
+             ORDER BY created_at DESC, rowid DESC",
+        )
+        .map_err(|e| format!("DB prepare: {e}"))?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(AiScheduleRow {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                spec: row.get(2)?,
+                prompt: row.get(3)?,
+                conversation_id: row.get(4)?,
+                enabled: row.get::<_, i64>(5)? != 0,
+                created_at: row.get(6)?,
+            })
+        })
+        .map_err(|e| format!("DB query: {e}"))?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("DB collect: {e}"))
+}
+
+pub(crate) fn save_ai_schedule_on_conn(
+    conn: &Connection,
+    mut schedule: AiScheduleRow,
+) -> Result<AiScheduleRow, String> {
+    schedule.kind = schedule.kind.trim().to_string();
+    schedule.spec = schedule.spec.trim().to_string();
+    schedule.prompt = schedule.prompt.trim().to_string();
+    schedule.conversation_id = schedule.conversation_id.trim().to_string();
+
+    if schedule.kind.is_empty() || schedule.kind.len() > 64 {
+        return Err("Schedule kind must be between 1 and 64 characters".to_string());
+    }
+    if schedule.spec.is_empty() || schedule.spec.len() > 128 {
+        return Err("Schedule spec must be between 1 and 128 characters".to_string());
+    }
+    if schedule.prompt.is_empty() || schedule.prompt.len() > 16_384 {
+        return Err("Schedule prompt must be between 1 and 16384 characters".to_string());
+    }
+    if schedule.conversation_id.is_empty() {
+        schedule.conversation_id = default_schedule_conversation_id();
+    }
+    if schedule.id.trim().is_empty() {
+        schedule.id = format!("sched-{}", uuid::Uuid::now_v7());
+    } else {
+        schedule.id = schedule.id.trim().to_string();
+    }
+    if schedule.created_at <= 0 {
+        schedule.created_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+    }
+
+    let enabled_int: i64 = if schedule.enabled { 1 } else { 0 };
+    conn.execute(
+        "INSERT INTO ai_schedules (id, kind, spec, prompt, conversation_id, enabled, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(id) DO UPDATE SET
+             kind = excluded.kind,
+             spec = excluded.spec,
+             prompt = excluded.prompt,
+             conversation_id = excluded.conversation_id,
+             enabled = excluded.enabled",
+        params![
+            schedule.id,
+            schedule.kind,
+            schedule.spec,
+            schedule.prompt,
+            schedule.conversation_id,
+            enabled_int,
+            schedule.created_at
+        ],
+    )
+    .map_err(|e| format!("DB save schedule: {e}"))?;
+
+    Ok(schedule)
+}
+
+pub(crate) fn delete_ai_schedule_on_conn(conn: &Connection, id: &str) -> Result<bool, String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err("Schedule id must not be empty".to_string());
+    }
+    let affected = conn
+        .execute("DELETE FROM ai_schedules WHERE id = ?1", params![trimmed])
+        .map_err(|e| format!("DB delete schedule: {e}"))?;
+    Ok(affected > 0)
+}
+
+/// Atomically remove `message_id` and every subsequent message in `conversation_id`
+/// using the same `(created_at, rowid)` ordering as `ai_chat_load_history`.
+pub(crate) fn truncate_ai_messages_from_on_conn(
+    conn: &mut Connection,
+    conversation_id: &str,
+    message_id: &str,
+) -> Result<usize, String> {
+    let conv_id = if conversation_id.trim().is_empty() {
+        super::ai_chat::DEFAULT_CONVERSATION_ID
+    } else {
+        conversation_id.trim()
+    };
+    let msg_id = message_id.trim();
+    if msg_id.is_empty() {
+        return Err("message_id must not be empty".to_string());
+    }
+
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("DB transaction start: {e}"))?;
+
+    let target: Option<(i64, i64)> = tx
+        .query_row(
+            "SELECT created_at, rowid FROM chat_messages WHERE id = ?1 AND conversation_id = ?2",
+            params![msg_id, conv_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .ok();
+
+    let deleted = match target {
+        None => 0,
+        Some((target_created_at, target_rowid)) => {
+            let count = tx
+                .execute(
+                    "DELETE FROM chat_messages
+                     WHERE conversation_id = ?1
+                       AND (created_at > ?2 OR (created_at = ?2 AND rowid >= ?3))",
+                    params![conv_id, target_created_at, target_rowid],
+                )
+                .map_err(|e| format!("DB truncate messages: {e}"))?;
+            let _ = tx.execute(
+                "UPDATE chat_conversations SET updated_at = strftime('%s', 'now') WHERE id = ?1",
+                params![conv_id],
+            );
+            count
+        }
+    };
+
+    tx.commit()
+        .map_err(|e| format!("DB transaction commit: {e}"))?;
+    Ok(deleted)
+}
+
+pub fn list_ai_schedules() -> Result<Vec<AiScheduleRow>, String> {
+    with_kb_conn_mut(|conn| list_ai_schedules_on_conn(conn))
+}
+
+pub fn save_ai_schedule(schedule: AiScheduleRow) -> Result<AiScheduleRow, String> {
+    with_kb_conn_mut(|conn| save_ai_schedule_on_conn(conn, schedule))
+}
+
+pub fn delete_ai_schedule(id: &str) -> Result<bool, String> {
+    with_kb_conn_mut(|conn| delete_ai_schedule_on_conn(conn, id))
+}
+
+pub fn truncate_ai_messages_from(
+    conversation_id: &str,
+    message_id: &str,
+) -> Result<usize, String> {
+    with_kb_conn_mut(|conn| truncate_ai_messages_from_on_conn(conn, conversation_id, message_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1207,5 +1460,115 @@ mod tests {
             )
             .unwrap();
         assert_eq!(cleared_row, "");
+    }
+
+    #[test]
+    fn ai_schedules_crud_round_trip() {
+        let conn = Connection::open_in_memory().expect("in-memory sqlite");
+        ensure_ai_schedules_schema(&conn).expect("schema");
+
+        // Validation rejects empty spec
+        let invalid = AiScheduleRow {
+            id: String::new(),
+            kind: "interval".to_string(),
+            spec: "   ".to_string(),
+            prompt: "/status".to_string(),
+            conversation_id: "default".to_string(),
+            enabled: true,
+            created_at: 0,
+        };
+        assert!(save_ai_schedule_on_conn(&conn, invalid).is_err());
+
+        // Create with auto-generated id & created_at
+        let saved = save_ai_schedule_on_conn(
+            &conn,
+            AiScheduleRow {
+                id: String::new(),
+                kind: "interval".to_string(),
+                spec: "5m".to_string(),
+                prompt: "/health".to_string(),
+                conversation_id: String::new(),
+                enabled: true,
+                created_at: 0,
+            },
+        )
+        .expect("save schedule");
+        assert!(saved.id.starts_with("sched-"));
+        assert_eq!(saved.conversation_id, "default");
+        assert!(saved.created_at > 0);
+
+        let listed = list_ai_schedules_on_conn(&conn).expect("list schedules");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0], saved);
+
+        // Update existing schedule preserving created_at
+        let updated = save_ai_schedule_on_conn(
+            &conn,
+            AiScheduleRow {
+                id: saved.id.clone(),
+                kind: "cron".to_string(),
+                spec: "0 * * * *".to_string(),
+                prompt: "/diagnose".to_string(),
+                conversation_id: "ops".to_string(),
+                enabled: false,
+                created_at: saved.created_at + 100,
+            },
+        )
+        .expect("update schedule");
+        let after_update = list_ai_schedules_on_conn(&conn).expect("list after update");
+        assert_eq!(after_update.len(), 1);
+        assert_eq!(after_update[0].id, updated.id);
+        assert_eq!(after_update[0].kind, "cron");
+        assert_eq!(after_update[0].spec, "0 * * * *");
+        assert_eq!(after_update[0].conversation_id, "ops");
+        assert!(!after_update[0].enabled);
+        assert_eq!(after_update[0].created_at, saved.created_at);
+
+        assert!(delete_ai_schedule_on_conn(&conn, &saved.id).expect("delete existing"));
+        assert!(!delete_ai_schedule_on_conn(&conn, &saved.id).expect("delete missing"));
+        assert!(list_ai_schedules_on_conn(&conn).expect("list empty").is_empty());
+    }
+
+    #[test]
+    fn truncate_ai_messages_from_deletes_tail_atomically_within_conversation() {
+        let mut conn = Connection::open_in_memory().expect("in-memory sqlite");
+        ensure_ai_schedules_schema(&conn).expect("schema");
+
+        conn.execute(
+            "INSERT INTO chat_conversations (id, title) VALUES ('c1', 'One'), ('c2', 'Two')",
+            [],
+        )
+        .unwrap();
+
+        // Insert messages with both tied and strictly greater timestamps
+        conn.execute(
+            "INSERT INTO chat_messages (id, role, content, created_at, conversation_id) VALUES
+             ('m1', 'user', 'first', 100, 'c1'),
+             ('m2', 'assistant', 'second', 100, 'c1'),
+             ('m3', 'user', 'third', 100, 'c1'),
+             ('m4', 'assistant', 'fourth', 105, 'c1'),
+             ('o1', 'user', 'other-conv', 102, 'c2')",
+            [],
+        )
+        .unwrap();
+
+        // Missing message ID deletes nothing
+        let none_deleted =
+            truncate_ai_messages_from_on_conn(&mut conn, "c1", "does-not-exist").unwrap();
+        assert_eq!(none_deleted, 0);
+
+        // Truncating from m2 removes m2, m3 (same timestamp, higher rowid), and m4 (later timestamp)
+        let deleted = truncate_ai_messages_from_on_conn(&mut conn, "c1", "m2").unwrap();
+        assert_eq!(deleted, 3);
+
+        let mut stmt = conn
+            .prepare("SELECT id FROM chat_messages ORDER BY conversation_id ASC, created_at ASC, rowid ASC")
+            .unwrap();
+        let remaining: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(remaining, vec!["m1".to_string(), "o1".to_string()]);
     }
 }

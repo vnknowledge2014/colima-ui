@@ -1741,6 +1741,86 @@ pub async fn ai_chat_stream(
     }
 }
 
+/// Start a unified AG-UI v1.0 agent run, emitting `ag-ui-event:{run_id}` events
+/// on the Tauri event bus and returning `run_id` immediately.
+#[allow(clippy::unused_async)]
+#[tauri::command]
+pub async fn ai_agent_stream(
+    app: tauri::AppHandle,
+    mut req: crate::commands::ai_agui::AgUiRunRequest,
+) -> Result<String, crate::error::ColimaError> {
+    use tauri::Emitter;
+
+    let run_id = req
+        .run_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| format!("agui-{}", uuid::Uuid::now_v7()), str::to_owned);
+    req.run_id = Some(run_id.clone());
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<gap_agui::AgUiEvent>(64);
+    tokio::spawn(crate::commands::ai_agui::run_agui_stream(req, tx));
+
+    let event_name = format!("ag-ui-event:{run_id}");
+    tokio::spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            let _ = app.emit(&event_name, &ev);
+        }
+    });
+
+    Ok(run_id)
+}
+
+/// Resolve a pending AG-UI human-in-the-loop interrupt (`"approve" | "deny" | "dry_run"`).
+#[tauri::command]
+pub async fn ai_agent_resume(
+    run_id: String,
+    interrupt_id: String,
+    decision: String,
+) -> Result<serde_json::Value, crate::error::ColimaError> {
+    crate::commands::ai_agui::resume_interrupt(&run_id, &interrupt_id, &decision)
+        .await
+        .map_err(crate::error::ColimaError::from)
+}
+
+/// Atomically delete `message_id` and every subsequent message in `conversation_id`.
+#[allow(clippy::unused_async)]
+#[tauri::command]
+pub async fn ai_truncate_messages_from(
+    conversation_id: String,
+    message_id: String,
+) -> Result<usize, crate::error::ColimaError> {
+    crate::commands::knowledge_bank::truncate_ai_messages_from(&conversation_id, &message_id)
+        .map_err(crate::error::ColimaError::from)
+}
+
+/// List durable scheduled AI prompt rows from SQLite `ai_schedules`.
+#[allow(clippy::unused_async)]
+#[tauri::command]
+pub async fn ai_list_schedules(
+) -> Result<Vec<crate::commands::knowledge_bank::AiScheduleRow>, crate::error::ColimaError> {
+    crate::commands::knowledge_bank::list_ai_schedules().map_err(crate::error::ColimaError::from)
+}
+
+/// Create or update a durable scheduled AI prompt row in SQLite `ai_schedules`.
+#[allow(clippy::unused_async)]
+#[tauri::command]
+pub async fn ai_save_schedule(
+    schedule: crate::commands::knowledge_bank::AiScheduleRow,
+) -> Result<crate::commands::knowledge_bank::AiScheduleRow, crate::error::ColimaError> {
+    crate::commands::knowledge_bank::save_ai_schedule(schedule)
+        .map_err(crate::error::ColimaError::from)
+}
+
+/// Delete a durable scheduled AI prompt row by ID from SQLite `ai_schedules`.
+#[allow(clippy::unused_async)]
+#[tauri::command]
+pub async fn ai_delete_schedule(id: String) -> Result<bool, crate::error::ColimaError> {
+    crate::commands::knowledge_bank::delete_ai_schedule(&id)
+        .map_err(crate::error::ColimaError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{normalize_ollama_base, ollama_cloud_base, normalize_openai_base};

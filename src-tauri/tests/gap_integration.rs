@@ -1,4 +1,4 @@
-//! Integration tests for native `GraphProtocol v1.5.1` (`gap_server::EmbeddedGateway` v2)
+//! Integration tests for native `GraphProtocol v2.0.1` (`gap_server::EmbeddedGateway` v2)
 //! wired into `ColimaGapGateway` and `api_server::build_router_with_gateway`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -119,7 +119,7 @@ async fn supergraph_composes_all_8_branches_with_zero_warnings() {
     );
 
     let summary = gw.status_summary();
-    assert_eq!(summary.protocol_version, "1.5.1");
+    assert_eq!(summary.protocol_version, "2.0.1");
     assert!(summary.operation_cache_enabled);
     assert!(summary.micro_batch_enabled);
     assert_eq!(summary.ipc_framing, "gapb-v1+ndjson");
@@ -203,7 +203,7 @@ async fn http_auth_matrix_and_legacy_cutover_404() {
     assert_eq!(health_status, StatusCode::OK);
     let health_json: Value = serde_json::from_slice(&health_raw).expect("health json");
     assert_eq!(health_json["ok"], true);
-    assert_eq!(health_json["protocol"], "gap-v1.5.1");
+    assert_eq!(health_json["protocol"], "gap-v2.0.1");
 
     let (jwks_status, _, jwks_raw) =
         send_http(&app, Method::GET, "/.well-known/gap-jwks.json", None, &[], None).await;
@@ -837,8 +837,8 @@ async fn start_instance_deserializes_integer_start_config_through_protobuf_wire(
 }
 
 #[tokio::test]
-async fn metagraph_reports_all_8_branches_and_311_operations() {
-    let dir = TestDir::new("metagraph-311");
+async fn metagraph_reports_all_8_branches_and_321_operations() {
+    let dir = TestDir::new("metagraph-321");
     let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
 
     let res = gw
@@ -861,19 +861,25 @@ async fn metagraph_reports_all_8_branches_and_311_operations() {
     let branches = mg["branches"].as_array().expect("branches array");
     assert_eq!(branches.len(), 8, "expected 8 branches in __metaGraph");
 
+    let system_branch = branches
+        .iter()
+        .find(|b| b["id"].as_str() == Some("system"))
+        .expect("system branch in __metaGraph");
+    assert_eq!(system_branch["operationCount"].as_u64(), Some(76));
+
     let total_ops: u64 = branches
         .iter()
         .map(|b| b["operationCount"].as_u64().expect("operationCount"))
         .sum();
     assert_eq!(
-        total_ops, 311,
-        "sum of branch operationCounts must equal 311 (status={:?})",
+        total_ops, 321,
+        "sum of branch operationCounts must equal 321 (status={:?})",
         gw.status_summary()
     );
     let summary = gw.status_summary();
     assert_eq!(summary.operation_count as u64, total_ops);
-    assert_eq!(summary.read_only_count, 161, "read_only_count={summary:?}");
-    assert_eq!(summary.mutating_count, 150, "mutating_count={summary:?}");
+    assert_eq!(summary.read_only_count, 164, "read_only_count={summary:?}");
+    assert_eq!(summary.mutating_count, 157, "mutating_count={summary:?}");
 }
 
 #[tokio::test]
@@ -1090,11 +1096,11 @@ async fn local_ipc_uds_roundtrip_and_teardown() {
     let data = resp.data.expect("UDS data payload");
     assert_eq!(data["gapStatus"]["ok"], true);
     assert_eq!(
-        data["gapStatus"]["data"]["protocolVersion"], "1.5.1",
+        data["gapStatus"]["data"]["protocolVersion"], "2.0.1",
         "unexpected UDS gapStatus: {data}"
     );
 
-    // 2. Verify GAPB v1 binary Protobuf framing + pipelined requests (`GAP v1.5.1`)
+    // 2. Verify GAPB v1 binary Protobuf framing + pipelined requests (`GAP v2.0.1`)
     // on a dedicated persistent GAPB connection (protocol is auto-detected per connection
     // on the initial 4-byte `b"GAPB"` header).
     drop(client);
@@ -1218,7 +1224,7 @@ async fn snapshot_cache_warm_hit_and_tamper_fail_closed() {
         "tampered SnapshotCache must fail-closed and trigger cold rebuild"
     );
     assert_eq!(summary3.branch_count, 8);
-    assert_eq!(summary3.operation_count, 311);
+    assert_eq!(summary3.operation_count, 321);
 }
 
 #[tokio::test]
@@ -2035,12 +2041,12 @@ async fn declarative_extensions_and_interactive_labs_over_graphql() {
     assert_eq!(st_run, StatusCode::OK);
     let run_res = &body_run["data"]["extensionRunAction"]["data"];
     assert_eq!(run_res["ok"], true, "extensionRunAction failed: {body_run}");
-    assert_eq!(run_res["data"]["protocolVersion"], "1.5.1");
+    assert_eq!(run_res["data"]["protocolVersion"], "2.0.1");
     assert_eq!(
         run_res["data"]["operationCount"]
             .as_u64()
             .or_else(|| run_res["data"]["operationCount"].as_f64().map(|f| f as u64)),
-        Some(311)
+        Some(321)
     );
     assert!(
         run_res["receiptId"].as_str().is_some_and(|s| !s.is_empty()),
@@ -2424,4 +2430,689 @@ fn cli_parses_v15_gap_cua_and_router_subcommands() {
         "port_conflict=Address in use",
     ]);
     assert!(parsed_decide.is_ok(), "failed to parse cui gap decide: {:?}", parsed_decide.err());
+
+    let parsed_mode = colima_ui_lib::cli_engine::args::Cli::try_parse_from([
+        "cui", "mode", "switch", "minimum", "--dry-run", "--init", "copy", "--restart-vm",
+    ]);
+    assert!(parsed_mode.is_ok(), "failed to parse cui mode switch: {:?}", parsed_mode.err());
+}
+
+#[tokio::test]
+async fn black_box_describe_exposes_schemas_examples_and_scope_annotations() {
+    use colima_ui_lib::gap::branches::system::SystemConnector;
+    use colima_ui_lib::gap::branches::docker::DockerConnector;
+    use gap_ngc_sdk::connector::{CallScope, Connector};
+    use gap_proto::ngc::v1::DescribeRequest;
+
+    let scope = CallScope::for_test(tokio::time::Instant::now() + std::time::Duration::from_secs(30));
+
+    let sys_desc = SystemConnector::new()
+        .describe(DescribeRequest::default(), scope.clone())
+        .await
+        .expect("system describe")
+        .description
+        .expect("system description");
+    let ui_nav = sys_desc
+        .operations
+        .iter()
+        .find(|o| o.name == "uiNavigate")
+        .expect("uiNavigate descriptor");
+    assert!(ui_nav.input_schema.is_some(), "uiNavigate must expose input_schema");
+    assert!(!ui_nav.examples.is_empty(), "uiNavigate must expose examples");
+    assert_eq!(ui_nav.annotations.get("principal_scope").map(String::as_str), Some("desktop_local"));
+    assert_eq!(ui_nav.annotations.get("approval_gate").map(String::as_str), Some("none"));
+
+    let ext_rm = sys_desc
+        .operations
+        .iter()
+        .find(|o| o.name == "extensionRemove")
+        .expect("extensionRemove descriptor");
+    assert_eq!(
+        ext_rm.annotations.get("approval_gate").map(String::as_str),
+        Some("required_for_non_desktop")
+    );
+
+    let docker_desc = DockerConnector::new()
+        .describe(DescribeRequest::default(), scope)
+        .await
+        .expect("docker describe")
+        .description
+        .expect("docker description");
+    let sw = docker_desc
+        .operations
+        .iter()
+        .find(|o| o.name == "switchContainerMode")
+        .expect("switchContainerMode descriptor");
+    assert!(sw.input_schema.is_some(), "switchContainerMode must expose input_schema");
+    assert!(!sw.examples.is_empty(), "switchContainerMode must expose examples");
+    assert_eq!(sw.annotations.get("dry_run_supported").map(String::as_str), Some("true"));
+}
+
+#[tokio::test]
+async fn container_modes_gap_ops_roundtrip_and_dry_run() {
+    let dir = TestDir::new("modes");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    let status = gw.status_summary();
+    assert_eq!(status.operation_count, 321, "expected 321 supergraph ops, got {}", status.operation_count);
+
+    let res = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"query { containerModes(input: { profile: "default" }) { ok data } }"#.to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(res.errors.is_empty(), "containerModes errors: {:?}", res.errors);
+    let data = res.data.expect("containerModes data");
+    assert_eq!(data["containerModes"]["ok"], true);
+    assert_eq!(data["containerModes"]["data"]["modes"].as_array().map(Vec::len), Some(3));
+
+    let dry = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation { switchContainerMode(input: { profile: "default", targetMode: "minimum", dryRun: true, initStrategy: "empty" }) { ok data } }"#.to_owned(),
+            dry_run: true,
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(dry.errors.is_empty(), "switchContainerMode dry-run errors: {:?}", dry.errors);
+    assert_eq!(dry.data.expect("dry data")["switchContainerMode"]["ok"], true);
+
+    let sug = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation { suggestContainerModeProfiles(input: { profile: "default", useAi: false, apply: false }) { ok data } }"#.to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(sug.errors.is_empty(), "suggestContainerModeProfiles errors: {:?}", sug.errors);
+    let sug_payload = &sug.data.expect("sug data")["suggestContainerModeProfiles"];
+    assert_eq!(sug_payload["ok"], true);
+    let sdata = &sug_payload["data"];
+    assert_eq!(sdata["source"], "hardware-calibrated");
+    assert_eq!(sdata["applied"], false);
+    let num_u64 = |v: &Value| v.as_u64().or_else(|| v.as_f64().map(|f| f as u64));
+    let min_cpu = num_u64(&sdata["modes"]["minimum"]["cpu"]).expect("min cpu");
+    let norm_cpu = num_u64(&sdata["modes"]["normal"]["cpu"]).expect("norm cpu");
+    let max_cpu = num_u64(&sdata["modes"]["maximum"]["cpu"]).expect("max cpu");
+    assert!(min_cpu >= 1 && min_cpu <= norm_cpu && norm_cpu <= max_cpu);
+}
+
+#[tokio::test]
+async fn approvals_list_reports_pending_count() {
+    let dir = TestDir::new("approvals");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let val = gw.list_approvals().await;
+    assert!(val.get("pending").and_then(Value::as_array).is_some());
+    assert!(val.get("pendingCount").and_then(Value::as_u64).is_some());
+}
+
+#[tokio::test]
+async fn v201_adaptive_engine_telemetry_and_m20_fragment_bomb_hardening() {
+    let dir = TestDir::new("v201-adaptive-m20");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let summary = gw.status_summary();
+    assert_eq!(summary.protocol_version, "2.0.1");
+    let eng = &summary.adaptive_engine;
+    assert!(eng.logical_cores >= 1);
+    assert!(eng.cache_line_bytes == 64 || eng.cache_line_bytes == 128);
+    assert!(!eng.simd_tier.is_empty());
+    assert!(eng.redactor_automaton);
+    assert!(eng.cedar_bitset_eval);
+    assert!(eng.idempotency_shield);
+    assert!(eng.bloom_semi_join);
+    assert!(eng.slot_pool_ring);
+
+    // M20 r7-r12: cyclic GraphQL fragment must be rejected cleanly with a structured error.
+    let res = gw
+        .execute_local(GapExecuteRequest {
+            query: "query { ...A } fragment A on Query { ...B } fragment B on Query { ...A }"
+                .to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        !res.errors.is_empty(),
+        "cyclic fragment bomb must return a structured GraphQL error: {res:?}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn master_supergraph_mounts_colima_over_unix_uds_peer_and_enforces_cedar() {
+    use colima_ui_lib::gap::AttachLocalPeerInput;
+    use futures_util::StreamExt as _;
+    use gap_core::config::{GapConfig, PeerTransportKind};
+    use gap_core::snapshot::TrustTier;
+    use gap_ngc_peer::config::PeerConnectorConfig;
+    use gap_ngc_peer::connector::PeerConnector;
+    use gap_ngc_peer::{UdsPeerConfig, UdsPeerTransport};
+    use gap_sec::vault::Redactor;
+    use gap_server::EmbeddedGatewayBuilder;
+
+    let dir = TestDir::new("master-uds");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let sock_dir = std::env::temp_dir().join(format!(
+        "cui-n-{}",
+        &uuid::Uuid::now_v7().to_string()[..8]
+    ));
+    let sock_path = sock_dir.join("colima-ui.sock");
+    let sub = gw
+        .enable_ngc_peer_uds(true, Some(sock_path.clone()))
+        .await
+        .expect("bind colima-ui NGC UDS socket");
+    assert!(sub.ngc_uds_bound);
+    assert!(sub.peer_callable_ops > 200);
+
+    // Mount ColimaUI into a separate Master Supergraph strictly via `UdsPeerTransport` (`FED-020`).
+    let master_dir = TestDir::new("master-hub");
+    let master_cfg = GapConfig::from_toml_str(
+        r#"
+profile = "dev"
+[server]
+listen = "127.0.0.1:0"
+[auth]
+allow_anonymous = true
+"#,
+    )
+    .expect("valid master gap config");
+
+    let endpoint = format!("unix://{}", sock_path.display());
+    let mut pcfg = PeerConnectorConfig::new("colima_ui", "master-hub", &endpoint);
+    pcfg.transport = PeerTransportKind::Unix;
+    pcfg.trust_tier = TrustTier::T1;
+
+    let uds_cfg = UdsPeerConfig::from_endpoint(&endpoint).expect("valid unix:// endpoint");
+    let transport = UdsPeerTransport::new(uds_cfg);
+    let peer_conn =
+        PeerConnector::with_security(pcfg, transport, Arc::new(Redactor::new()), None)
+            .expect("build PeerConnector over UdsPeerTransport");
+
+    let master_gw = EmbeddedGatewayBuilder::from_config(master_cfg)
+        .with_base_dir(&master_dir.0)
+        .with_sqlite_path(master_dir.0.join("state/gap.db"))
+        .with_branch("colima_ui", TrustTier::T1, peer_conn)
+        .expect("attach colima_ui UDS peer branch")
+        .build()
+        .await
+        .expect("build master supergraph with ColimaUI UDS peer");
+
+    let ctx = gap_core::context::RequestContext::try_new(
+        uuid::Uuid::now_v7(),
+        gap_core::ids::TenantId::default_tenant(),
+        gap_core::context::Principal::new(
+            "master-agent",
+            gap_core::context::PrincipalKind::Human,
+            gap_core::ids::TenantId::default_tenant(),
+        ),
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+        gap_core::context::Budget::new(50_000),
+        gap_core::context::TraceCtx::generate_root(true),
+        0,
+        None,
+        master_gw.assembled().snapshot_handle.pin(),
+    )
+    .expect("build master RequestContext");
+
+    let resp = master_gw
+        .execute(ctx, "{ hostSpecs(input: {}) { ok data } }", json!({}), None)
+        .await;
+    assert!(
+        resp.errors.is_empty(),
+        "Master query over unix:// colima-ui.sock failed: {:?}",
+        resp.errors
+    );
+    assert_eq!(resp.data.expect("hostSpecs data")["hostSpecs"]["ok"], true);
+
+    // Confirm desktop_local ops are absent from the mounted peer branch schema.
+    let snap = master_gw.assembled().snapshot_handle.pin();
+    let has_ui_nav = snap
+        .branches
+        .values()
+        .flat_map(|b| b.operations.iter())
+        .any(|o| o.id.as_str() == "uiNavigate" || o.id.as_str().ends_with(".uiNavigate"));
+    assert!(!has_ui_nav, "uiNavigate must not be exposed to UDS peers");
+
+    // Cleanly detach test socket and also verify attach_local_peer rejects core branch override.
+    let err = gw
+        .attach_local_peer(AttachLocalPeerInput {
+            branch_id: "docker".to_owned(),
+            transport: "unix".to_owned(),
+            endpoint,
+            args: Vec::new(),
+            sha256: None,
+            trust_tier: Some("T2".to_owned()),
+            idle_ttl_ms: None,
+        })
+        .await;
+    assert!(err.is_err(), "attaching over core branch must be rejected");
+    let _ = gw.enable_ngc_peer_uds(false, Some(sock_path.clone())).await;
+    let _ = std::fs::remove_file(&sock_path);
+    let _ = std::fs::remove_dir_all(&sock_dir);
+    let _ = futures_util::stream::empty::<()>().next().await;
+}
+
+#[tokio::test]
+async fn colima_ngc_stdio_connector_serves_ndjson_rpc_roundtrip() {
+    use colima_ui_lib::gap::peer_connector::ColimaPeerConnector;
+    use futures_util::StreamExt as _;
+    use gap_core::error::NgcErrorCode;
+    use gap_core::transport_mode::TransportOrigin;
+    use gap_ngc_sdk::core::{ServerConfig, ServerCore};
+    use gap_ngc_sdk::testing::in_memory_stdio;
+    use gap_proto::ngc::v1::{
+        DescribeRequest, HealthRequest, MutateRequest, MutationOutcome, QueryRequest,
+        ServingStatus,
+    };
+
+    let dir = TestDir::new("ngc-stdio-roundtrip");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let connector =
+        ColimaPeerConnector::new(gw, TransportOrigin::LocalStdio, "colima-stdio-test-peer");
+    let core = Arc::new(ServerCore::new(connector, ServerConfig::default()));
+    let (client, _handle) = in_memory_stdio(core);
+
+    let health = client
+        .health(HealthRequest::default())
+        .await
+        .expect("stdio health");
+    assert_eq!(health.status, ServingStatus::Serving as i32);
+
+    let desc = client
+        .describe(DescribeRequest::default())
+        .await
+        .expect("stdio describe")
+        .description
+        .expect("description present");
+    assert_eq!(desc.connector_id, "colima-ui");
+    assert!(!desc.operations.iter().any(|o| o.name == "uiNavigate"));
+    assert!(desc.operations.iter().any(|o| o.name == "hostSpecs"));
+
+    let mut q_stream = client
+        .query(QueryRequest {
+            operation: "hostSpecs".to_owned(),
+            ..QueryRequest::default()
+        })
+        .await
+        .expect("stdio query hostSpecs");
+    let first = q_stream.next().await.expect("first chunk").expect("ok chunk");
+    assert!(first.chunk.is_some());
+
+    let denied = client
+        .mutate(MutateRequest {
+            operation: "uiNavigate".to_owned(),
+            ..MutateRequest::default()
+        })
+        .await
+        .expect_err("uiNavigate must be denied over stdio peer");
+    assert_eq!(denied.code, NgcErrorCode::PermissionDenied);
+
+    let dry = client
+        .mutate(MutateRequest {
+            operation: "switchContainerMode".to_owned(),
+            dry_run: true,
+            arguments: Some(gap_ngc_sdk::error::json_map_to_prost_struct(
+                json!({ "profile": "default", "targetMode": "minimum", "initStrategy": "empty" })
+                    .as_object()
+                    .unwrap(),
+            )),
+            ..MutateRequest::default()
+        })
+        .await
+        .expect("stdio dry_run mutate");
+    assert_eq!(dry.outcome, MutationOutcome::OutcomeDryRun as i32);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn gap_attach_and_detach_local_peer_uds_hot_mounts_external_subgraph() {
+    use colima_ui_lib::gap::branches::{BranchOpSpec, build_describe_response, query_one};
+    use gap_ngc_sdk::connector::{BoxStream, CallScope, Connector, NgcResult};
+    use gap_ngc_sdk::core::{ServerConfig, ServerCore};
+    use gap_ngc_sdk::uds::{CancellationToken, UdsServeOptions, bind_secure_uds, serve_uds_with_listener, socket_owner_uid};
+    use gap_proto::ngc::v1::{DescribeRequest, DescribeResponse, QueryRequest, QueryResponse};
+
+    struct ExternalPingConnector;
+    const PING_SDL: &str = "type ExtPingPayload { ok: Boolean! data: JSON }";
+    const PING_OPS: &[BranchOpSpec] = &[BranchOpSpec::query(
+        "extPing",
+        "ExtPingPayload!",
+        "Return ping response from an external local UDS NGC subgraph.",
+    )];
+
+    impl Connector for ExternalPingConnector {
+        async fn describe(&self, req: DescribeRequest, _scope: CallScope) -> NgcResult<DescribeResponse> {
+            Ok(build_describe_response(
+                &req,
+                "ext_ping",
+                PING_SDL,
+                PING_OPS,
+                &["Ping"],
+                &[],
+                "External ping UDS test subgraph",
+            ))
+        }
+        async fn query(&self, _req: QueryRequest, _scope: CallScope) -> NgcResult<BoxStream<QueryResponse>> {
+            Ok(query_one(
+                json!({ "ok": true, "data": { "pong": "from-uds" } })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            ))
+        }
+    }
+
+    let sock_dir = std::env::temp_dir().join(format!(
+        "cui-p-{}",
+        &uuid::Uuid::now_v7().to_string()[..8]
+    ));
+    let sock_path = sock_dir.join("ext.sock");
+    let listener = bind_secure_uds(&sock_path).expect("bind ext_ping UDS socket");
+    let owner_uid = socket_owner_uid(&sock_path).expect("ext_ping owner uid");
+    let cancel = CancellationToken::new();
+    let serve_cancel = cancel.clone();
+    let core = Arc::new(ServerCore::new(ExternalPingConnector, ServerConfig::default()));
+    let serve_task = tokio::spawn(async move {
+        let _ = serve_uds_with_listener(
+            listener,
+            owner_uid,
+            core,
+            UdsServeOptions::default(),
+            serve_cancel,
+        )
+        .await;
+    });
+
+    let dir = TestDir::new("attach-detach-uds");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let endpoint = format!("unix://{}", sock_path.display());
+
+    let attached = gw
+        .execute_local(GapExecuteRequest {
+            query: format!(
+                r#"mutation {{ gapAttachLocalPeer(input: {{ branchId: "ext_ping", transport: "unix", endpoint: "{endpoint}", trustTier: "T1" }}) {{ ok data }} }}"#
+            ),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(attached.errors.is_empty(), "attach errors: {:?}", attached.errors);
+    assert_eq!(attached.data.expect("attach data")["gapAttachLocalPeer"]["ok"], true);
+
+    let queried = gw
+        .execute_local(GapExecuteRequest {
+            query: "{ extPing(input: {}) { ok data } }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(queried.errors.is_empty(), "extPing query errors: {:?}", queried.errors);
+    assert_eq!(
+        queried.data.expect("extPing data")["extPing"]["data"]["pong"],
+        "from-uds"
+    );
+
+    let detached = gw
+        .execute_local(GapExecuteRequest {
+            query: r#"mutation { gapDetachLocalPeer(input: { branchId: "ext_ping" }) { ok data } }"#
+                .to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(detached.errors.is_empty(), "detach errors: {:?}", detached.errors);
+
+    cancel.cancel();
+    let _ = serve_task.await;
+    let _ = std::fs::remove_file(&sock_path);
+    let _ = std::fs::remove_dir_all(&sock_dir);
+}
+
+#[tokio::test]
+async fn supervisor_health_query_returns_otp_actors_breakers_and_event_ring() {
+    let dir = TestDir::new("supervisor-health");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+
+    let res = gw
+        .execute_local(GapExecuteRequest {
+            query: "query { supervisorHealth { ok data } }".to_owned(),
+            ..GapExecuteRequest::default()
+        })
+        .await;
+    assert!(
+        res.errors.is_empty(),
+        "supervisorHealth errors: {:?}",
+        res.errors
+    );
+    let payload = &res.data.expect("supervisorHealth data")["supervisorHealth"];
+    assert_eq!(payload["ok"], true);
+    let data = &payload["data"];
+    assert!(
+        data["supervisor"].is_object(),
+        "supervisor snapshot missing: {data}"
+    );
+    assert!(
+        data["profileActors"]["mailboxCapacity"].as_u64().unwrap_or(0) >= 1,
+        "profileActors mailboxCapacity missing: {data}"
+    );
+    let breakers = data["circuitBreakers"]["services"]
+        .as_array()
+        .expect("circuitBreakers.services array");
+    for svc in ["docker", "colima", "kubectl", "trivy", "ollama", "kind"] {
+        assert!(
+            breakers.iter().any(|b| b["name"].as_str() == Some(svc)),
+            "missing circuit breaker `{svc}` in {breakers:?}"
+        );
+    }
+    assert_eq!(
+        data["eventRing"]["ringEngine"],
+        "gap-core::SpmcBroadcastRing"
+    );
+    assert_eq!(data["eventRing"]["capacity"].as_u64(), Some(256));
+}
+
+#[test]
+fn event_ring_fanout_and_lag_detection_over_global_bus() {
+    use colima_ui_lib::event_ring::{self, RecvError};
+
+    let mut sub_fast = event_ring::subscribe();
+    let mut sub_slow = event_ring::subscribe();
+
+    let marker = format!("qa-fanout-{}", uuid::Uuid::now_v7());
+    let seq = event_ring::publish("qa-test-event", json!({ "marker": marker }));
+
+    let mut seen_fast = false;
+    while let Ok(Some(ev)) = sub_fast.try_recv() {
+        if ev.seq == seq && ev.topic == "qa-test-event" && ev.payload["marker"] == marker {
+            seen_fast = true;
+            break;
+        }
+    }
+    assert!(seen_fast, "sub_fast must receive published marker event");
+
+    let mut seen_slow = false;
+    while let Ok(Some(ev)) = sub_slow.try_recv() {
+        if ev.seq == seq && ev.topic == "qa-test-event" && ev.payload["marker"] == marker {
+            seen_slow = true;
+            break;
+        }
+    }
+    assert!(seen_slow, "sub_slow must also receive published marker event");
+
+    // Overrun the 256-slot SPMC ring without reading `sub_slow` to trigger exact lag detection.
+    for i in 0..300u64 {
+        event_ring::publish("qa-lag-burst", json!({ "idx": i }));
+    }
+    match sub_slow.try_recv() {
+        Err(RecvError::Lagged { missed }) => {
+            assert!(missed > 0, "expected positive missed count on lag");
+        }
+        other => panic!("expected RecvError::Lagged on slow subscriber, got {other:?}"),
+    }
+
+    let stats = event_ring::stats_json();
+    assert_eq!(stats["ringEngine"], "gap-core::SpmcBroadcastRing");
+    assert!(stats["published"].as_u64().unwrap_or(0) >= 301);
+    assert!(stats["laggedTotal"].as_u64().unwrap_or(0) >= 1);
+}
+
+#[tokio::test]
+async fn profile_actor_serializes_same_profile_and_parallelizes_distinct_profiles() {
+    use colima_ui_lib::profile_actor;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::sync::Barrier;
+
+    let same_profile = format!("qa-ser-{}", &uuid::Uuid::now_v7().to_string()[..8]);
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let peak_in_flight = Arc::new(AtomicUsize::new(0));
+
+    let p1 = same_profile.clone();
+    let if1 = Arc::clone(&in_flight);
+    let pk1 = Arc::clone(&peak_in_flight);
+    let t1 = tokio::spawn(async move {
+        profile_actor::run_serialized(&p1, "op_one", move || async move {
+            let cur = if1.fetch_add(1, Ordering::SeqCst) + 1;
+            pk1.fetch_max(cur, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if1.fetch_sub(1, Ordering::SeqCst);
+            Ok::<usize, colima_ui_lib::error::ColimaError>(1)
+        })
+        .await
+    });
+
+    let p2 = same_profile.clone();
+    let if2 = Arc::clone(&in_flight);
+    let pk2 = Arc::clone(&peak_in_flight);
+    let t2 = tokio::spawn(async move {
+        profile_actor::run_serialized(&p2, "op_two", move || async move {
+            let cur = if2.fetch_add(1, Ordering::SeqCst) + 1;
+            pk2.fetch_max(cur, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if2.fetch_sub(1, Ordering::SeqCst);
+            Ok::<usize, colima_ui_lib::error::ColimaError>(2)
+        })
+        .await
+    });
+
+    let (r1, r2) = tokio::join!(t1, t2);
+    assert_eq!(r1.expect("join t1").expect("op_one"), 1);
+    assert_eq!(r2.expect("join t2").expect("op_two"), 2);
+    assert_eq!(
+        peak_in_flight.load(Ordering::SeqCst),
+        1,
+        "same-profile ops must strictly serialize"
+    );
+
+    // Distinct profiles must proceed concurrently across a 2-party barrier.
+    let barrier = Arc::new(Barrier::new(2));
+    let prof_a = format!("qa-par-a-{}", &uuid::Uuid::now_v7().to_string()[..8]);
+    let prof_b = format!("qa-par-b-{}", &uuid::Uuid::now_v7().to_string()[..8]);
+    let ba = Arc::clone(&barrier);
+    let bb = Arc::clone(&barrier);
+    let (ra, rb) = tokio::time::timeout(
+        Duration::from_secs(3),
+        async move {
+            tokio::join!(
+                profile_actor::run_serialized(&prof_a, "par_a", move || async move {
+                    ba.wait().await;
+                    Ok::<&'static str, colima_ui_lib::error::ColimaError>("a")
+                }),
+                profile_actor::run_serialized(&prof_b, "par_b", move || async move {
+                    bb.wait().await;
+                    Ok::<&'static str, colima_ui_lib::error::ColimaError>("b")
+                })
+            )
+        },
+    )
+    .await
+    .expect("distinct profiles must not serialize each other");
+    assert_eq!(ra.expect("par_a"), "a");
+    assert_eq!(rb.expect("par_b"), "b");
+
+    let states = profile_actor::active_profile_states();
+    let profiles = states["profiles"].as_array().expect("profiles array");
+    let ser_state = profiles
+        .iter()
+        .find(|p| p["profile"].as_str() == Some(same_profile.as_str()))
+        .expect("serialized profile recorded in active_profile_states");
+    assert_eq!(ser_state["completedOps"].as_u64(), Some(2));
+}
+
+#[tokio::test]
+async fn http_ai_agui_slash_fast_path_streams_zero_token_events() {
+    let dir = TestDir::new("ai-agui-slash");
+    let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
+    let app = build_router_with_gateway(gw).await;
+
+    // 1. Unauthenticated /api/ai/agui must return 401.
+    let (unauth_st, _, _) = send_http(
+        &app,
+        Method::POST,
+        "/api/ai/agui",
+        None,
+        &[],
+        Some(&json!({ "threadId": "t-agui-1", "prompt": "/status", "mode": "ask" })),
+    )
+    .await;
+    assert_eq!(unauth_st, StatusCode::UNAUTHORIZED);
+
+    // 2. Authenticated /api/ai/agui slash command `/status` executes via 0-token fast-path SSE.
+    let api_tok = colima_ui_lib::auth::get_api_token();
+    let (st, ct, raw) = send_http(
+        &app,
+        Method::POST,
+        "/api/ai/agui",
+        Some(api_tok.as_str()),
+        &[("accept", "text/event-stream")],
+        Some(&json!({
+            "threadId": "t-agui-1",
+            "runId": "run-agui-slash-1",
+            "prompt": "/status",
+            "mode": "ask"
+        })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "POST /api/ai/agui failed: {}",
+        String::from_utf8_lossy(&raw)
+    );
+    assert!(
+        ct.contains("text/event-stream"),
+        "expected text/event-stream on /api/ai/agui, got `{ct}`"
+    );
+
+    let sse_text = String::from_utf8(raw).expect("utf8 agui sse");
+    let events: Vec<Value> = sse_text
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| serde_json::from_str::<Value>(s).ok())
+        .collect();
+    let types: Vec<&str> = events
+        .iter()
+        .filter_map(|e| e["type"].as_str())
+        .collect();
+    assert!(types.contains(&"RUN_STARTED"), "missing RUN_STARTED: {types:?}");
+    assert!(types.contains(&"STEP_STARTED"), "missing STEP_STARTED: {types:?}");
+    assert!(types.contains(&"TOOL_CALL_START"), "missing TOOL_CALL_START: {types:?}");
+    assert!(types.contains(&"TOOL_CALL_RESULT"), "missing TOOL_CALL_RESULT: {types:?}");
+    assert!(types.contains(&"TEXT_MESSAGE_CONTENT"), "missing TEXT_MESSAGE_CONTENT: {types:?}");
+    assert!(types.contains(&"STEP_FINISHED"), "missing STEP_FINISHED: {types:?}");
+
+    let finished = events
+        .iter()
+        .find(|e| e["type"].as_str() == Some("RUN_FINISHED"))
+        .expect("RUN_FINISHED frame");
+    assert_eq!(finished["outcome"]["type"], "success");
+    assert_eq!(finished["result"]["source"], "slash");
+    assert_eq!(finished["result"]["outputTokens"], 0);
+
+    let reply_text: String = events
+        .iter()
+        .filter(|e| e["type"].as_str() == Some("TEXT_MESSAGE_CONTENT"))
+        .filter_map(|e| e["delta"].as_str())
+        .collect();
+    assert!(
+        reply_text.contains("6 registered"),
+        "expected /status to report all 6 circuit breakers, got: {reply_text}"
+    );
 }

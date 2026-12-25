@@ -1,4 +1,10 @@
 import { aiApi, type AiConversation } from "../lib/api";
+import {
+  truncateMessagesAtomic,
+  type AgUiMention,
+  type AgUiMode,
+  type AgUiRunMeta,
+} from "../lib/api/aiAgui";
 import { newId } from "../lib/ids";
 import { getAppSetting, setAppSetting } from "../lib/settingsStore.svelte";
 
@@ -27,6 +33,10 @@ function sanitizeConversationId(id: string | null | undefined): string {
   return trimmed;
 }
 
+function readInitialAgentMode(): AgUiMode {
+  return getAppSetting("colima_ai_agent_mode", "ask") === "act" ? "act" : "ask";
+}
+
 export const aiState = $state({
   messages: [] as AiMessage[],
   conversations: [] as AiConversation[],
@@ -34,7 +44,38 @@ export const aiState = $state({
   isOpen: false,
   isProcessing: false,
   errorCount: 0,
+  agentMode: readInitialAgentMode() as AgUiMode,
+  pinnedMentions: [] as AgUiMention[],
+  lastRunMeta: null as AgUiRunMeta | null,
 });
+
+export function setAgentMode(mode: AgUiMode) {
+  aiState.agentMode = mode;
+  void setAppSetting("colima_ai_agent_mode", mode);
+}
+
+export function addPinnedMention(mention: AgUiMention) {
+  const exists = aiState.pinnedMentions.some(
+    (m) => m.kind === mention.kind && m.id === mention.id,
+  );
+  if (!exists) {
+    aiState.pinnedMentions.push(mention);
+  }
+}
+
+export function removePinnedMention(kind: AgUiMention["kind"], id: string) {
+  aiState.pinnedMentions = aiState.pinnedMentions.filter(
+    (m) => !(m.kind === kind && m.id === id),
+  );
+}
+
+export function clearPinnedMentions() {
+  aiState.pinnedMentions = [];
+}
+
+export function setLastRunMeta(meta: AgUiRunMeta | null) {
+  aiState.lastRunMeta = meta;
+}
 
 export async function refreshConversations() {
   try {
@@ -236,9 +277,10 @@ export async function clearAiHistory() {
  * Used for "Retry / Regenerate" (assistant messages) and "Edit & Resend" (user messages).
  *
  * 1. Drops `[messageId, ...]` from in-memory `aiState.messages`.
- * 2. Wipes SQLite messages for active conversation via `aiApi.clearHistory(conversationId)`.
- * 3. Re-saves the remaining messages via `aiApi.saveMessage(m, conversationId)`.
- * 4. Requires 0 SQLite schema changes or migrations in `src-tauri`.
+ * 2. Attempts single-transaction atomic SQLite truncate (`truncateMessagesAtomic`).
+ * 3. Falls back to `aiApi.clearHistory(conversationId)` + re-saving remaining
+ *    messages via `aiApi.saveMessage(m, conversationId)` if the atomic endpoint
+ *    is unavailable or mocked in tests.
  */
 export async function truncateAiMessagesFrom(messageId: string): Promise<void> {
   const index = aiState.messages.findIndex((m) => m.id === messageId);
@@ -248,6 +290,14 @@ export async function truncateAiMessagesFrom(messageId: string): Promise<void> {
   aiState.messages = aiState.messages.slice(0, index);
 
   const conversationId = aiState.activeConversationId;
+  try {
+    await truncateMessagesAtomic(conversationId, messageId);
+    await refreshConversations();
+    return;
+  } catch {
+    // Backend endpoint unavailable or running in mocked environment; fall back below.
+  }
+
   try {
     await aiApi.clearHistory(conversationId);
     for (const message of aiState.messages) {

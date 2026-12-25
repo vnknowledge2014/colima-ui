@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/svelte";
 import AiChatPanel from "./AiChatPanel.svelte";
 import { aiState } from "../store/ai.svelte";
-import { uiState, dashboardState } from "../store.svelte";
+import { uiState, dashboardState, dockerState } from "../store.svelte";
 import { globalToast } from "../lib/globalToast";
 
 let errorListener: ((err: string) => void) | null = null;
@@ -24,6 +24,18 @@ vi.mock("../store/confirm.svelte", () => ({
 vi.mock("../lib/agentCore", () => ({
   runAgent: vi.fn().mockImplementation(async () => {}),
 }));
+
+const mockStreamAgUiRun = vi.fn();
+const mockTruncateMessagesAtomic = vi.fn();
+
+vi.mock("../lib/api/aiAgui", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/api/aiAgui")>();
+  return {
+    ...actual,
+    streamAgUiRun: (...args: unknown[]) => mockStreamAgUiRun(...args),
+    truncateMessagesAtomic: (...args: unknown[]) => mockTruncateMessagesAtomic(...args),
+  };
+});
 
 vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
@@ -53,7 +65,23 @@ describe("AiChatPanel.svelte Integration", () => {
     } as unknown as typeof ResizeObserver;
     aiState.messages = [];
     aiState.isProcessing = false;
+    aiState.agentMode = "ask";
+    aiState.pinnedMentions = [];
+    aiState.lastRunMeta = null;
     uiState.aiPanelOpen = true;
+    dockerState.containers = [
+      {
+        Id: "c1",
+        Names: "/searxng",
+        Image: "searxng/searxng:latest",
+        Status: "Up 2 hours",
+        State: "running",
+        Ports: "",
+        CreatedAt: "",
+        Size: "",
+        Command: "",
+      },
+    ];
     dashboardState.colimaInstances = [
       {
         name: "default",
@@ -67,6 +95,8 @@ describe("AiChatPanel.svelte Integration", () => {
         kubernetes: false,
       },
     ];
+    mockTruncateMessagesAtomic.mockRejectedValue(new Error("fallback"));
+    mockStreamAgUiRun.mockRejectedValue(new Error("agui unavailable"));
     Object.assign(navigator, {
       clipboard: {
         writeText: vi.fn().mockResolvedValue(undefined),
@@ -148,7 +178,6 @@ describe("AiChatPanel.svelte Integration", () => {
       }
     };
 
-    // Simulate scrolled up
     Object.defineProperty(messagesEl, "scrollTop", { value: 100, writable: true });
     Object.defineProperty(messagesEl, "clientHeight", { value: 400, writable: true });
     Object.defineProperty(messagesEl, "scrollHeight", { value: 1000, writable: true });
@@ -173,12 +202,21 @@ describe("AiChatPanel.svelte Integration", () => {
     expect(aiState.messages.length).toBe(0);
   });
 
-  it("8. renders AiModelQuickBar sub-header strip", () => {
+  it("8. renders compact AiHeader with Ask/Act toggle defaulting to Ask", async () => {
     const { container } = render(AiChatPanel);
-    expect(container.querySelector(".ai-model-quick-bar")).toBeInTheDocument();
+    expect(container.querySelector(".ai-header")).toBeInTheDocument();
+
+    const askBtn = screen.getByRole("button", { name: /^ask$/i });
+    const actBtn = screen.getByRole("button", { name: /^act$/i });
+    expect(askBtn).toHaveAttribute("aria-pressed", "true");
+    expect(actBtn).toHaveAttribute("aria-pressed", "false");
+
+    await fireEvent.click(actBtn);
+    expect(aiState.agentMode).toBe("act");
+    expect(actBtn).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("9. renders live ToolStepCard Approve/Deny buttons during onApprovalRequired and updates card in-place on click", async () => {
+  it("9. renders live ToolStepCard inside AiTurnTimeline during onApprovalRequired and updates in-place on click", async () => {
     const { runAgent } = await import("../lib/agentCore");
     const { createToolStep, transitionToolStep, serializeToolStep } = await import("../lib/aiToolStep");
 
@@ -212,10 +250,8 @@ describe("AiChatPanel.svelte Integration", () => {
 
     const textarea = screen.getByPlaceholderText(/type a message/i);
     await fireEvent.input(textarea, { target: { value: "Start my VM" } });
-    const sendBtn = screen.getByRole("button", { name: /send message/i });
-    await fireEvent.click(sendBtn);
+    await fireEvent.click(screen.getByRole("button", { name: /send message/i }));
 
-    // Approve button must appear in the live ToolStepCard
     const approveBtn = await screen.findByRole("button", { name: /approve start instance/i });
     expect(approveBtn).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /deny start instance/i })).toBeInTheDocument();
@@ -228,9 +264,9 @@ describe("AiChatPanel.svelte Integration", () => {
     expect(screen.queryByRole("button", { name: /approve start instance/i })).not.toBeInTheDocument();
   });
 
-  it("10. derives tool-aware fallback follow-up chips from recent ToolStep turns", async () => {
+  it("10. groups consecutive tool steps into one AiTurnTimeline and derives follow-up chips", async () => {
     const { createToolStep, serializeToolStep } = await import("../lib/aiToolStep");
-    const step = createToolStep({
+    const step1 = createToolStep({
       id: "step-q1",
       kind: "query",
       name: "list-containers",
@@ -239,15 +275,27 @@ describe("AiChatPanel.svelte Integration", () => {
       status: "succeeded",
       output: "[]",
     });
+    const step2 = createToolStep({
+      id: "step-q2",
+      kind: "query",
+      name: "list-instances",
+      title: "List Instances",
+      safety: "SAFE",
+      status: "succeeded",
+      output: "[]",
+    });
 
     aiState.messages = [
       { id: "u1", role: "user", content: "What containers are running?" },
-      { id: "step-q1", role: "system", content: serializeToolStep(step) },
+      { id: "step-q1", role: "system", content: serializeToolStep(step1) },
+      { id: "step-q2", role: "system", content: serializeToolStep(step2) },
       { id: "a1", role: "assistant", content: "You currently have 2 running containers." },
     ];
 
-    render(AiChatPanel);
+    const { container } = render(AiChatPanel);
 
+    expect(container.querySelectorAll(".ai-timeline")).toHaveLength(1);
+    expect(screen.getByText(/Checked 2 steps/i)).toBeInTheDocument();
     expect(screen.getByText("Check CPU & memory")).toBeInTheDocument();
     expect(screen.getByText("View container logs")).toBeInTheDocument();
   });
@@ -271,10 +319,8 @@ describe("AiChatPanel.svelte Integration", () => {
     const { runAgent } = await import("../lib/agentCore");
     render(AiChatPanel);
 
-    // Simulate system error emitted via onError callback
     errorListener?.("Port 8080 bind failure");
 
-    // Banner must appear above chat input
     await waitFor(() => {
       expect(screen.getByText("Port 8080 bind failure")).toBeInTheDocument();
     });
@@ -283,7 +329,6 @@ describe("AiChatPanel.svelte Integration", () => {
     expect(diagnoseBtn).toBeInTheDocument();
     expect(dismissBtn).toBeInTheDocument();
 
-    // Clicking diagnose triggers analysis and clears banner
     await fireEvent.click(diagnoseBtn);
 
     await waitFor(() => {
@@ -300,9 +345,7 @@ describe("AiChatPanel.svelte Integration", () => {
       expect(screen.getByText("Network timeout connecting to Colima daemon")).toBeInTheDocument();
     });
 
-    const dismissBtn = screen.getByRole("button", { name: /dismiss/i });
-    await fireEvent.click(dismissBtn);
-
+    await fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
     expect(screen.queryByText("Network timeout connecting to Colima daemon")).not.toBeInTheDocument();
   });
 
@@ -403,11 +446,47 @@ describe("AiChatPanel.svelte Integration", () => {
     expect(
       screen.getByText(/Troubleshoot system error: start failed: exit code 1/),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByText(/UNTRUSTED_DIAGNOSTIC_LOG/i),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/UNTRUSTEDDIAGNOSTICLOG/i),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/UNTRUSTED_DIAGNOSTIC_LOG/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/UNTRUSTEDDIAGNOSTICLOG/i)).not.toBeInTheDocument();
+  });
+
+  it("17. routes '/' slash commands through streamAgUiRun 0-token fast-path", async () => {
+    const { runAgent } = await import("../lib/agentCore");
+    mockStreamAgUiRun.mockImplementationOnce(async (_req, onEvent) => {
+      onEvent({ type: "RUN_STARTED", threadId: "default", runId: "r-ps" });
+      onEvent({ type: "TEXT_MESSAGE_START", messageId: "m-ps", role: "assistant" });
+      onEvent({ type: "TEXT_MESSAGE_CONTENT", messageId: "m-ps", delta: "1 container running: searxng" });
+      onEvent({ type: "RUN_FINISHED", threadId: "default", runId: "r-ps", outcome: { type: "success" } });
+      return "r-ps";
+    });
+
+    render(AiChatPanel);
+
+    const textarea = screen.getByPlaceholderText(/type a message/i);
+    await fireEvent.input(textarea, { target: { value: "/ps" } });
+    await fireEvent.click(screen.getByRole("button", { name: /send message/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/1 container running: searxng/)).toBeInTheDocument();
+    });
+    expect(mockStreamAgUiRun).toHaveBeenCalledTimes(1);
+    expect(runAgent).not.toHaveBeenCalled();
+    expect(aiState.lastRunMeta?.source).toBe("slash");
+    expect(aiState.lastRunMeta?.outputTokens).toBe(0);
+    expect(screen.getByText(/0 tokens/i)).toBeInTheDocument();
+  });
+
+  it("18. pins live @mention chip from composer popover", async () => {
+    render(AiChatPanel);
+
+    const textarea = screen.getByPlaceholderText(/type a message/i);
+    await fireEvent.input(textarea, { target: { value: "@sea" } });
+    const option = await screen.findByRole("option", { name: /searxng/i });
+    await fireEvent.click(option);
+
+    expect(aiState.pinnedMentions).toEqual([
+      { kind: "container", id: "searxng", label: "searxng" },
+    ]);
+    expect(screen.getByText("@container:searxng")).toBeInTheDocument();
   });
 });

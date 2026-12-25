@@ -6,7 +6,7 @@ const E2E_TOKEN = "e2e-web-token-colimaui";
 const METAGRAPH_PAYLOAD = {
   generation: 1,
   branchSetHash: "bhash-e2e-123456",
-  groupCount: 310,
+  groupCount: 321,
   tokensEstimate: 100,
   branches: [
     {
@@ -41,9 +41,9 @@ const METAGRAPH_PAYLOAD = {
       synopsis: "System info, settings, TLS roots & GAP status",
       nodeCategories: ["Setting"],
       edgePredicates: ["CONFIGURES"],
-      operationCount: 72,
-      readOnlyCount: 44,
-      mutatingCount: 28,
+      operationCount: 76,
+      readOnlyCount: 45,
+      mutatingCount: 31,
     },
     {
       id: "kb",
@@ -77,9 +77,9 @@ const METAGRAPH_PAYLOAD = {
       synopsis: "Containers, Images, Volumes & Networks",
       nodeCategories: ["Container"],
       edgePredicates: ["RUNS_IMAGE"],
-      operationCount: 79,
-      readOnlyCount: 36,
-      mutatingCount: 43,
+      operationCount: 86,
+      readOnlyCount: 38,
+      mutatingCount: 48,
     },
     {
       id: "colima",
@@ -109,14 +109,14 @@ const METAGRAPH_PAYLOAD = {
 };
 
 const GAP_STATUS_PAYLOAD = {
-  protocolVersion: "1.5.1",
+  protocolVersion: "2.0.1",
   issuer: "did:web:localhost:colima-ui",
   snapshotGeneration: 1,
   branchSetHash: "bhash-e2e-123456",
   branchCount: 8,
-  operationCount: 310,
-  readOnlyCount: 160,
-  mutatingCount: 150,
+  operationCount: 321,
+  readOnlyCount: 164,
+  mutatingCount: 157,
   policyVersionHex: "0xdeadbeef12345678",
   policyVersionU64: 1,
   ed25519KeyId: "colima-ed-1",
@@ -177,7 +177,7 @@ async function installWebBackendRoutes(page: Page) {
         contentType: "application/json",
         body: JSON.stringify({
           ok: true,
-          protocol: "gap-v1.5.1",
+          protocol: "gap-v2.0.1",
           service: "colima-ui",
         }),
       });
@@ -372,7 +372,38 @@ async function installWebBackendRoutes(page: Page) {
         hint: "OpenShift Route API (route.openshift.io) is not installed on this cluster.",
       },
       gapReceipts: [],
-      gapApprovals: { pending: [], tasks: [] },
+      gapApprovals: { pending: [], pendingCount: 0, tasks: [] },
+      containerModes: {
+        profile: "default",
+        activeMode: "normal",
+        autoSave: true,
+        confirmBeforeSwitch: false,
+        linkVmResources: false,
+        autoRestartVm: false,
+        pinnedContainers: [],
+        lastSwitchedAt: 1700000000,
+        inSync: true,
+        liveRunningCount: 1,
+        unsavedAdded: [],
+        unsavedRemoved: [],
+        modes: [
+          { mode: "minimum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 2, memoryGib: 4 } },
+          { mode: "normal", initialized: true, savedCount: 1, containers: [{ name: "e2e-nginx", lastId: "c1234567890", image: "nginx:latest", desiredState: "running" }], updatedAt: 1700000000, source: "auto", vmProfile: { cpu: 4, memoryGib: 8 } },
+          { mode: "maximum", initialized: false, savedCount: 0, containers: [], updatedAt: 0, source: "none", vmProfile: { cpu: 8, memoryGib: 16 } },
+        ],
+      },
+      previewContainerModeSwitch: {
+        currentMode: "normal",
+        targetMode: "minimum",
+        needsInit: true,
+        toStart: [],
+        toStop: [],
+        unchanged: [],
+        missing: [],
+        currentRunning: ["e2e-nginx"],
+        allExisting: ["e2e-nginx"],
+        vmResourceChange: null,
+      },
       systemCheck: {
         os: "macos",
         arch: "aarch64",
@@ -539,14 +570,18 @@ test.describe("ColimaUI Web Mode E2E", () => {
       page.locator("#settings-updates").getByText(/Checks the latest ColimaUI release on GitHub Releases/i),
     ).toBeVisible();
 
+    // Verify 5-category tabs and switch to Protocol & Extensions to open GAP Explorer
+    await expect(page.getByRole("tab")).toHaveCount(5);
+    await page.getByRole("tab", { name: /Protocol & Extensions/i }).click();
+
     // GraphProtocol Explorer fixes (branch count, built-in Explain, Cost & Inspect Receipt)
     await page.getByRole("button", { name: /Open GAP Explorer/i }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByText(/Gen #1 · 8 branches · 310 ops · ~100 tokens/i),
+      dialog.getByText(/Gen #1 · 8 branches · 321 ops · ~100 tokens/i),
     ).toBeVisible();
-    await expect(dialog.getByText(/310 branches/i)).toHaveCount(0);
+    await expect(dialog.getByText(/321 branches/i)).toHaveCount(0);
 
     await dialog.getByRole("button", { name: /^Explain$/i }).click();
     await expect(dialog.getByTestId("gap-explain-report")).toBeVisible();

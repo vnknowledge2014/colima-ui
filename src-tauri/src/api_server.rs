@@ -1,4 +1,4 @@
-//! Native GraphProtocol (`GAP v1.5.1`) HTTP/SSE Server + Thin Shell Streaming Endpoints (`ARC-002`).
+//! Native GraphProtocol (`GAP v2.0.1`) HTTP/SSE Server + Thin Shell Streaming Endpoints (`ARC-002`).
 //!
 //! Mounts `EmbeddedGateway::routes_explicit()` (`/graphql`, `/graphql/stream`, `/mcp`, `/a2a`,
 //! `/.well-known/agent-card.json`, `/ag-ui`, `/ag-ui/capabilities`, and opt-in `/gap/ngc/v1/*`)
@@ -6,17 +6,20 @@
 //! - `GET /api/health` (unauthenticated loopback port discovery)
 //! - `GET /.well-known/gap-jwks.json` (public Ed25519 + ML-DSA-65 JWK Set)
 //! - `POST /api/ai/chat/stream` (bearer-authenticated LLM token SSE streaming)
+//! - `POST /api/ai/agui`, `POST /api/ai/agui/resume`, `POST /api/ai/truncate`,
+//!   `GET|POST /api/ai/schedules`, `DELETE /api/ai/schedules/{id}` (bearer-authenticated AG-UI shell)
 //!
 //! All legacy `/api/*` REST CRUD endpoints, `/api/events`, and `/mcp/gap` are permanently removed.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::{HeaderValue, StatusCode},
     middleware,
     response::Json,
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
@@ -49,7 +52,7 @@ async fn api_health() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "ok": true,
         "service": "colima-ui",
-        "protocol": "gap-v1.5.1",
+        "protocol": "gap-v2.0.1",
     }))
 }
 
@@ -104,6 +107,21 @@ pub async fn build_router_with_gateway(gw: Arc<ColimaGapGateway>) -> Router {
             "/api/ai/chat/stream",
             post(crate::routes::ai::api_ai_chat_stream),
         )
+        .route("/api/ai/agui", post(crate::routes::ai::api_ai_agui))
+        .route(
+            "/api/ai/agui/resume",
+            post(crate::routes::ai::api_ai_agui_resume),
+        )
+        .route("/api/ai/truncate", post(crate::routes::ai::api_ai_truncate))
+        .route(
+            "/api/ai/schedules",
+            get(crate::routes::ai::api_ai_list_schedules)
+                .post(crate::routes::ai::api_ai_save_schedule),
+        )
+        .route(
+            "/api/ai/schedules/{id}",
+            delete(crate::routes::ai::api_ai_delete_schedule),
+        )
         .route_layer(middleware::from_fn(auth_middleware));
 
     Router::new()
@@ -127,11 +145,59 @@ pub async fn build_router() -> Router {
     build_router_with_gateway(gw).await
 }
 
-/// Starts the loopback GraphProtocol + Thin Shell HTTP/SSE server on `127.0.0.1:11420..=11429`.
+static HTTP_SERVER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn parse_ipc_only_flag(val: &str) -> bool {
+    matches!(val.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+}
+
+fn parse_http_disabled_flag(val: &str) -> bool {
+    matches!(val.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off")
+}
+
+/// Returns `true` when `COLIMA_UI_IPC_ONLY=1` or `COLIMA_UI_HTTP_SERVER=0` forces Pure Child mode.
+pub fn is_ipc_only_env() -> bool {
+    if std::env::var("COLIMA_UI_IPC_ONLY").is_ok_and(|v| parse_ipc_only_flag(&v)) {
+        return true;
+    }
+    std::env::var("COLIMA_UI_HTTP_SERVER").is_ok_and(|v| parse_http_disabled_flag(&v))
+}
+
+/// Returns `true` if the loopback HTTP server should bind on startup (defaults to `true`).
+pub async fn is_http_server_enabled() -> bool {
+    if is_ipc_only_env() {
+        return false;
+    }
+    crate::commands::knowledge_bank::get_setting("gap_http_server".to_owned())
+        .await
+        .ok()
+        .flatten()
+        .is_none_or(|v| !parse_http_disabled_flag(&v))
+}
+
+/// Returns `true` while the loopback HTTP TCP server is actively bound and serving.
+pub fn is_http_server_running() -> bool {
+    HTTP_SERVER_ACTIVE.load(Ordering::Acquire)
+}
+
+/// Starts the loopback GraphProtocol + Thin Shell HTTP/SSE server on `127.0.0.1:11420..=11429`,
+/// unless Pure Child IPC-only mode is enabled (`COLIMA_UI_IPC_ONLY=1` or `gap_http_server=false`).
 pub fn start_api_server() {
     let _ = get_sse_tx();
 
     tauri::async_runtime::spawn(async {
+        if !is_http_server_enabled().await {
+            eprintln!(
+                "[API Server] Pure Child IPC-only mode active (0 TCP ports; serving in-process IPC + hub.sock + ~/.gap/run/colima-ui.sock)"
+            );
+            crate::auth::cleanup_session_credentials();
+            HTTP_SERVER_ACTIVE.store(false, Ordering::Release);
+            if let Err(e) = global_gateway().await {
+                eprintln!("[API Server] Fatal: GraphProtocol gateway init failed: {e}");
+            }
+            return;
+        }
+
         let mut listener_opt = None;
         let mut bound_port = 11420u16;
         'port_scan: for port in 11420..=11429 {
@@ -181,9 +247,11 @@ pub fn start_api_server() {
         #[cfg(debug_assertions)]
         println!("Browser mode: http://localhost:1420/#token={}", get_api_token());
 
+        HTTP_SERVER_ACTIVE.store(true, Ordering::Release);
         if let Err(e) = axum::serve(listener, app).await {
             eprintln!("[API Server] Server error: {e}");
         }
+        HTTP_SERVER_ACTIVE.store(false, Ordering::Release);
 
         crate::commands::share_tunnel::reap_all_tunnels();
         crate::commands::file_watch_bridge::reap_all_watch_bridges();
@@ -246,6 +314,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ipc_only_flag_parsers_accept_canonical_booleans() {
+        assert!(parse_ipc_only_flag("1"));
+        assert!(parse_ipc_only_flag("true"));
+        assert!(!parse_ipc_only_flag("0"));
+        assert!(parse_http_disabled_flag("0"));
+        assert!(parse_http_disabled_flag("false"));
+        assert!(!parse_http_disabled_flag("true"));
+    }
+
     #[tokio::test]
     async fn health_agent_card_and_jwks_stay_public() {
         assert_eq!(
@@ -294,6 +372,20 @@ mod tests {
             .await,
             StatusCode::UNAUTHORIZED
         );
+        for (method, path) in [
+            ("POST", "/api/ai/agui"),
+            ("POST", "/api/ai/agui/resume"),
+            ("POST", "/api/ai/truncate"),
+            ("GET", "/api/ai/schedules"),
+            ("POST", "/api/ai/schedules"),
+            ("DELETE", "/api/ai/schedules/sched-1"),
+        ] {
+            assert_eq!(
+                status_of(method, path, None, Body::from("{}")).await,
+                StatusCode::UNAUTHORIZED,
+                "protected route {method} {path} must require Bearer auth"
+            );
+        }
 
         let bearer = format!("Bearer {}", get_api_token());
         assert_eq!(

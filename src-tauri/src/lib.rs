@@ -9,6 +9,10 @@ pub mod telemetry;
 pub mod crash;
 pub mod docker_state;
 pub mod docker_events;
+pub mod supervisor;
+pub mod profile_actor;
+pub mod circuit_guard;
+pub mod event_ring;
 pub mod instance_reader;
 pub mod shell_env;
 pub mod path_util;
@@ -135,14 +139,27 @@ pub fn run() {
             });
 
             // Start HTTP API server for browser-mode access
-            api_server::start_api_server();
+            supervisor::register_external_daemon(
+                "api-server",
+                supervisor::RestartStrategy::OneForOne,
+                api_server::start_api_server,
+            );
             // Start background instance poller
-            poller::start_instance_poller(app.handle());
+            let poller_app = app.handle().clone();
+            supervisor::register_external_daemon(
+                "instance-poller",
+                supervisor::RestartStrategy::OneForOne,
+                move || poller::start_instance_poller(&poller_app),
+            );
 
             // The app's single metrics sampling loop. It stays idle until a
             // client subscribes to the `metrics.sample` topic, so starting it
             // here costs nothing when nobody has opened the Activity page.
-            metrics_collector::spawn_collector();
+            supervisor::register_external_daemon(
+                "metrics-collector",
+                supervisor::RestartStrategy::OneForOne,
+                metrics_collector::spawn_collector,
+            );
 
             // Durable history, for installs entitled to it. A Free install
             // gets no writer and therefore no metrics.db at all.
@@ -150,7 +167,11 @@ pub fn run() {
 
             // Scheduled rescans. A no-op unless the user switched them on, and
             // the loop re-checks entitlement before every round.
-            commands::security_watch::start();
+            supervisor::register_external_daemon(
+                "security-watch",
+                supervisor::RestartStrategy::OneForOne,
+                commands::security_watch::start,
+            );
 
             // Setup DockerState
             use std::sync::Arc;
@@ -160,30 +181,57 @@ pub fn run() {
             docker_state::init_global_docker_state(docker_state.clone(), app.handle().clone());
             app.manage(docker_state.clone());
 
-            // Start Docker state watcher
+            // Start Docker state watcher under OTP supervision (panic restart + backoff).
             let app_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                docker_state::start_docker_watcher(app_handle, docker_state).await;
-            });
+            let watcher_state = docker_state.clone();
+            supervisor::spawn_supervised(
+                "docker-watcher",
+                supervisor::RestartStrategy::RestForOne,
+                supervisor::RestartPolicy::default(),
+                move || {
+                    let ah = app_handle.clone();
+                    let ds = watcher_state.clone();
+                    async move {
+                        docker_state::start_docker_watcher(ah, ds).await;
+                    }
+                },
+            );
 
             // Self-healing listens and counts unconditionally; whether anything
             // is done about what it sees is decided per action, against the
             // kill switch and the subscription at the moment of acting. Wiring
             // it up on entitlement instead would leave a lapsed install with a
             // watcher it could not stop.
-            commands::self_heal::spawn_watcher();
-            commands::self_heal::spawn_sweeper();
+            supervisor::register_external_daemon(
+                "self-heal-watcher",
+                supervisor::RestartStrategy::OneForOne,
+                commands::self_heal::spawn_watcher,
+            );
+            supervisor::register_external_daemon(
+                "self-heal-sweeper",
+                supervisor::RestartStrategy::OneForOne,
+                commands::self_heal::spawn_sweeper,
+            );
 
             // A detonation instance that outlived its session is a VM holding
             // RAM with nobody watching it. Teardown covers every path the app
             // controls; this covers the one it does not — being killed while a
             // sample was running.
-            commands::detonation::spawn_orphan_sweep();
-            
+            supervisor::register_external_daemon(
+                "detonation-orphan-sweep",
+                supervisor::RestartStrategy::OneForOne,
+                commands::detonation::spawn_orphan_sweep,
+            );
+
             // Resource Saver Mode
             let resource_saver_state = Arc::new(RwLock::new(commands::system::ResourceSaverState::default()));
             app.manage(resource_saver_state.clone());
-            commands::system::start_resource_saver_daemon(resource_saver_state);
+            let saver_state = resource_saver_state.clone();
+            supervisor::register_external_daemon(
+                "resource-saver",
+                supervisor::RestartStrategy::OneForOne,
+                move || commands::system::start_resource_saver_daemon(saver_state),
+            );
 
             // Tray last: it reads the poller's instance list, so the poller has
             // to exist first. Failure here is logged and ignored — several
@@ -193,7 +241,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // Native GraphProtocol (GAP v1.5.1) single control-plane + System-1 IPC bridge
+            // Native GraphProtocol (GAP v2.0.1) single control-plane + System-1 IPC bridge
             commands::gap::gap_execute,
             commands::gap::gap_decide,
             // Bootstrap & OS platform (Thin Shell)
@@ -205,8 +253,14 @@ pub fn run() {
             terminal::terminal_resize,
             terminal::terminal_poll_exit,
             terminal::terminal_close,
-            // Token-by-token streaming LLM chat (Thin Shell)
+            // Token-by-token streaming LLM chat & unified AG-UI agent runtime (Thin Shell)
             ai_chat::ai_chat_stream,
+            ai_chat::ai_agent_stream,
+            ai_chat::ai_agent_resume,
+            ai_chat::ai_truncate_messages_from,
+            ai_chat::ai_list_schedules,
+            ai_chat::ai_save_schedule,
+            ai_chat::ai_delete_schedule,
             // OS Keychain Secret Storage (Thin Shell)
             commands::secret_store::get_secret_storage_status,
             commands::secret_store::save_ai_secret,
@@ -237,6 +291,7 @@ pub fn run() {
             // process inside the VM; without this they survive the window that
             // owned them and there is no longer any UI to close them from.
             if let tauri::RunEvent::ExitRequested { .. } = event {
+                supervisor::shutdown_all();
                 reap_terminal_sessions(app);
                 commands::share_tunnel::reap_all_tunnels();
                 commands::file_watch_bridge::reap_all_watch_bridges();
