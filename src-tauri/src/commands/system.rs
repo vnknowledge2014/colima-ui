@@ -377,7 +377,56 @@ fn parse_sysctl_u64(key: &str) -> Option<u64> {
         })
 }
 
-pub fn detect_host_specs() -> HostSpecs {
+struct StaticHostSpecs {
+    cpu_cores: u32,
+    memory_gib: u32,
+    disk_total_gib: u32,
+    arch: String,
+    model: String,
+}
+
+const DISK_FREE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+static STATIC_HOST_SPECS: std::sync::OnceLock<StaticHostSpecs> = std::sync::OnceLock::new();
+static DISK_FREE_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<Option<(std::time::Instant, u32)>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+fn detect_disk_free_and_total() -> (u32, u32) {
+    let output = Command::new("df")
+        .args(["-g", "/"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success());
+    if let Some(o) = output {
+        let stdout = String::from_utf8_lossy(&o.stdout);
+        // Parse second line: Filesystem 1G-blocks Used Available ...
+        if let Some(line) = stdout.lines().nth(1) {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            let total = cols.get(1).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            let free = cols.get(3).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            return (free, total);
+        }
+    }
+    (0, 0)
+}
+
+fn cached_host_specs_fast() -> Option<HostSpecs> {
+    let static_specs = STATIC_HOST_SPECS.get()?;
+    let disk_free_gib = (*DISK_FREE_CACHE.lock().unwrap_or_else(|e| e.into_inner()))
+        .filter(|(at, _)| at.elapsed() < DISK_FREE_TTL)
+        .map(|(_, free)| free)?;
+    Some(HostSpecs {
+        cpu_cores: static_specs.cpu_cores,
+        memory_gib: static_specs.memory_gib,
+        disk_free_gib,
+        disk_total_gib: static_specs.disk_total_gib,
+        arch: static_specs.arch.clone(),
+        model: static_specs.model.clone(),
+    })
+}
+
+fn detect_static_host_specs() -> StaticHostSpecs {
     let arch = std::env::consts::ARCH.to_string();
 
     // CPU cores
@@ -395,8 +444,7 @@ pub fn detect_host_specs() -> HostSpecs {
 
     // Total memory in GiB
     let memory_gib = if cfg!(target_os = "macos") {
-        parse_sysctl_u64("hw.memsize")
-            .map_or(8, |bytes| (bytes / 1073741824) as u32)
+        parse_sysctl_u64("hw.memsize").map_or(8, |bytes| (bytes / 1073741824) as u32)
     } else {
         // Linux: /proc/meminfo
         std::fs::read_to_string("/proc/meminfo")
@@ -415,28 +463,10 @@ pub fn detect_host_specs() -> HostSpecs {
             .unwrap_or(8)
     };
 
-    // Disk: free and total on root volume (GiB)
-    let (disk_free_gib, disk_total_gib) = {
-        let output = Command::new("df")
-            .args(["-g", "/"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success());
-        if let Some(o) = output {
-            let stdout = String::from_utf8_lossy(&o.stdout);
-            // Parse second line: Filesystem 1G-blocks Used Available ...
-            if let Some(line) = stdout.lines().nth(1) {
-                let cols: Vec<&str> = line.split_whitespace().collect();
-                let total = cols.get(1).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-                let free = cols.get(3).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-                (free, total)
-            } else {
-                (0, 0)
-            }
-        } else {
-            (0, 0)
-        }
-    };
+    // Probe root volume once to seed both immutable total and TTL-cached free space.
+    let (disk_free_gib, disk_total_gib) = detect_disk_free_and_total();
+    *DISK_FREE_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((std::time::Instant::now(), disk_free_gib));
 
     // Model name
     let model = if cfg!(target_os = "macos") {
@@ -468,34 +498,64 @@ pub fn detect_host_specs() -> HostSpecs {
             .unwrap_or_default()
     };
 
-    HostSpecs {
+    StaticHostSpecs {
         cpu_cores,
         memory_gib,
-        disk_free_gib,
         disk_total_gib,
         arch,
         model,
     }
 }
 
+fn detect_disk_free_cached() -> u32 {
+    if let Some((at, free)) = *DISK_FREE_CACHE.lock().unwrap_or_else(|e| e.into_inner()) {
+        if at.elapsed() < DISK_FREE_TTL {
+            return free;
+        }
+    }
+    let (free, _) = detect_disk_free_and_total();
+    *DISK_FREE_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((std::time::Instant::now(), free));
+    free
+}
+
+pub fn detect_host_specs() -> HostSpecs {
+    if let Some(specs) = cached_host_specs_fast() {
+        return specs;
+    }
+    let static_specs = STATIC_HOST_SPECS.get_or_init(detect_static_host_specs);
+    let disk_free_gib = detect_disk_free_cached();
+    HostSpecs {
+        cpu_cores: static_specs.cpu_cores,
+        memory_gib: static_specs.memory_gib,
+        disk_free_gib,
+        disk_total_gib: static_specs.disk_total_gib,
+        arch: static_specs.arch.clone(),
+        model: static_specs.model.clone(),
+    }
+}
+
 /// Get host machine hardware specifications
 #[tauri::command]
 pub async fn host_specs() -> Result<HostSpecs, crate::error::ColimaError> {
+    if let Some(specs) = cached_host_specs_fast() {
+        return Ok(specs);
+    }
     async move {
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        tokio::task::spawn_blocking(detect_host_specs),
-    )
-    .await;
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            tokio::task::spawn_blocking(detect_host_specs),
+        )
+        .await;
 
-    match result {
-        Ok(Ok(specs)) => Ok(specs),
-        Ok(Err(e)) => Err(format!("Task join error: {}", e)),
-        Err(_) => Err("Host specs detection timed out".to_string()),
+        match result {
+            Ok(Ok(specs)) => Ok(specs),
+            Ok(Err(e)) => Err(format!("Task join error: {}", e)),
+            Err(_) => Err("Host specs detection timed out".to_string()),
+        }
     }
-
-    }
-    .await.map_err(|e: String| crate::error::ColimaError::from(e))
+    .await
+    .map_err(|e: String| crate::error::ColimaError::from(e))
 }
 
 pub fn read_reference_from_dir(base_dir: &std::path::Path, rel_path: &str) -> Result<String, String> {
@@ -1249,6 +1309,25 @@ mod tests {
         assert_eq!(compare_semver("0.4.0-rc.1", "0.4.0"), Ordering::Less);
         assert_eq!(compare_semver("0.4.0", "0.4.0-beta.1"), Ordering::Greater);
         assert_eq!(compare_semver("0.4.0-rc.2", "0.4.0-rc.10"), Ordering::Less);
+    }
+
+    #[test]
+    fn detect_host_specs_serves_warm_cache_fast_and_consistently() {
+        let first = detect_host_specs();
+        let warm_start = std::time::Instant::now();
+        let second = detect_host_specs();
+        let elapsed = warm_start.elapsed();
+        assert_eq!(first.cpu_cores, second.cpu_cores);
+        assert_eq!(first.memory_gib, second.memory_gib);
+        assert_eq!(first.disk_total_gib, second.disk_total_gib);
+        assert_eq!(first.arch, second.arch);
+        assert_eq!(first.model, second.model);
+        assert!(cached_host_specs_fast().is_some());
+        assert!(
+            elapsed < std::time::Duration::from_millis(5),
+            "warm detect_host_specs took {:?}; expected sub-millisecond cached hit",
+            elapsed
+        );
     }
 }
 

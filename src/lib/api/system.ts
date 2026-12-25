@@ -130,7 +130,14 @@ export const sysMethods = {
       instanceProfile: profile,
     }),
   listAllPresetSnapshots: (profile: string) =>
-    gapOp<string>("query", "allPresetSnapshots", {
+    gapOp<Array<{
+      id: number;
+      preset_id: string;
+      instance_profile: string;
+      snapshot_time: number;
+      containers_json: string;
+      is_manual_override: boolean;
+    }>>("query", "allPresetSnapshots", {
       instanceProfile: profile,
     }),
 };

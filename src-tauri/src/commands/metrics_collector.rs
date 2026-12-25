@@ -33,9 +33,6 @@ use std::time::{Duration, Instant};
 /// subscribe with `?topics=metrics.sample` for sampling to start.
 pub const TOPIC: &str = "metrics.sample";
 
-/// How often the loop re-checks for watchers while idle.
-const IDLE_POLL: Duration = Duration::from_secs(1);
-
 const MIN_INTERVAL_MS: u64 = 1000;
 const MAX_INTERVAL_MS: u64 = 60_000;
 
@@ -501,16 +498,14 @@ async fn collect_once() {
 
 /// Start the loop. Call once, at startup.
 ///
-/// While nothing is watching this wakes once a second to check and does nothing
-/// else — no daemon calls, no allocation. A condition variable would avoid even
-/// that, but the signal would have to be raised inside the subscriber registry,
-/// and a once-a-second integer read is not worth reaching into another module's
-/// locking for.
+/// While nothing is watching this parks on [`crate::sse::wait_for_subscribers`]
+/// with zero idle wakeups, zero daemon calls, and zero allocations, resuming
+/// immediately when the first subscriber attaches.
 pub fn spawn_collector() {
     tauri::async_runtime::spawn(async move {
         loop {
             if crate::sse::subscriber_count(TOPIC) == 0 {
-                tokio::time::sleep(IDLE_POLL).await;
+                crate::sse::wait_for_subscribers(TOPIC).await;
                 continue;
             }
 

@@ -23,8 +23,9 @@
 //! dropped network.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, OnceLock};
-use tokio::sync::broadcast;
+use std::future::Future;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use tokio::sync::{broadcast, Notify};
 
 // ===== Broadcast Channel =====
 
@@ -40,6 +41,21 @@ static SSE_TX: OnceLock<broadcast::Sender<SseMessage>> = OnceLock::new();
 /// — see [`subscribe_topics`].
 static SUBSCRIBERS: LazyLock<Mutex<HashMap<String, usize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Per-topic wakeup signals triggered whenever a subscriber attaches via
+/// [`subscribe_topics`], letting idle producers sleep with zero polling.
+static SUBSCRIBER_NOTIFIES: LazyLock<Mutex<HashMap<String, Arc<Notify>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn topic_notify(topic: &str) -> Arc<Notify> {
+    let mut map = SUBSCRIBER_NOTIFIES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    Arc::clone(
+        map.entry(topic.to_string())
+            .or_insert_with(|| Arc::new(Notify::new())),
+    )
+}
 
 pub fn get_sse_tx() -> broadcast::Sender<SseMessage> {
     SSE_TX
@@ -100,10 +116,40 @@ pub fn subscribe_topics(topics: &[String]) -> (broadcast::Receiver<SseMessage>, 
         Err(_) => Vec::new(),
     };
 
+    let notifies: Vec<Arc<Notify>> = {
+        let map = SUBSCRIBER_NOTIFIES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        counted.iter().filter_map(|t| map.get(t).cloned()).collect()
+    };
+    for notify in notifies {
+        notify.notify_waiters();
+    }
+
     (
         get_sse_tx().subscribe(),
         SubscriptionGuard { topics: counted },
     )
+}
+
+/// Wait asynchronously until at least one client subscribes to `topic`.
+///
+/// Registers with the topic's [`Notify`] before re-checking [`subscriber_count`]
+/// so a concurrent [`subscribe_topics`] call can never lose a wakeup.
+pub fn wait_for_subscribers(topic: &str) -> impl Future<Output = ()> + Send {
+    let topic = topic.to_string();
+    let notify = topic_notify(&topic);
+    async move {
+        loop {
+            let notified = notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if subscriber_count(&topic) > 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
 }
 
 /// How many clients are currently watching `topic`.
@@ -119,8 +165,10 @@ pub fn subscriber_count(topic: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// Publish an event to all connected SSE browser clients
+/// Publish an event to all connected SSE browser clients and mirror it into the
+/// unified LMAX broadcast ring.
 pub fn publish_sse_event(event_type: &str, data: &serde_json::Value) {
+    let _ = crate::event_ring::publish(event_type, data.clone());
     let tx = get_sse_tx();
     let _ = tx.send(SseMessage {
         event: event_type.to_string(),
@@ -356,6 +404,30 @@ mod subscriber_tests {
             assert_eq!(subscriber_count(&t[0]), 1, "guard still held");
         }
         assert_eq!(subscriber_count(&t[0]), 0, "guard dropped with the stream");
+    }
+
+    #[tokio::test]
+    async fn wait_for_subscribers_wakes_immediately_on_attach() {
+        let t = "test.topic.wait_notify".to_string();
+        let wait_topic = t.clone();
+        let waiter = tokio::spawn(async move {
+            wait_for_subscribers(&wait_topic).await;
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(!waiter.is_finished(), "waiter must stay parked with zero subscribers");
+
+        let (_rx, guard) = subscribe_topics(std::slice::from_ref(&t));
+        tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+            .await
+            .expect("waiter must wake immediately when subscriber attaches")
+            .expect("waiter task should succeed");
+
+        // Already subscribed -> returns without waiting.
+        tokio::time::timeout(std::time::Duration::from_millis(100), wait_for_subscribers(&t))
+            .await
+            .expect("wait_for_subscribers must return immediately when count > 0");
+        drop(guard);
     }
 
     #[tokio::test]
