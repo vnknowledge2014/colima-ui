@@ -1,5 +1,6 @@
 import { colimaApi, dockerApi, composeApi, k8sApi, sysMethods, knowledgeBankApi, sandboxApi, aiApi } from "./api";
 import type { ChatMessage } from "./api";
+import { gapApi, type DecisionQuestionInput } from "./api/gap";
 import type { AiMessage } from "../store/ai.svelte";
 import { chatStream } from "./llmProviders";
 import { newId } from "./ids";
@@ -26,6 +27,66 @@ export interface AgentCallbacks {
   onTimerSchedule: (id: string, ms: number, prompt: string) => void;
   onCronSchedule: (id: string, expr: string, prompt: string) => void;
   onScheduleCancel: (id: string) => void;
+  onS1Offload?: (kind: "decide" | "risk_gate") => void;
+  onFastModelFallback?: () => void;
+}
+
+interface S1RiskAssessment {
+  escalated: boolean;
+  note?: string;
+}
+
+async function assessMutationRiskWithS1(
+  operation: string,
+  payloadSummary: string,
+): Promise<S1RiskAssessment> {
+  try {
+    const reqPromise = gapApi.decide(
+      { operation, payload: payloadSummary.slice(0, 600) },
+      [
+        {
+          key: "risk_severity",
+          kind: "SCORE",
+          instructions: "Rate the operational risk severity of executing this container/VM action.",
+          criteria: [
+            { key: "low", description: "Read-only or trivially reversible low-impact change" },
+            { key: "medium", description: "Restart or mode switch that briefly interrupts workloads" },
+            { key: "high", description: "Removes resources, alters network/ports, or resizes VM" },
+            { key: "critical", description: "Irreversible deletion, volume wipe, prune, or security bypass" },
+          ],
+        },
+        {
+          key: "safe_to_execute",
+          kind: "NOUL",
+          instructions: "Is this action safe to execute without elevated destructive warning?",
+          criteria: [
+            { key: "true", description: "Safe, reversible, non-destructive action" },
+            { key: "false", description: "Destructive, irreversible, high-risk, or could lose data" },
+          ],
+        },
+      ],
+    );
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), 700);
+    });
+    const batch = await Promise.race([reqPromise, timeoutPromise]);
+    if (!batch || batch.status !== "COMPLETED" || batch.outputTokens !== 0) {
+      return { escalated: false };
+    }
+    const sev = batch.answers.find((a) => a.key === "risk_severity")?.score ?? 1;
+    const safeAns = batch.answers.find((a) => a.key === "safe_to_execute");
+    const isRisky = safeAns?.yes === false || sev >= 3;
+    if (!isRisky) {
+      return { escalated: false };
+    }
+    const pct = Math.round((safeAns?.confidence ?? 0.5) * 100);
+    return {
+      escalated: true,
+      note: `System-1 Risk Gate (${batch.model}, ${pct}%, severity ${sev.toFixed(1)}/4): elevated operational risk — verify carefully before approving.`,
+    };
+  } catch {
+    return { escalated: false };
+  }
 }
 
 export const MAX_SEARCH_ROUNDS = 5;
@@ -178,14 +239,15 @@ export function buildCleanConversationWindow(
 
 export async function runAgent(
   userMessage: string,
-  config: { provider: string; model: string; apiKey: string; endpoint: string },
+  config: { provider: string; model: string; apiKey: string; endpoint: string; fallbackModel?: string },
   callbacks: AgentCallbacks,
   chatHistory: Array<ChatMessage | AiMessage | { role: string; content: string }>,
   appContext: string,
   customPresets: unknown,
   signal?: AbortSignal,
 ): Promise<void> {
-  const { provider, model, apiKey, endpoint } = config;
+  const { provider, model, apiKey, endpoint, fallbackModel } = config;
+  let activeModel = model;
 
   const aborted = () => signal?.aborted === true;
 
@@ -251,7 +313,7 @@ export async function runAgent(
       const streamId = newId();
       callbacks.onMessage({ id: streamId, role: "assistant", content: "" });
 
-      await chatStream(provider, model, apiKey, fullHistory, endpoint, (chunk) => {
+      const onChunk = (chunk: string) => {
         responseText += chunk;
         const { cleanText } = stripStreamingPartialTags(responseText);
         if (pendingSupersededStreamId && cleanText.trim().length > 0) {
@@ -259,7 +321,25 @@ export async function runAgent(
           pendingSupersededStreamId = null;
         }
         callbacks.onMessageUpdate(streamId, cleanText);
-      }, signal);
+      };
+
+      try {
+        await chatStream(provider, activeModel, apiKey, fullHistory, endpoint, onChunk, signal);
+      } catch (streamErr) {
+        if (
+          round === 0
+          && !aborted()
+          && responseText === ""
+          && fallbackModel
+          && activeModel !== fallbackModel
+        ) {
+          activeModel = fallbackModel;
+          callbacks.onFastModelFallback?.();
+          await chatStream(provider, activeModel, apiKey, fullHistory, endpoint, onChunk, signal);
+        } else {
+          throw streamErr;
+        }
+      }
 
       // Keep whatever streamed in before the stop, but do not run the tools the
       // half-finished response may have asked for.
@@ -272,7 +352,7 @@ export async function runAgent(
       const parsed = parseAiTools(responseText);
       const {
         cleanText, hasTools, queries, eventApprovals,
-        runs, runApprovals, learns, learnReasoning, prefs,
+        runs, runApprovals, decides, learns, learnReasoning, prefs,
         hasDiagnose, hasQueryState,
         navigates, readReferences, secThreatModels, secVulnScans,
         secTriages, secPatchGens, schedCrons, schedTimers, schedCancels,
@@ -384,7 +464,13 @@ export async function runAgent(
         } else {
           callbacks.onStatus(`⏳ Awaiting approval: ${evt}`);
           const approvalId = newId();
-          const safety: ToolStepSafety = category === "DANGEROUS" ? "DANGEROUS" : "NORMAL";
+          const s1Risk = await assessMutationRiskWithS1(evt, pld);
+          if (s1Risk.escalated) callbacks.onS1Offload?.("risk_gate");
+          const safety: ToolStepSafety = (category === "DANGEROUS" || s1Risk.escalated) ? "DANGEROUS" : "NORMAL";
+          const warningText = s1Risk.note
+            ?? (safety === "DANGEROUS"
+              ? "Destructive or irreversible state change — confirm before proceeding."
+              : undefined);
           let step = createToolStep({
             id: approvalId,
             kind: "event",
@@ -393,9 +479,7 @@ export async function runAgent(
             safety,
             status: "pending_approval",
             rawInput: pld || undefined,
-            warning: safety === "DANGEROUS"
-              ? "Destructive or irreversible state change — confirm before proceeding."
-              : undefined,
+            warning: warningText,
           });
           callbacks.onMessage({ id: approvalId, role: "system", content: serializeToolStep(step) });
           roundAwaitedApproval = true;
@@ -584,6 +668,8 @@ Built-in Presets: ${JSON.stringify(BUILT_IN_PRESETS)}
         const trimmedCmd = cmd.trim();
         callbacks.onStatus(`⏳ Awaiting approval: ${trimmedCmd}`);
         const approvalId = newId();
+        const s1Risk = await assessMutationRiskWithS1("run_approve", trimmedCmd);
+        if (s1Risk.escalated) callbacks.onS1Offload?.("risk_gate");
         let step = createToolStep({
           id: approvalId,
           kind: "command",
@@ -592,7 +678,7 @@ Built-in Presets: ${JSON.stringify(BUILT_IN_PRESETS)}
           safety: "DANGEROUS",
           status: "pending_approval",
           rawInput: trimmedCmd,
-          warning: "Review this shell command carefully before approving execution.",
+          warning: s1Risk.note ?? "Review this shell command carefully before approving execution.",
         });
         callbacks.onMessage({ id: approvalId, role: "system", content: serializeToolStep(step) });
         roundAwaitedApproval = true;
@@ -621,6 +707,77 @@ Built-in Presets: ${JSON.stringify(BUILT_IN_PRESETS)}
           toolContext += `\n\n### Command DENIED by user: \`${cmd}\`\n`;
           step = transitionToolStep(step, "denied");
           callbacks.onMessageUpdate(approvalId, serializeToolStep(step));
+        }
+      }
+
+      // 3b. [DECIDE: {...}] reverse offload from LLM -> System-1 (0 output tokens)
+      for (const [, rawDecide] of decides.slice(0, 3)) {
+        if (aborted()) break;
+        const stepId = newId();
+        callbacks.onStatus("⚡ System-1 deciding (0 tokens)...");
+        let step = createToolStep({
+          id: stepId,
+          kind: "query",
+          name: "system1-decide",
+          title: "System-1 Decision (0 tokens)",
+          safety: "SAFE",
+          status: "running",
+          rawInput: rawDecide.trim().slice(0, 400),
+        });
+        callbacks.onMessage({ id: stepId, role: "system", content: serializeToolStep(step) });
+        try {
+          const parsedDecide = JSON.parse(rawDecide.trim()) as {
+            state?: Record<string, unknown>;
+            questions?: Array<{
+              key: string;
+              kind?: string;
+              type?: string;
+              instructions: string;
+              criteria?: Array<{ key: string; description: string } | string> | Record<string, string>;
+            }>;
+          };
+          const rawQuestions = Array.isArray(parsedDecide.questions) ? parsedDecide.questions : [];
+          const normalizedQuestions: DecisionQuestionInput[] = rawQuestions.slice(0, 16).map((q, idx) => {
+            const kindRaw = String(q.kind || q.type || "CHOICE").toUpperCase();
+            const kind: DecisionQuestionInput["kind"] =
+              kindRaw === "SCORE" ? "SCORE" : kindRaw === "NOUL" ? "NOUL" : "CHOICE";
+            let criteria: Array<{ key: string; description: string }> = [];
+            if (Array.isArray(q.criteria)) {
+              criteria = q.criteria.slice(0, 16).map((c, cIdx) =>
+                typeof c === "string"
+                  ? { key: String(cIdx + 1), description: c }
+                  : { key: String(c.key), description: String(c.description) },
+              );
+            } else if (q.criteria && typeof q.criteria === "object") {
+              criteria = Object.entries(q.criteria).slice(0, 16).map(([k, v]) => ({
+                key: k,
+                description: String(v),
+              }));
+            }
+            return {
+              key: q.key || `q${idx}`,
+              kind,
+              instructions: String(q.instructions || ""),
+              criteria,
+            };
+          });
+          const batch = await gapApi.decide(parsedDecide.state ?? {}, normalizedQuestions);
+          callbacks.onS1Offload?.("decide");
+          const summary = JSON.stringify({
+            status: batch.status,
+            model: batch.model,
+            outputTokens: batch.outputTokens,
+            answers: batch.answers,
+          });
+          toolContext += `\n\n### System-1 Decision (${batch.model}, 0 output tokens)\n${capToolOutput(summary)}\n`;
+          step = transitionToolStep(step, "succeeded", {
+            output: capToolOutput(summary, 1200),
+          });
+          callbacks.onMessageUpdate(stepId, serializeToolStep(step));
+        } catch (e) {
+          toolContext += `\n(System-1 [DECIDE] failed: ${e})\n`;
+          step = transitionToolStep(step, "failed", { warning: String(e) });
+          callbacks.onMessageUpdate(stepId, serializeToolStep(step));
         }
       }
 

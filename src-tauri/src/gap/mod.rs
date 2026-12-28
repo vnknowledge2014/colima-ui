@@ -71,8 +71,9 @@ use self::branches::sandbox::SandboxConnector;
 use self::branches::security::SecurityConnector;
 use self::branches::system::SystemConnector;
 use self::decision::{
-    DEFAULT_GEMINI_DECISIONS_ENDPOINT, HotSwappableDecisionService, SUPPORTED_ROUTER_PROVIDERS,
-    build_decision_slot,
+    DEFAULT_GEMINI_DECISIONS_ENDPOINT, DEFAULT_OLLAMA_ENDPOINT, HotSwappableDecisionService,
+    OllamaDecisionModelInfo, SUPPORTED_ROUTER_PROVIDERS, build_decision_slot_with_discovered,
+    discover_ollama_decision_models_async,
 };
 use self::receipts::{GapReceiptStore, ReceiptSignInput};
 
@@ -175,7 +176,7 @@ pub struct GapRouterSettings {
 }
 
 fn default_router_provider() -> String {
-    "local".to_owned()
+    "auto".to_owned()
 }
 
 fn default_router_pqc_tls() -> String {
@@ -183,7 +184,7 @@ fn default_router_pqc_tls() -> String {
 }
 
 const fn default_router_timeout_ms() -> u64 {
-    400
+    1500
 }
 
 impl Default for GapRouterSettings {
@@ -217,6 +218,8 @@ pub struct GapRouterStatusSummary {
     pub using_native_s1: bool,
     pub degraded_warning: Option<String>,
     pub supported_providers: Vec<String>,
+    pub ollama_decision_models: Vec<OllamaDecisionModelInfo>,
+    pub offload_capabilities: Value,
 }
 
 /// Input payload for configuring and hot-mounting the `browser` CUA branch (`M19`).
@@ -455,11 +458,41 @@ pub struct ColimaGapGateway {
     policy_version_hex: String,
     cua_state: Arc<RwLock<CuaRuntimeState>>,
     router_config: Arc<RwLock<GapRouterSettings>>,
+    discovered_ollama_s1: Arc<RwLock<Vec<OllamaDecisionModelInfo>>>,
     decision_router: Arc<HotSwappableDecisionService>,
     ngc_uds_runtime: Arc<tokio::sync::Mutex<NgcUdsRuntime>>,
     ngc_uds_snapshot: Arc<RwLock<NgcUdsSnapshot>>,
     ngc_uds_cancel: Arc<std::sync::Mutex<Option<CancellationToken>>>,
     http_server_enabled: Arc<AtomicBool>,
+    self_ref: GatewayRef,
+    persist_settings: AtomicBool,
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct GatewayRef(Arc<OnceLock<Weak<ColimaGapGateway>>>);
+
+impl GatewayRef {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(OnceLock::new()))
+    }
+
+    pub(crate) fn bind(&self, gw: &Arc<ColimaGapGateway>) {
+        let _ = self.0.set(Arc::downgrade(gw));
+    }
+
+    pub(crate) fn try_resolve(&self) -> Option<Arc<ColimaGapGateway>> {
+        if let Some(arc) = self.0.get().and_then(Weak::upgrade) {
+            return Some(arc);
+        }
+        try_active_gateway()
+    }
+
+    pub(crate) async fn resolve_async(&self) -> Result<Arc<ColimaGapGateway>, String> {
+        if let Some(arc) = self.0.get().and_then(Weak::upgrade) {
+            return Ok(arc);
+        }
+        active_gateway().await
+    }
 }
 
 impl Drop for ColimaGapGateway {
@@ -823,7 +856,7 @@ max_entry_bytes = 262144
         ""
     };
 
-    let router_block = if router.provider == "local" {
+    let router_block = if matches!(router.provider.as_str(), "local" | "auto" | "ollama") {
         String::new()
     } else if router.provider == "laya_candle" {
         let mut s = format!(
@@ -1012,10 +1045,15 @@ impl ColimaGapGateway {
         let policy_version_hex = hex_encode(&blake3_hash(policies_src.as_bytes()));
         let base_url = a2a_base_url.map_or_else(default_a2a_base_url, str::to_owned);
 
+        let self_ref = GatewayRef::new();
         let builder = EmbeddedGatewayBuilder::from_config(cfg)
             .with_base_dir(base_dir)
             .with_sqlite_path(base_dir.join("state/gap.db"))
-            .with_branch("system", TrustTier::T0, SystemConnector::new())
+            .with_branch(
+                "system",
+                TrustTier::T0,
+                SystemConnector::with_gateway_ref(self_ref.clone()),
+            )
             .map_err(|e| format!("failed to attach `system` branch: {e}"))?
             .with_branch("colima", TrustTier::T0, ColimaConnector::new())
             .map_err(|e| format!("failed to attach `colima` branch: {e}"))?
@@ -1027,20 +1065,40 @@ impl ColimaGapGateway {
             .map_err(|e| format!("failed to attach `security` branch: {e}"))?
             .with_branch("net", TrustTier::T0, NetConnector::new())
             .map_err(|e| format!("failed to attach `net` branch: {e}"))?
-            .with_branch("kb", TrustTier::T0, KbConnector::new())
+            .with_branch(
+                "kb",
+                TrustTier::T0,
+                KbConnector::with_gateway_ref(self_ref.clone()),
+            )
             .map_err(|e| format!("failed to attach `kb` branch: {e}"))?
             .with_branch("sandbox", TrustTier::T0, SandboxConnector::new())
             .map_err(|e| format!("failed to attach `sandbox` branch: {e}"))?
-            .with_a2a_text_agent(Arc::new(ColimaAiA2aTextHandler::new()))
+            .with_a2a_text_agent(Arc::new(ColimaAiA2aTextHandler::with_gateway_ref(
+                self_ref.clone(),
+            )))
             .with_a2a_base_url(base_url)
             .with_peer_inbound(peer_inbound)
             .with_peer_inbound_require_mtls(false)
             .with_cedar_policy_with_schema(&cedar_schema, policies_src)
             .map_err(|e| format!("failed to compile Cedar policy set: {e}"))?;
 
-        let decision_router = Arc::new(HotSwappableDecisionService::from_settings(
+        let discovered_s1 = if !(cfg!(test) || crate::path_util::is_test_environment())
+            && matches!(validated_router.provider.as_str(), "auto" | "ollama")
+        {
+            let ep = validated_router
+                .endpoint
+                .as_deref()
+                .unwrap_or(DEFAULT_OLLAMA_ENDPOINT);
+            discover_ollama_decision_models_async(ep, Duration::from_millis(1200))
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let decision_router = Arc::new(HotSwappableDecisionService::from_settings_with_discovered(
             &validated_router,
             base_dir,
+            &discovered_s1,
         ));
         let builder = builder.with_decision_service(
             Arc::clone(&decision_router) as Arc<dyn DecisionEvaluationService>,
@@ -1064,6 +1122,7 @@ impl ColimaGapGateway {
             policy_version_hex,
             cua_state: Arc::new(RwLock::new(CuaRuntimeState::default())),
             router_config: Arc::new(RwLock::new(validated_router)),
+            discovered_ollama_s1: Arc::new(RwLock::new(discovered_s1)),
             decision_router,
             ngc_uds_runtime: Arc::new(tokio::sync::Mutex::new(NgcUdsRuntime::default())),
             ngc_uds_snapshot: Arc::new(RwLock::new(NgcUdsSnapshot {
@@ -1074,7 +1133,25 @@ impl ColimaGapGateway {
             })),
             ngc_uds_cancel: Arc::new(std::sync::Mutex::new(None)),
             http_server_enabled: Arc::new(AtomicBool::new(!crate::api_server::is_ipc_only_env())),
+            self_ref,
+            persist_settings: AtomicBool::new(false),
         })
+    }
+
+    pub fn bind_self(self: &Arc<Self>) {
+        self.self_ref.bind(self);
+    }
+
+    pub fn set_persist_settings(&self, persist: bool) {
+        self.persist_settings.store(persist, Ordering::Release);
+    }
+
+    pub fn persists_settings(&self) -> bool {
+        self.persist_settings.load(Ordering::Acquire)
+    }
+
+    pub fn base_dir(&self) -> &Path {
+        &self.base_dir
     }
 
     pub fn gateway(&self) -> &EmbeddedGateway {
@@ -1567,6 +1644,10 @@ impl ColimaGapGateway {
             .map_or_default(|g| g.clone());
         let (_slot_provider, active_backend, using_native_s1, degraded_warning) =
             self.decision_router.snapshot_meta();
+        let ollama_decision_models = self
+            .discovered_ollama_s1
+            .read()
+            .map_or_default(|g| g.clone());
         GapRouterStatusSummary {
             provider: cfg.provider,
             endpoint: cfg.endpoint,
@@ -1583,7 +1664,30 @@ impl ColimaGapGateway {
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
+            ollama_decision_models,
+            offload_capabilities: json!({
+                "s1ToLlmFastPath": true,
+                "preRoutedDiscovery": true,
+                "llmToS1RiskGate": true,
+                "llmToS1DecideTool": true,
+                "fastTierRouting": true,
+            }),
         }
+    }
+
+    pub fn router_timeout_ms(&self) -> u64 {
+        self.router_config
+            .read()
+            .map_or(1500, |g| g.timeout_ms.clamp(50, 30_000))
+    }
+
+    pub fn router_active_backend(&self) -> String {
+        self.decision_router.snapshot_meta().1
+    }
+
+    #[cfg(test)]
+    pub(crate) fn swap_decision_slot_for_test(&self, slot: self::decision::ActiveDecisionSlot) {
+        self.decision_router.swap(slot);
     }
 
     /// Configures and hot-mounts (or unmounts) the `browser` CUA branch at `TrustTier::T2` (`CUA-001`..`CUA-014`).
@@ -1604,12 +1708,14 @@ impl ColimaGapGateway {
             if let Ok(mut guard) = self.cua_state.write() {
                 guard.browser_spec = None;
             }
-            if let Ok(raw) = serde_json::to_string(&input) {
-                let _ = crate::commands::knowledge_bank::set_setting(
-                    "gap_cua_browser_config".to_owned(),
-                    raw,
-                )
-                .await;
+            if self.persists_settings() {
+                if let Ok(raw) = serde_json::to_string(&input) {
+                    let _ = crate::commands::knowledge_bank::set_setting(
+                        "gap_cua_browser_config".to_owned(),
+                        raw,
+                    )
+                    .await;
+                }
             }
             return Ok(self.cua_status());
         }
@@ -1661,12 +1767,14 @@ impl ColimaGapGateway {
             guard.browser_spec = Some(spec);
             guard.browser_kill_switch = Some(kill_switch);
         }
-        if let Ok(raw) = serde_json::to_string(&input) {
-            let _ = crate::commands::knowledge_bank::set_setting(
-                "gap_cua_browser_config".to_owned(),
-                raw,
-            )
-            .await;
+        if self.persists_settings() {
+            if let Ok(raw) = serde_json::to_string(&input) {
+                let _ = crate::commands::knowledge_bank::set_setting(
+                    "gap_cua_browser_config".to_owned(),
+                    raw,
+                )
+                .await;
+            }
         }
         Ok(self.cua_status())
     }
@@ -1689,12 +1797,14 @@ impl ColimaGapGateway {
             if let Ok(mut guard) = self.cua_state.write() {
                 guard.computer_spec = None;
             }
-            if let Ok(raw) = serde_json::to_string(&input) {
-                let _ = crate::commands::knowledge_bank::set_setting(
-                    "gap_cua_computer_config".to_owned(),
-                    raw,
-                )
-                .await;
+            if self.persists_settings() {
+                if let Ok(raw) = serde_json::to_string(&input) {
+                    let _ = crate::commands::knowledge_bank::set_setting(
+                        "gap_cua_computer_config".to_owned(),
+                        raw,
+                    )
+                    .await;
+                }
             }
             return Ok(self.cua_status());
         }
@@ -1782,12 +1892,14 @@ impl ColimaGapGateway {
             guard.computer_spec = Some(spec);
             guard.computer_kill_switch = Some(kill_switch);
         }
-        if let Ok(raw) = serde_json::to_string(&input) {
-            let _ = crate::commands::knowledge_bank::set_setting(
-                "gap_cua_computer_config".to_owned(),
-                raw,
-            )
-            .await;
+        if self.persists_settings() {
+            if let Ok(raw) = serde_json::to_string(&input) {
+                let _ = crate::commands::knowledge_bank::set_setting(
+                    "gap_cua_computer_config".to_owned(),
+                    raw,
+                )
+                .await;
+            }
         }
         Ok(self.cua_status())
     }
@@ -1860,14 +1972,33 @@ impl ColimaGapGateway {
         input: GapRouterSettings,
     ) -> Result<GapRouterStatusSummary, String> {
         let validated = validate_router_settings(&input)?;
-        let raw = serde_json::to_string(&validated)
-            .map_err(|e| format!("failed to serialize router config: {e}"))?;
-        crate::commands::knowledge_bank::set_setting("gap_router_config".to_owned(), raw)
-            .await
-            .map_err(|e| format!("failed to persist gap_router_config: {e}"))?;
+        if self.persists_settings() {
+            let raw = serde_json::to_string(&validated)
+                .map_err(|e| format!("failed to serialize router config: {e}"))?;
+            crate::commands::knowledge_bank::set_setting("gap_router_config".to_owned(), raw)
+                .await
+                .map_err(|e| format!("failed to persist gap_router_config: {e}"))?;
+        }
 
-        let next_slot = build_decision_slot(&validated, &self.base_dir);
+        let discovered_s1 = if !(cfg!(test) || crate::path_util::is_test_environment())
+            && matches!(validated.provider.as_str(), "auto" | "ollama")
+        {
+            let ep = validated
+                .endpoint
+                .as_deref()
+                .unwrap_or(DEFAULT_OLLAMA_ENDPOINT);
+            discover_ollama_decision_models_async(ep, Duration::from_millis(1200))
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let next_slot =
+            build_decision_slot_with_discovered(&validated, &self.base_dir, &discovered_s1);
         self.decision_router.swap(next_slot);
+        if let Ok(mut guard) = self.discovered_ollama_s1.write() {
+            *guard = discovered_s1;
+        }
         if let Ok(mut guard) = self.router_config.write() {
             *guard = validated;
         }
@@ -2508,6 +2639,8 @@ pub async fn global_gateway() -> Result<Arc<ColimaGapGateway>, String> {
                 )
                 .await?,
             );
+            gw.bind_self();
+            gw.set_persist_settings(true);
             gw.set_http_server_enabled(http_server_enabled);
             if !crate::path_util::is_test_environment() {
                 if let Some(raw_browser) =
@@ -2597,6 +2730,7 @@ pub async fn build_gateway_for_test_with_cache(
     peer_inbound: bool,
     response_cache_enabled: bool,
 ) -> Result<Arc<ColimaGapGateway>, String> {
+    crate::commands::knowledge_bank::init_knowledge_bank();
     let gw = Arc::new(
         ColimaGapGateway::build_with_options_and_cache(
             dir,
@@ -2607,6 +2741,6 @@ pub async fn build_gateway_for_test_with_cache(
         )
         .await?,
     );
-    set_active_gateway_for_test(&gw);
+    gw.bind_self();
     Ok(gw)
 }

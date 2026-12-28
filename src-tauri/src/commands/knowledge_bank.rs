@@ -7,6 +7,9 @@ use std::sync::Mutex;
 static DB: std::sync::OnceLock<Mutex<Connection>> = std::sync::OnceLock::new();
 
 fn db() -> &'static Mutex<Connection> {
+    if DB.get().is_none() {
+        init_knowledge_bank();
+    }
     DB.get()
         .expect("Knowledge bank not initialized. Call init_knowledge_bank() first.")
 }

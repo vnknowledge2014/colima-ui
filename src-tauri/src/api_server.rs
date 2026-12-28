@@ -102,12 +102,16 @@ pub async fn build_router_with_gateway(gw: Arc<ColimaGapGateway>) -> Router {
         .route("/api/health", get(api_health))
         .merge(jwks_route);
 
+    let agui_route = Router::new()
+        .route("/api/ai/agui", post(crate::routes::ai::api_ai_agui))
+        .with_state(Arc::clone(&gw));
+
     let protected_thin_routes = Router::new()
         .route(
             "/api/ai/chat/stream",
             post(crate::routes::ai::api_ai_chat_stream),
         )
-        .route("/api/ai/agui", post(crate::routes::ai::api_ai_agui))
+        .merge(agui_route)
         .route(
             "/api/ai/agui/resume",
             post(crate::routes::ai::api_ai_agui_resume),

@@ -21,11 +21,17 @@ use gap_server::{
 use crate::commands::agent_loop::{HeadlessChatRequest, run_headless_agent_detailed};
 
 #[derive(Debug, Default)]
-pub struct ColimaAiA2aTextHandler;
+pub struct ColimaAiA2aTextHandler {
+    gateway: crate::gap::GatewayRef,
+}
 
 impl ColimaAiA2aTextHandler {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    pub(crate) fn with_gateway_ref(gateway: crate::gap::GatewayRef) -> Self {
+        Self { gateway }
     }
 }
 
@@ -90,8 +96,11 @@ fn build_completed_task(
     }
 }
 
-async fn should_route_to_schema_resolve_via_s1(intent: &str) -> bool {
-    let Some(gw) = crate::gap::try_active_gateway() else {
+async fn should_route_to_schema_resolve_via_s1(
+    gw_ref: &crate::gap::GatewayRef,
+    intent: &str,
+) -> bool {
+    let Some(gw) = gw_ref.try_resolve() else {
         return false;
     };
     let state_json = serde_json::json!({ "intent": intent });
@@ -141,7 +150,7 @@ impl A2aTextAgentHandler for ColimaAiA2aTextHandler {
     ) -> BoxFuture<'a, GapResult<Option<A2aTask>>> {
         Box::pin(async move {
             if should_delegate_to_builtin_resolve(intent)
-                || should_route_to_schema_resolve_via_s1(intent).await
+                || should_route_to_schema_resolve_via_s1(&self.gateway, intent).await
             {
                 return Ok(None);
             }

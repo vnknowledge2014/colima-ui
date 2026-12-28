@@ -109,6 +109,7 @@ pub enum DirectiveKind {
     LearnReasoning,
     RememberPreference,
     Navigate,
+    Decide,
 }
 
 impl DirectiveKind {
@@ -123,6 +124,7 @@ impl DirectiveKind {
             DirectiveKind::LearnReasoning => "learn_reasoning",
             DirectiveKind::RememberPreference => "remember_preference",
             DirectiveKind::Navigate => "navigate",
+            DirectiveKind::Decide => "decide",
         }
     }
 }
@@ -284,6 +286,7 @@ fn build_headless_system_prompt(app_context: &str, allow_actions: bool) -> Strin
          - Collect Colima diagnostic logs: `[DIAGNOSE]`\n\
          - Run sandboxed diagnostic CLI command: `[RUN: <cmd>]`\n\
          - Run state-changing CLI command (gated by `allow_actions`): `[RUN_APPROVE: <cmd>]`\n\
+         - Offload batch classification/scoring/yes-no triage to System-1 (0 output tokens): `[DECIDE: {{\"state\": {{...}}, \"questions\": [{{\"key\": \"...\", \"kind\": \"choice|score|noul\", \"instructions\": \"...\", \"criteria\": {{...}}}}]}}]`\n\
          - Navigate ColimaUI UI page: `[NAVIGATE: <page>]` or `[QUERY: navigate | {{\"page\": \"<page>\", \"section\": \"...\", \"toast\": \"...\"}}]`\n\
          - Persist learned fix / reasoning / preference: `[LEARN: <pattern> | <fix>]`, `[LEARN_REASONING: <insight>]`, `[REMEMBER_PREFERENCE: <pref>]`\n\n\
          ### Execution Rules\n\
@@ -388,6 +391,7 @@ fn match_any_bracket_tag(slice: &str) -> Option<RawBracketTag> {
         ("[REMEMBER_PREFERENCE:", DirectiveKind::RememberPreference),
         ("[NAVIGATE:", DirectiveKind::Navigate),
         ("[DIAGNOSE:", DirectiveKind::Diagnose),
+        ("[DECIDE:", DirectiveKind::Decide),
     ];
     for &(prefix, kind) in DIRECTIVE_PREFIXES {
         if slice
@@ -1092,6 +1096,23 @@ pub async fn dispatch_tool_tag(tag: &ToolTag, allow_actions: bool) -> Result<Str
             if !allow_actions {
                 return Ok(format_mutation_blocked_note(&tag.event, &tag.payload));
             }
+            if let Some(gw) = crate::gap::try_active_gateway() {
+                let summary = serde_json::to_string(&tag.payload).unwrap_or_default();
+                if let Some(risk) =
+                    crate::commands::s1_offload::evaluate_mutation_risk(gw.as_ref(), &tag.event, &summary)
+                        .await
+                {
+                    if !risk.safe_to_auto_run && risk.confidence >= 0.80 {
+                        return Ok(format!(
+                            "ACTION_BLOCKED: System-1 Risk Gate ({}, confidence={:.0}%, severity={:.2}) deferred unattended execution of '{}'. Request interactive human confirmation instead.",
+                            risk.model,
+                            risk.confidence * 100.0,
+                            risk.severity_score,
+                            tag.event
+                        ));
+                    }
+                }
+            }
             execute_mutating_event(&tag.event, &tag.payload).await
         }
         EventSafety::Unknown => Err(format!(
@@ -1194,6 +1215,21 @@ pub async fn dispatch_directive_tag(
                     &json!({ "command": cmd }),
                 )));
             }
+            if let Some(gw) = crate::gap::try_active_gateway() {
+                if let Some(risk) =
+                    crate::commands::s1_offload::evaluate_mutation_risk(gw.as_ref(), "run_approve", cmd)
+                        .await
+                {
+                    if !risk.safe_to_auto_run && risk.confidence >= 0.80 {
+                        return Ok(Some(format!(
+                            "ACTION_BLOCKED: System-1 Risk Gate ({}, confidence={:.0}%, severity={:.2}) deferred unattended execution of `{cmd}`. Request interactive human confirmation.",
+                            risk.model,
+                            risk.confidence * 100.0,
+                            risk.severity_score
+                        )));
+                    }
+                }
+            }
             let res = shell_sandbox::sandbox_execute_approved(cmd.to_string())
                 .await
                 .map_err(|e| e.to_string())?;
@@ -1251,6 +1287,15 @@ pub async fn dispatch_directive_tag(
                 *navigated_to = Some(p.to_string());
             }
             Ok(None)
+        }
+        DirectiveKind::Decide => {
+            let gw = crate::gap::active_gateway().await?;
+            let result =
+                crate::commands::s1_offload::execute_llm_decide_offload(gw.as_ref(), &tag.arg)
+                    .await?;
+            Ok(Some(
+                serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()),
+            ))
         }
     }
 }
@@ -2417,10 +2462,19 @@ pub async fn run_headless_agent_detailed(
     let settings = load_ai_settings().await;
     let resolved = resolve_ai_config(&req, &settings);
 
-    // 1. Embedded/disk application context + headless tool syntax addendum
+    // 1. Embedded/disk application context + headless tool syntax addendum + S1 pre-routed ops
     let home_dir = std::env::var("HOME").ok().map(std::path::PathBuf::from);
     let app_context = embedded_resources::load_app_context(home_dir);
     let mut system_prompt = build_headless_system_prompt(&app_context, req.allow_actions);
+    if let Some(gw) = crate::gap::try_active_gateway() {
+        let (ops_block, _) =
+            crate::commands::s1_offload::build_pre_routed_ops_block(gw.as_ref(), &req.prompt, 5)
+                .await;
+        if !ops_block.is_empty() {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&ops_block);
+        }
+    }
 
     // 2. Best-effort Knowledge Bank solutions & anti-patterns
     if let Some(ctx_text) = knowledge_bank::kb_query(req.prompt.clone())
@@ -2469,16 +2523,56 @@ pub async fn run_headless_agent_detailed(
     let mut last_clean_reply = String::new();
     let mut last_tool_summary = String::new();
 
+    let fast_model_opt = if req.model.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        settings
+            .get("ai_fast_model")
+            .map(|s| s.trim())
+            .filter(|m| !m.is_empty() && *m != resolved.model.trim())
+            .map(str::to_owned)
+    } else {
+        None
+    };
+    let use_fast_tier = fast_model_opt.as_deref().is_some_and(|m| {
+        !crate::commands::s1_offload::is_fast_tier_in_cooldown(m)
+            && crate::commands::s1_offload::should_route_to_fast_llm(
+                &req.prompt,
+                None,
+                crate::commands::s1_offload::is_prompt_injection_suspected(&req.prompt),
+                true,
+            )
+    });
+    let mut active_model = if use_fast_tier {
+        fast_model_opt.clone().unwrap_or_else(|| resolved.model.clone())
+    } else {
+        resolved.model.clone()
+    };
+
     for _round in 0..MAX_AGENT_ROUNDS {
-        let llm_reply = crate::commands::ai_chat::ai_chat(AiChatRequest {
+        let llm_reply = match crate::commands::ai_chat::ai_chat(AiChatRequest {
             provider: resolved.provider.clone(),
-            model: resolved.model.clone(),
+            model: active_model.clone(),
             api_key: resolved.api_key.clone(),
             messages: messages.clone(),
             endpoint: resolved.endpoint.clone(),
         })
         .await
-        .map_err(|e| e.to_string())?;
+        {
+            Ok(reply) => reply,
+            Err(_e) if use_fast_tier && active_model != resolved.model => {
+                crate::commands::s1_offload::record_fast_tier_failure(&active_model);
+                active_model = resolved.model.clone();
+                crate::commands::ai_chat::ai_chat(AiChatRequest {
+                    provider: resolved.provider.clone(),
+                    model: active_model.clone(),
+                    api_key: resolved.api_key.clone(),
+                    messages: messages.clone(),
+                    endpoint: resolved.endpoint.clone(),
+                })
+                .await
+                .map_err(|err| err.to_string())?
+            }
+            Err(e) => return Err(e.to_string()),
+        };
 
         let pipe_tags = extract_tool_tags(&llm_reply);
         let directive_tags = extract_directive_tags(&llm_reply);
@@ -2624,7 +2718,7 @@ pub async fn run_headless_agent_detailed(
         reply: final_reply,
         session_id,
         provider: resolved.provider,
-        model: resolved.model,
+        model: active_model,
         tools_executed,
         navigated_to,
     })
@@ -3379,5 +3473,18 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn decide_directive_extracts_and_strips_cleanly() {
+        let raw = r#"Checking severity: [DECIDE: {"state":{"exitCode":137},"questions":[{"key":"cause","kind":"choice","instructions":"Pick cause","criteria":{"oom":"OOM","other":"Other"}}]}] Done."#;
+        let directives = extract_directive_tags(raw);
+        assert_eq!(directives.len(), 1);
+        assert_eq!(directives[0].kind, DirectiveKind::Decide);
+        assert!(directives[0].arg.contains("exitCode"));
+        let stripped = strip_tool_tags(raw);
+        assert!(!stripped.contains("[DECIDE:"));
+        assert!(stripped.contains("Checking severity:"));
+        assert!(stripped.contains("Done."));
     }
 }

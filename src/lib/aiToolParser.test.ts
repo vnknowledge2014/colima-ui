@@ -510,4 +510,17 @@ describe("stripStreamingPartialTags anti-flicker", () => {
     expect(cleanText).toBe("Tasks:\n- Task 1 completed");
     expect(pendingTagKind).toBe("query");
   });
+
+  it("parses and strips [DECIDE: ...] reverse-offload tags", () => {
+    const input = 'Triaging now [DECIDE: {"state":{"exitCode":137},"questions":[{"key":"cause","kind":"choice","instructions":"Root cause","criteria":{"oom":"OOM"}}]}] done.';
+    const parsed = parseAiTools(input);
+    expect(parsed.hasTools).toBe(true);
+    expect(parsed.decides).toHaveLength(1);
+    expect(parsed.cleanText).toBe("Triaging now  done.");
+    expect(parsed.cleanText).not.toContain("[DECIDE:");
+
+    const partial = stripStreamingPartialTags("Checking [DECIDE: {\"state\":");
+    expect(partial.pendingTagKind).toBe("decide");
+    expect(partial.cleanText).toBe("Checking");
+  });
 });

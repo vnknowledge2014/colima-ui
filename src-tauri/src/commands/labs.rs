@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,7 +19,7 @@ use crate::commands::{
     buildx, colima, containers, engine_resources, k8s_cluster, k8s_migration, kubernetes, sandbox,
     shell_sandbox, system,
 };
-use crate::gap::active_gateway;
+use crate::gap::{ColimaGapGateway, active_gateway};
 use crate::helpers::run_blocking;
 use crate::path_util::{
     app_data_dir, apply_path_to_cmd, ensure_private_dir, is_test_environment, resolve_binary,
@@ -271,7 +272,7 @@ struct StepProgressEntry {
 
 type ProgressMap = BTreeMap<String, BTreeMap<String, StepProgressEntry>>;
 
-fn default_labs_dir() -> PathBuf {
+pub(crate) fn default_labs_dir() -> PathBuf {
     if is_test_environment() {
         std::env::temp_dir().join(format!("cui-test-labs-{}", std::process::id()))
     } else {
@@ -370,7 +371,10 @@ pub fn lab_reset_in_dir(base_dir: &Path, lab_id: &str) -> Result<LabView, String
     Ok(build_lab_view(def, &progress))
 }
 
-async fn run_verifier(verifier_id: &str) -> (bool, String, String) {
+async fn run_verifier(
+    verifier_id: &str,
+    gateway_override: Option<Arc<ColimaGapGateway>>,
+) -> (bool, String, String) {
     match verifier_id {
         "check-binaries" => match system::check_system().await {
             Ok(info) => {
@@ -524,7 +528,10 @@ async fn run_verifier(verifier_id: &str) -> (bool, String, String) {
             }
             Err(e) => (false, format!("Safety classifier check failed: {e}"), e.to_string()),
         },
-        "check-gap-supergraph" => match active_gateway().await {
+        "check-gap-supergraph" => match match gateway_override {
+            Some(gw) => Ok(gw),
+            None => active_gateway().await,
+        } {
             Ok(gw) => {
                 let st = gw.status_summary();
                 let ok = st.branch_count == 8 && st.operation_count >= 300;
@@ -540,7 +547,10 @@ async fn run_verifier(verifier_id: &str) -> (bool, String, String) {
             }
             Err(e) => (false, format!("Active gateway unavailable: {e}"), e),
         },
-        "check-gap-pqc-keys" => match active_gateway().await {
+        "check-gap-pqc-keys" => match match gateway_override {
+            Some(gw) => Ok(gw),
+            None => active_gateway().await,
+        } {
             Ok(gw) => {
                 let keys = gw.receipts.export_pubkeys();
                 let ok = !keys.ed25519_key_id.is_empty() && !keys.mldsa65_key_id.is_empty();
@@ -556,7 +566,10 @@ async fn run_verifier(verifier_id: &str) -> (bool, String, String) {
             }
             Err(e) => (false, format!("Active gateway unavailable: {e}"), e),
         },
-        "check-gap-transports" => match active_gateway().await {
+        "check-gap-transports" => match match gateway_override {
+            Some(gw) => Ok(gw),
+            None => active_gateway().await,
+        } {
             Ok(gw) => {
                 let snapshot = serde_json::to_value(gw.transport_modes_status()).unwrap_or(Value::Null);
                 let summary = snapshot.to_string();
@@ -573,6 +586,15 @@ pub async fn lab_verify_step_in_dir(
     lab_id: &str,
     step_id: &str,
 ) -> Result<LabVerifyResult, String> {
+    lab_verify_step_in_dir_with_gateway(base_dir, lab_id, step_id, None).await
+}
+
+pub async fn lab_verify_step_in_dir_with_gateway(
+    base_dir: &Path,
+    lab_id: &str,
+    step_id: &str,
+    gateway_override: Option<Arc<ColimaGapGateway>>,
+) -> Result<LabVerifyResult, String> {
     let def = LABS_CATALOG
         .iter()
         .find(|l| l.id == lab_id.trim())
@@ -583,7 +605,8 @@ pub async fn lab_verify_step_in_dir(
         .find(|s| s.id == step_id.trim())
         .ok_or_else(|| format!("Unknown step '{step_id}' in lab '{}'.", def.id))?;
 
-    let (passed, message, observed_summary) = run_verifier(step.verifier_id).await;
+    let (passed, message, observed_summary) =
+        run_verifier(step.verifier_id, gateway_override).await;
     let verified_at = chrono::Utc::now().to_rfc3339();
 
     let mut progress = load_progress(base_dir);

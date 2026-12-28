@@ -101,11 +101,28 @@ pub(crate) const OPS: &[BranchOpSpec] = &[
 #[derive(Debug, Default)]
 pub struct KbConnector {
     cache: MutationCache,
+    gateway: crate::gap::GatewayRef,
 }
 
 impl KbConnector {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn with_gateway_ref(gateway: crate::gap::GatewayRef) -> Self {
+        Self {
+            cache: MutationCache::default(),
+            gateway,
+        }
+    }
+
+    fn labs_dir(&self) -> std::path::PathBuf {
+        if crate::path_util::is_test_environment() {
+            if let Some(gw) = self.gateway.try_resolve() {
+                return gw.base_dir().join("labs");
+            }
+        }
+        labs::default_labs_dir()
     }
 }
 
@@ -276,15 +293,19 @@ impl Connector for KbConnector {
                 )
                 .map_err(to_ngc_err)?
             }
-            "labsList" => serde_json::to_value(
-                run_blocking(|| Ok(labs::labs_list()))
-                    .await
-                    .map_err(to_ngc_err)?,
-            )
-            .map_err(to_ngc_err)?,
+            "labsList" => {
+                let dir = self.labs_dir();
+                serde_json::to_value(
+                    run_blocking(move || Ok(labs::labs_list_in_dir(&dir)))
+                        .await
+                        .map_err(to_ngc_err)?,
+                )
+                .map_err(to_ngc_err)?
+            }
             "labGet" => {
                 let id = arg_req_str(&raw, &["id", "labId", "lab_id"], "id")?;
-                let lab = run_blocking(move || labs::lab_get(&id))
+                let dir = self.labs_dir();
+                let lab = run_blocking(move || labs::lab_get_in_dir(&dir, &id))
                     .await
                     .map_err(to_ngc_err)?;
                 serde_json::to_value(lab).map_err(to_ngc_err)?
@@ -303,6 +324,8 @@ impl Connector for KbConnector {
         let raw = extract_raw_map(req.arguments.as_ref());
         let raw_owned = raw.clone();
         let op = normalize_branch_op("kb", &req.operation).to_owned();
+        let gw_ref = self.gateway.clone();
+        let labs_dir = self.labs_dir();
 
         self.cache
             .run_idempotent("kb", &req, &raw, move || async move {
@@ -517,14 +540,19 @@ impl Connector for KbConnector {
                     "labVerifyStep" => {
                         let lab_id = arg_req_str(&raw, &["labId", "lab_id", "id"], "labId")?;
                         let step_id = arg_req_str(&raw, &["stepId", "step_id"], "stepId")?;
-                        let res = labs::lab_verify_step(&lab_id, &step_id)
-                            .await
-                            .map_err(to_ngc_err)?;
+                        let res = labs::lab_verify_step_in_dir_with_gateway(
+                            &labs_dir,
+                            &lab_id,
+                            &step_id,
+                            gw_ref.try_resolve(),
+                        )
+                        .await
+                        .map_err(to_ngc_err)?;
                         serde_json::to_value(res).map_err(to_ngc_err)?
                     }
                     "labReset" => {
                         let lab_id = arg_req_str(&raw, &["labId", "lab_id", "id"], "labId")?;
-                        let res = run_blocking(move || labs::lab_reset(&lab_id))
+                        let res = run_blocking(move || labs::lab_reset_in_dir(&labs_dir, &lab_id))
                             .await
                             .map_err(to_ngc_err)?;
                         serde_json::to_value(res).map_err(to_ngc_err)?

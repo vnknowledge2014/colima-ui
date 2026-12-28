@@ -94,12 +94,29 @@ export interface AgUiRunRequest {
   mentions?: AgUiMention[];
   contextSnapshot?: string;
   history?: ChatMessage[];
+  deferLlmToClient?: boolean;
+}
+
+export interface AgUiEscalationPayload {
+  reason?: string;
+  s1Model?: string | null;
+  s1Choice?: string | null;
+  s1Confidence?: number | null;
+  s1Margin?: number | null;
+  tier?: "fast" | "strong";
+  recommendedModel?: string | null;
+  preRoutedOpsBlock?: string;
+  preRoutedOps?: string[];
+  injectionSuspected?: boolean;
 }
 
 export interface AgUiRunMeta {
   source: "slash" | "s1-fast" | "llm";
   latencyMs: number;
   outputTokens?: number;
+  s1Model?: string;
+  tier?: "s1" | "fast" | "strong";
+  offloadCount?: number;
 }
 
 export type AgUiDecision = "approve" | "deny" | "dry_run";
@@ -191,18 +208,10 @@ const SLASH_COMMAND_SET = new Set<string>([
   "/health",
 ]);
 
-const FAST_PATH_INTENT_PATTERNS: readonly RegExp[] = [
-  /^(?:list|show)\s+(?:all\s+)?(?:running\s+)?containers\??$/i,
-  /^(?:list|show)\s+(?:all\s+)?(?:colima\s+)?instances\??$/i,
-  /^(?:check|show|get)\s+(?:container\s+)?mode(?:\s+status)?\??$/i,
-  /^switch\s+(?:to\s+)?(?:minimum|normal|maximum|min|max)\s+mode$/i,
-  /^(?:check|show)\s+(?:runtime\s+|supervisor\s+)?(?:health|status)\??$/i,
-];
-
 /**
- * Returns true when `prompt` is a `/` slash command or a clear deterministic
- * operational intent eligible for the Rust AG-UI 0-token fast-path.
- * General prompts return false so callers can fall back seamlessly to `runAgent`.
+ * Returns true when `prompt` is a `/` slash command or a short single-turn prompt
+ * (<= 200 chars, no multiline paste) eligible for Rust AG-UI Stage 1/2 routing
+ * (with seamless `escalate_to_llm` handoff back to `runAgent` when needed).
  */
 export function isAgUiFastPathCandidate(prompt: string): boolean {
   const trimmed = (prompt || "").trim();
@@ -211,7 +220,9 @@ export function isAgUiFastPathCandidate(prompt: string): boolean {
     const cmd = trimmed.split(/\s+/, 1)[0].toLowerCase();
     return SLASH_COMMAND_SET.has(cmd);
   }
-  return FAST_PATH_INTENT_PATTERNS.some((re) => re.test(trimmed));
+  if (trimmed.length > 200 || trimmed.includes("\n")) return false;
+  if (trimmed.includes("[UNTRUSTED_DIAGNOSTIC_LOG]")) return false;
+  return true;
 }
 
 export function isSlashCommand(prompt: string): boolean {

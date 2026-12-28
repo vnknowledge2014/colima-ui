@@ -135,8 +135,8 @@ pub(crate) const OPS: &[BranchOpSpec] = &[
         .with_schema(r#"{"type":"object","properties":{"target":{"type":"string","enum":["browser","computer","all"]}},"required":["target"]}"#)
         .with_example("Trip all CUA kill switches", "mutation { gapTriggerCuaKillSwitch(input: { target: \"all\" }) { ok data } }"),
     BranchOpSpec::mutation("gapSetRouterConfig", SideEffectHint::SeNone, "SystemPayload!", "Validate and persist System-1 Router v2 settings using env var names only (INV-15).")
-        .with_schema(r#"{"type":"object","properties":{"provider":{"type":"string","enum":["local","laya_candle","laya_serve","jev","jev_lts","gemini_decision_1","gemini_decisions","receptron_laya","http_sidecar"]},"pqcTlsMode":{"type":"string","enum":["hybrid_preferred","hybrid_strict","classical_only"]},"endpoint":{"type":"string"},"model":{"type":"string"},"apiKeyEnv":{"type":"string"},"timeoutMs":{"type":"integer"}},"required":["provider"]}"#)
-        .with_example("Switch System-1 router to local", "mutation { gapSetRouterConfig(input: { provider: \"local\" }) { ok data } }"),
+        .with_schema(r#"{"type":"object","properties":{"provider":{"type":"string","enum":["auto","ollama","local","laya_candle","laya_serve","jev","jev_lts","gemini_decision_1","gemini_decisions","receptron_laya","http_sidecar"]},"pqcTlsMode":{"type":"string","enum":["hybrid_preferred","hybrid_strict","classical_only"]},"endpoint":{"type":"string"},"model":{"type":"string"},"apiKeyEnv":{"type":"string"},"timeoutMs":{"type":"integer"}},"required":["provider"]}"#)
+        .with_example("Switch System-1 router to auto", "mutation { gapSetRouterConfig(input: { provider: \"auto\" }) { ok data } }"),
     BranchOpSpec::mutation("gapUnregisterBranch", SideEffectHint::SeNone, "SystemPayload!", "Unregister an optional dynamic CUA branch (browser or computer).")
         .desktop_local()
         .with_schema(r#"{"type":"object","properties":{"branch":{"type":"string","enum":["browser","computer"]}},"required":["branch"]}"#),
@@ -154,11 +154,19 @@ pub(crate) const OPS: &[BranchOpSpec] = &[
 #[derive(Debug, Default)]
 pub struct SystemConnector {
     cache: MutationCache,
+    gateway: crate::gap::GatewayRef,
 }
 
 impl SystemConnector {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn with_gateway_ref(gateway: crate::gap::GatewayRef) -> Self {
+        Self {
+            cache: MutationCache::default(),
+            gateway,
+        }
     }
 }
 
@@ -382,26 +390,26 @@ impl Connector for SystemConnector {
                 "a2a_default_session_id": crate::commands::ai_chat::A2A_DEFAULT_CONVERSATION_ID,
             }),
             "gapStatus" => {
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 serde_json::to_value(gw.status_summary()).map_err(to_ngc_err)?
             }
             "gapReceipts" => {
                 let limit = arg_usize(&raw, &["limit"]).unwrap_or(20).clamp(1, 200);
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 serde_json::to_value(gw.receipts.list_receipts(limit).map_err(to_ngc_err)?)
                     .map_err(to_ngc_err)?
             }
             "gapApprovals" => {
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 serde_json::to_value(gw.list_approvals().await).map_err(to_ngc_err)?
             }
             "gapPubkey" => {
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 serde_json::to_value(gw.receipts.export_pubkeys()).map_err(to_ngc_err)?
             }
             "gapProvo" => {
                 let limit = arg_usize(&raw, &["limit"]).unwrap_or(20).clamp(1, 200);
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 gw.receipts.export_provo_jsonld(limit).map_err(to_ngc_err)?
             }
             "gapVerifyReceipt" => {
@@ -409,7 +417,7 @@ impl Connector for SystemConnector {
                 let require_pqc = arg_bool(&raw, &["requirePqc", "require_pqc"], false);
                 let expected = arg_opt_str(&raw, &["expectedPolicyVersion", "expected_policy_version"])
                     .map(str::to_owned);
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 serde_json::to_value(gw.receipts.verify_receipt_json(
                     &receipt_json,
                     require_pqc,
@@ -418,23 +426,23 @@ impl Connector for SystemConnector {
                 .map_err(to_ngc_err)?
             }
             "gapTransportStatus" => {
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 serde_json::to_value(gw.transport_modes_status()).map_err(to_ngc_err)?
             }
             "gapLanIdentity" => {
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 gw.lan_identity_summary().map_err(to_ngc_err)?
             }
             "gapLanPeers" => {
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 gw.lan_list_peers()
             }
             "gapCuaStatus" => {
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 serde_json::to_value(gw.cua_status()).map_err(to_ngc_err)?
             }
             "gapRouterConfig" => {
-                let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                let gw = self.gateway.resolve_async().await.map_err(to_ngc_err)?;
                 serde_json::to_value(gw.router_status()).map_err(to_ngc_err)?
             }
             "checkReleaseUpdate" => serde_json::to_value(
@@ -481,6 +489,7 @@ impl Connector for SystemConnector {
         let raw = extract_raw_map(req.arguments.as_ref());
         let raw_owned = raw.clone();
         let op = normalize_branch_op("system", &req.operation).to_owned();
+        let gw_ref = self.gateway.clone();
 
         self.cache
             .run_idempotent("system", &req, &raw, move || async move {
@@ -587,12 +596,12 @@ impl Connector for SystemConnector {
                         ui_bridge::emit_ui_navigate(&page, section, toast).map_err(to_ngc_err)?
                     }
                     "gapReloadBranch" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let generation = gw.hot_reload_k8s_branch().await.map_err(to_ngc_err)?;
                         json!({ "reloaded": "k8s", "snapshotGeneration": generation })
                     }
                     "gapSetTransportModes" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let local_ipc_enabled = arg_opt_bool(&raw, &["localIpcEnabled", "local_ipc_enabled", "localIpc"]);
                         let local_ipc_socket = arg_opt_str(&raw, &["localIpcSocket", "local_ipc_socket"]).map(str::to_owned);
                         let ngc_uds_enabled = arg_opt_bool(&raw, &["ngcUdsEnabled", "ngc_uds_enabled", "ngcUds"]);
@@ -611,18 +620,22 @@ impl Connector for SystemConnector {
                             Some(cidrs_raw)
                         };
                         if let Some(ipc_on) = local_ipc_enabled {
-                            let _ = knowledge_bank::set_setting(
-                                "gap_local_ipc".to_owned(),
-                                if ipc_on { "true" } else { "false" }.to_owned(),
-                            )
-                            .await;
+                            if gw.persists_settings() {
+                                let _ = knowledge_bank::set_setting(
+                                    "gap_local_ipc".to_owned(),
+                                    if ipc_on { "true" } else { "false" }.to_owned(),
+                                )
+                                .await;
+                            }
                         }
                         if let Some(uds_on) = ngc_uds_enabled {
-                            let _ = knowledge_bank::set_setting(
-                                "gap_ngc_uds".to_owned(),
-                                if uds_on { "true" } else { "false" }.to_owned(),
-                            )
-                            .await;
+                            if gw.persists_settings() {
+                                let _ = knowledge_bank::set_setting(
+                                    "gap_ngc_uds".to_owned(),
+                                    if uds_on { "true" } else { "false" }.to_owned(),
+                                )
+                                .await;
+                            }
                             let sock_override = ngc_uds_socket
                                 .as_deref()
                                 .map(str::trim)
@@ -635,12 +648,14 @@ impl Connector for SystemConnector {
                         }
                         let mut restart_required = false;
                         if let Some(http_on) = http_server_enabled {
-                            let _ = knowledge_bank::set_setting(
-                                "gap_http_server".to_owned(),
-                                if http_on { "true" } else { "false" }.to_owned(),
-                            )
-                            .await
-                            .map_err(to_ngc_err)?;
+                            if gw.persists_settings() {
+                                let _ = knowledge_bank::set_setting(
+                                    "gap_http_server".to_owned(),
+                                    if http_on { "true" } else { "false" }.to_owned(),
+                                )
+                                .await
+                                .map_err(to_ngc_err)?;
+                            }
                             gw.set_http_server_enabled(http_on);
                             restart_required = true;
                         }
@@ -672,7 +687,7 @@ impl Connector for SystemConnector {
                         Value::Object(out)
                     }
                     "gapAttachLocalPeer" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let input = crate::gap::AttachLocalPeerInput {
                             branch_id: arg_req_str(&raw, &["branchId", "branch_id", "id"], "branchId")?,
                             transport: arg_req_str(&raw, &["transport"], "transport")?,
@@ -686,7 +701,7 @@ impl Connector for SystemConnector {
                         gw.attach_local_peer(input).await.map_err(to_ngc_err)?
                     }
                     "gapDetachLocalPeer" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let branch_id =
                             arg_req_str(&raw, &["branchId", "branch_id", "id"], "branchId")?;
                         let gen = gw.detach_local_peer(&branch_id).await.map_err(to_ngc_err)?;
@@ -713,30 +728,30 @@ impl Connector for SystemConnector {
                         json!({ "responseCacheEnabled": enabled, "restartRequired": true })
                     }
                     "gapLanIssueQr" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let endpoint = arg_req_str(&raw, &["endpoint"], "endpoint")?;
                         let target_pk = arg_req_str(&raw, &["targetPublicKey", "target_public_key"], "targetPublicKey")?;
                         let ttl_ms = arg_u64(&raw, &["ttlMs", "ttl_ms"]).unwrap_or(300_000) as i64;
                         gw.lan_issue_qr(&endpoint, &target_pk, ttl_ms).map_err(to_ngc_err)?
                     }
                     "gapLanAcceptQr" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let qr_uri = arg_req_str(&raw, &["qrUri", "qr_uri"], "qrUri")?;
                         let pinned_ip = arg_opt_str(&raw, &["pinnedIp", "pinned_ip"]);
                         gw.lan_accept_qr(&qr_uri, pinned_ip).map_err(to_ngc_err)?
                     }
                     "gapLanPromotePeer" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let peer_id = arg_req_str(&raw, &["peerId", "peer_id"], "peerId")?;
                         gw.lan_promote_peer(&peer_id).map_err(to_ngc_err)?
                     }
                     "gapLanRevokePeer" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let peer_id = arg_req_str(&raw, &["peerId", "peer_id"], "peerId")?;
                         gw.lan_revoke_peer(&peer_id).map_err(to_ngc_err)?
                     }
                     "gapConfigureBrowserCua" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let input = crate::gap::ConfigureBrowserCuaInput {
                             enabled: arg_bool(&raw, &["enabled"], false),
                             cdp_endpoint: arg_opt_str(&raw, &["cdpEndpoint", "cdp_endpoint"]).map(str::to_owned),
@@ -752,7 +767,7 @@ impl Connector for SystemConnector {
                         serde_json::to_value(status).map_err(to_ngc_err)?
                     }
                     "gapConfigureComputerCua" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let input = crate::gap::ConfigureComputerCuaInput {
                             enabled: arg_bool(&raw, &["enabled"], false),
                             isolation: arg_opt_str(&raw, &["isolation"]).map(str::to_owned),
@@ -769,7 +784,7 @@ impl Connector for SystemConnector {
                         serde_json::to_value(status).map_err(to_ngc_err)?
                     }
                     "gapTriggerCuaKillSwitch" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let target = arg_opt_str(&raw, &["target"]).unwrap_or("all");
                         let unregister = arg_bool(&raw, &["unregister"], true);
                         let status = gw
@@ -779,7 +794,7 @@ impl Connector for SystemConnector {
                         serde_json::to_value(status).map_err(to_ngc_err)?
                     }
                     "gapSetRouterConfig" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let min_confidence = raw
                             .get("minConfidence")
                             .or_else(|| raw.get("min_confidence"))
@@ -802,7 +817,7 @@ impl Connector for SystemConnector {
                         json!({ "router": router, "restartRequired": false, "appliedLive": true })
                     }
                     "gapUnregisterBranch" => {
-                        let gw = crate::gap::active_gateway().await.map_err(to_ngc_err)?;
+                        let gw = gw_ref.resolve_async().await.map_err(to_ngc_err)?;
                         let branch_id = arg_req_str(&raw, &["branchId", "branch_id"], "branchId")?;
                         let generation = gw
                             .unregister_dynamic_branch(&branch_id)

@@ -4,10 +4,11 @@
 //! because token-by-token bidirectional LLM streaming stays outside GAP's deterministic pipeline.
 
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use serde::Deserialize;
@@ -117,10 +118,15 @@ fn map_http_error(err: String) -> (StatusCode, Json<Value>) {
 
 /// `POST /api/ai/agui` — Unified AG-UI v1.0 SSE stream emitting `AgUiEvent` JSON lines.
 pub async fn api_ai_agui(
+    State(gw): State<Arc<crate::gap::ColimaGapGateway>>,
     Json(req): Json<crate::commands::ai_agui::AgUiRunRequest>,
 ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<gap_agui::AgUiEvent>(64);
-    tokio::spawn(crate::commands::ai_agui::run_agui_stream(req, tx));
+    tokio::spawn(crate::commands::ai_agui::run_agui_stream_with_gateway(
+        req,
+        tx,
+        Some(gw),
+    ));
 
     let stream = async_stream::stream! {
         while let Some(ev) = rx.recv().await {

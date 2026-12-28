@@ -12,15 +12,11 @@
 //! human-readable `diffLines` + `dry_run` / `approve` / `deny` resume).
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use gap_agui::{AgUiEvent, AgUiInterrupt, RunOutcome};
-use gap_core::decision::{
-    DecideBatchRequest, DecisionCriterionInput, DecisionQuestionInput, DecisionQuestionKind,
-    DecisionStatus,
-};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -28,11 +24,14 @@ use uuid::Uuid;
 
 use crate::commands::agent_loop::{HeadlessChatRequest, resolve_ai_config};
 use crate::commands::ai_chat::{AiChatRequest, AiStreamEvent, ChatMessage, stream_chat_to_channel};
-use crate::gap::{GapExecuteRequest, GapExecuteResponse, active_gateway, try_active_gateway};
+use crate::commands::s1_offload::{
+    S1IntentVerdict, build_pre_routed_ops_block, classify_chat_intent, is_fast_tier_in_cooldown,
+    is_prompt_injection_suspected, record_fast_tier_failure, should_route_to_fast_llm,
+};
+use crate::gap::{
+    ColimaGapGateway, GapExecuteRequest, GapExecuteResponse, active_gateway, try_active_gateway,
+};
 
-const S1_TIMEOUT: Duration = Duration::from_millis(120);
-const S1_CONFIDENCE_THRESHOLD: f32 = 0.78;
-const S1_MAX_PROMPT_CHARS: usize = 200;
 const MAX_PENDING_INTERRUPTS: usize = 128;
 const MAX_MENTIONS_RESOLVED: usize = 4;
 const MAX_MENTION_CHARS: usize = 2000;
@@ -100,6 +99,10 @@ pub struct AgUiRunRequest {
     pub context_snapshot: Option<String>,
     #[serde(default)]
     pub history: Vec<ChatMessage>,
+    /// When true, client-hosted chat emits `CUSTOM("escalate_to_llm")` after Stage 2 misses so
+    /// the caller can run its full multi-round tool-calling loop with S1 pre-routed ops & tier.
+    #[serde(default)]
+    pub defer_llm_to_client: bool,
 }
 
 // INV-15: never print raw API keys in Debug logs or panic formatting.
@@ -324,15 +327,22 @@ fn s1_intent_to_fast_op(choice: &str) -> Option<FastOp> {
 #[async_trait]
 trait GapOpRunner: Send + Sync {
     async fn execute(&self, req: GapExecuteRequest) -> GapExecuteResponse;
-    async fn decide_intent(&self, prompt: &str) -> Option<(String, f32)>;
+    async fn classify_intent(&self, prompt: &str) -> Option<S1IntentVerdict>;
+    async fn pre_route_ops(&self, prompt: &str) -> (String, Vec<String>);
 }
 
-struct LiveGapRunner;
+struct LiveGapRunner {
+    gateway: Option<Arc<ColimaGapGateway>>,
+}
 
 #[async_trait]
 impl GapOpRunner for LiveGapRunner {
     async fn execute(&self, req: GapExecuteRequest) -> GapExecuteResponse {
-        match active_gateway().await {
+        let gw_res = match &self.gateway {
+            Some(gw) => Ok(Arc::clone(gw)),
+            None => active_gateway().await,
+        };
+        match gw_res {
             Ok(gw) => gw.execute_local(req).await,
             Err(message) => GapExecuteResponse {
                 data: None,
@@ -346,67 +356,23 @@ impl GapOpRunner for LiveGapRunner {
         }
     }
 
-    async fn decide_intent(&self, prompt: &str) -> Option<(String, f32)> {
-        let gw = try_active_gateway()?;
-        let state_jcs = serde_json::to_string(&json!({ "intent": prompt })).ok()?;
-        let req = DecideBatchRequest {
-            state_jcs,
-            questions: vec![DecisionQuestionInput {
-                key: "chat_intent".to_owned(),
-                kind: DecisionQuestionKind::Choice,
-                instructions: "Classify a short ColimaUI user chat prompt into a deterministic control-plane operation or general_llm.".to_owned(),
-                criteria: vec![
-                    DecisionCriterionInput {
-                        key: "list_containers".to_owned(),
-                        description: "List or show running or stopped Docker containers".to_owned(),
-                    },
-                    DecisionCriterionInput {
-                        key: "list_instances".to_owned(),
-                        description: "List or show Colima VM instances".to_owned(),
-                    },
-                    DecisionCriterionInput {
-                        key: "mode_status".to_owned(),
-                        description: "Check current container mode status (minimum, normal, maximum)".to_owned(),
-                    },
-                    DecisionCriterionInput {
-                        key: "mode_minimum".to_owned(),
-                        description: "Switch container mode to minimum or minimal".to_owned(),
-                    },
-                    DecisionCriterionInput {
-                        key: "mode_normal".to_owned(),
-                        description: "Switch container mode to normal or standard".to_owned(),
-                    },
-                    DecisionCriterionInput {
-                        key: "mode_maximum".to_owned(),
-                        description: "Switch container mode to maximum or max".to_owned(),
-                    },
-                    DecisionCriterionInput {
-                        key: "health_status".to_owned(),
-                        description: "Check ColimaUI, GAP gateway, or supervisor health status".to_owned(),
-                    },
-                    DecisionCriterionInput {
-                        key: "diagnose".to_owned(),
-                        description: "Diagnose Docker daemon connectivity or stopped containers".to_owned(),
-                    },
-                    DecisionCriterionInput {
-                        key: "general_llm".to_owned(),
-                        description: "General troubleshooting, explanation, coding, or multi-step reasoning needing an LLM".to_owned(),
-                    },
-                ],
-            }],
+    async fn classify_intent(&self, prompt: &str) -> Option<S1IntentVerdict> {
+        let gw = match &self.gateway {
+            Some(gw) => Arc::clone(gw),
+            None => try_active_gateway()?,
         };
+        classify_chat_intent(gw.as_ref(), prompt).await
+    }
 
-        let batch = tokio::time::timeout(S1_TIMEOUT, gw.decide_local(req))
-            .await
-            .ok()?
-            .ok()?;
-
-        if batch.status != DecisionStatus::Completed || batch.output_tokens != 0 {
-            return None;
-        }
-        let ans = batch.answers.first()?;
-        let choice = ans.choice.clone()?;
-        Some((choice, ans.confidence))
+    async fn pre_route_ops(&self, prompt: &str) -> (String, Vec<String>) {
+        let gw = match &self.gateway {
+            Some(gw) => Arc::clone(gw),
+            None => match try_active_gateway() {
+                Some(gw) => gw,
+                None => return (String::new(), Vec::new()),
+            },
+        };
+        build_pre_routed_ops_block(gw.as_ref(), prompt, 5).await
     }
 }
 
@@ -792,6 +758,7 @@ async fn execute_fast_op(
     runner: &dyn GapOpRunner,
     op: FastOp,
     source: &str,
+    s1_verdict: Option<&S1IntentVerdict>,
     mode: AgentMode,
     thread_id: &str,
     run_id: &str,
@@ -1054,6 +1021,9 @@ async fn execute_fast_op(
                             "latencyMs": latency_ms,
                             "outputTokens": 0,
                             "receiptId": receipt_id,
+                            "s1Model": s1_verdict.map(|v| v.model.as_str()),
+                            "s1Confidence": s1_verdict.map(|v| v.confidence),
+                            "s1Margin": s1_verdict.map(|v| v.top2_margin),
                         })),
                         Some(now_ms()),
                     ),
@@ -1195,6 +1165,9 @@ async fn execute_fast_op(
                 "latencyMs": latency_ms,
                 "outputTokens": 0,
                 "receiptId": receipt_id,
+                "s1Model": s1_verdict.map(|v| v.model.as_str()),
+                "s1Confidence": s1_verdict.map(|v| v.confidence),
+                "s1Margin": s1_verdict.map(|v| v.top2_margin),
             })),
             Some(now_ms()),
         ),
@@ -1284,7 +1257,12 @@ fn load_settings_readonly() -> HashMap<String, String> {
     map
 }
 
-fn build_llm_messages(req: &AgUiRunRequest, mode: AgentMode, mention_ctx: &str) -> Vec<ChatMessage> {
+fn build_llm_messages(
+    req: &AgUiRunRequest,
+    mode: AgentMode,
+    mention_ctx: &str,
+    pre_routed_ops_block: &str,
+) -> Vec<ChatMessage> {
     let mode_note = match mode {
         AgentMode::Ask => {
             "Mode: Ask (read-only). Do not claim to have mutated infrastructure; explain safe preview steps instead."
@@ -1296,6 +1274,9 @@ fn build_llm_messages(req: &AgUiRunRequest, mode: AgentMode, mention_ctx: &str) 
     let mut sys = format!(
         "You are ColimaUI Assistant running inside the unified AG-UI v1.0 runtime. {mode_note}"
     );
+    if !pre_routed_ops_block.trim().is_empty() {
+        sys.push_str(&format!("\n\n{pre_routed_ops_block}"));
+    }
     if let Some(ref snap) = req.context_snapshot {
         let trimmed = snap.trim();
         if !trimmed.is_empty() {
@@ -1360,6 +1341,7 @@ async fn run_agui_with_runner(
             runner,
             cmd.into_fast_op(),
             "slash",
+            None,
             mode,
             &thread_id,
             &run_id,
@@ -1372,48 +1354,115 @@ async fn run_agui_with_runner(
 
     // Stage 2 — System-1 `gap.decide` Intent Fast-Path (0 output tokens)
     let trimmed_prompt = req.prompt.trim();
-    let s1_candidate = if !trimmed_prompt.is_empty()
-        && trimmed_prompt.chars().count() <= S1_MAX_PROMPT_CHARS
-    {
-        runner.decide_intent(trimmed_prompt).await
+    let s1_verdict = if !trimmed_prompt.is_empty() {
+        runner.classify_intent(trimmed_prompt).await
     } else {
         None
     };
-    if let Some((choice, confidence)) = s1_candidate {
-        let matched_op = if confidence >= S1_CONFIDENCE_THRESHOLD {
-            s1_intent_to_fast_op(&choice)
-        } else {
-            None
-        };
-        if let Some(op) = matched_op {
-            execute_fast_op(
-                runner,
-                op,
-                "s1-fast",
-                mode,
-                &thread_id,
-                &run_id,
-                started_at,
-                &tx,
-            )
-            .await;
-            return;
+    if let Some(ref verdict) = s1_verdict {
+        if verdict.accepted {
+            if let Some(op) = s1_intent_to_fast_op(&verdict.choice) {
+                execute_fast_op(
+                    runner,
+                    op,
+                    "s1-fast",
+                    Some(verdict),
+                    mode,
+                    &thread_id,
+                    &run_id,
+                    started_at,
+                    &tx,
+                )
+                .await;
+                return;
+            }
         }
     }
 
-    // Stage 3 — LLM Agent Fallback with resolved `@mentions`
+    // Stage 2.5 — Escalation Handoff (pre-routed ops + model-tier routing)
+    let (pre_routed_ops_block, pre_routed_ops) = runner.pre_route_ops(trimmed_prompt).await;
+    let settings = load_settings_readonly();
+    let fast_model = settings
+        .get("ai_fast_model")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let injection_suspected = is_prompt_injection_suspected(trimmed_prompt)
+        || s1_verdict
+            .as_ref()
+            .is_some_and(|v| v.reject_reason == "injection_suspected");
+    let use_fast_tier = fast_model.as_deref().is_some_and(|m| {
+        !is_fast_tier_in_cooldown(m)
+            && should_route_to_fast_llm(
+                trimmed_prompt,
+                s1_verdict.as_ref(),
+                injection_suspected,
+                true,
+            )
+    });
+    let tier = if use_fast_tier { "fast" } else { "strong" };
+    let recommended_model = if use_fast_tier {
+        fast_model.clone()
+    } else {
+        None
+    };
+
+    if req.defer_llm_to_client {
+        let reason = s1_verdict
+            .as_ref()
+            .map_or("s1_unavailable", |v| v.reject_reason.as_str());
+        emit(
+            &tx,
+            AgUiEvent::custom(
+                "escalate_to_llm",
+                json!({
+                    "reason": reason,
+                    "s1Model": s1_verdict.as_ref().map(|v| v.model.as_str()),
+                    "s1Choice": s1_verdict.as_ref().map(|v| v.choice.as_str()),
+                    "s1Confidence": s1_verdict.as_ref().map(|v| v.confidence),
+                    "s1Margin": s1_verdict.as_ref().map(|v| v.top2_margin),
+                    "tier": tier,
+                    "recommendedModel": recommended_model,
+                    "preRoutedOpsBlock": pre_routed_ops_block,
+                    "preRoutedOps": pre_routed_ops,
+                    "injectionSuspected": injection_suspected,
+                }),
+                Some(now_ms()),
+            ),
+        )
+        .await;
+        let latency_ms = started_at.elapsed().as_millis() as u64;
+        emit(
+            &tx,
+            AgUiEvent::run_finished(
+                &thread_id,
+                &run_id,
+                RunOutcome::Success,
+                Some(json!({
+                    "source": "escalate",
+                    "tier": tier,
+                    "latencyMs": latency_ms,
+                    "outputTokens": 0,
+                })),
+                Some(now_ms()),
+            ),
+        )
+        .await;
+        return;
+    }
+
+    // Stage 3 — Headless LLM Agent Fallback with resolved `@mentions`, pre-routed ops & fast-tier
     emit(&tx, AgUiEvent::step_started("llm_stream", Some(now_ms()))).await;
     let mention_ctx = if req.mentions.is_empty() {
         String::new()
     } else {
         resolve_mentions_context(runner, &req.mentions).await
     };
-    let settings = load_settings_readonly();
     let resolved = resolve_ai_config(
         &HeadlessChatRequest {
             prompt: req.prompt.clone(),
             provider: req.provider.clone(),
-            model: req.model.clone(),
+            model: recommended_model.clone().or_else(|| req.model.clone()),
             allow_actions: mode == AgentMode::Act,
             session_id: Some(thread_id.clone()),
             mirror_ui: false,
@@ -1435,9 +1484,9 @@ async fn run_agui_with_runner(
 
     let chat_req = AiChatRequest {
         provider: resolved.provider,
-        model: resolved.model,
+        model: resolved.model.clone(),
         api_key,
-        messages: build_llm_messages(&req, mode, &mention_ctx),
+        messages: build_llm_messages(&req, mode, &mention_ctx, &pre_routed_ops_block),
         endpoint,
     };
 
@@ -1467,6 +1516,9 @@ async fn run_agui_with_runner(
             }
             AiStreamEvent::Error { message } => {
                 had_error = true;
+                if use_fast_tier {
+                    record_fast_tier_failure(&resolved.model);
+                }
                 if started_text {
                     emit(&tx, AgUiEvent::text_message_end(&msg_id, Some(now_ms()))).await;
                 }
@@ -1500,6 +1552,8 @@ async fn run_agui_with_runner(
             RunOutcome::Success,
             Some(json!({
                 "source": "llm",
+                "tier": tier,
+                "model": resolved.model,
                 "latencyMs": latency_ms,
             })),
             Some(now_ms()),
@@ -1508,10 +1562,19 @@ async fn run_agui_with_runner(
     .await;
 }
 
+/// Execute a unified AG-UI v1.0 run bound to an explicit gateway when available.
+pub async fn run_agui_stream_with_gateway(
+    req: AgUiRunRequest,
+    tx: mpsc::Sender<AgUiEvent>,
+    gateway: Option<Arc<ColimaGapGateway>>,
+) {
+    let runner = LiveGapRunner { gateway };
+    run_agui_with_runner(req, &runner, tx).await;
+}
+
 /// Execute a unified AG-UI v1.0 run and stream events into `tx`.
 pub async fn run_agui_stream(req: AgUiRunRequest, tx: mpsc::Sender<AgUiEvent>) {
-    let runner = LiveGapRunner;
-    run_agui_with_runner(req, &runner, tx).await;
+    run_agui_stream_with_gateway(req, tx, None).await;
 }
 
 async fn execute_interrupt_op(
@@ -1683,7 +1746,7 @@ pub async fn resume_interrupt(
     interrupt_id: &str,
     decision: &str,
 ) -> Result<Value, String> {
-    let runner = LiveGapRunner;
+    let runner = LiveGapRunner { gateway: None };
     resume_interrupt_with_runner(&runner, run_id, interrupt_id, decision).await
 }
 
@@ -1691,12 +1754,12 @@ pub async fn resume_interrupt(
 mod tests {
     use super::*;
     use gap_agui::EventType;
-    use std::sync::Arc;
 
     #[derive(Default)]
     struct MockGapRunner {
         queries: Mutex<Vec<(String, Map<String, Value>)>>,
-        s1_choice: Option<(String, f32)>,
+        s1_verdict: Option<S1IntentVerdict>,
+        pre_routed: Option<(String, Vec<String>)>,
     }
 
     #[async_trait]
@@ -1847,8 +1910,12 @@ mod tests {
             GapExecuteResponse::default()
         }
 
-        async fn decide_intent(&self, _prompt: &str) -> Option<(String, f32)> {
-            self.s1_choice.clone()
+        async fn classify_intent(&self, _prompt: &str) -> Option<S1IntentVerdict> {
+            self.s1_verdict.clone()
+        }
+
+        async fn pre_route_ops(&self, _prompt: &str) -> (String, Vec<String>) {
+            self.pre_routed.clone().unwrap_or_default()
         }
     }
 
@@ -1960,7 +2027,16 @@ mod tests {
     #[tokio::test]
     async fn act_mode_emits_interrupt_and_resume_supports_dry_run_and_deny() {
         let runner = Arc::new(MockGapRunner {
-            s1_choice: Some(("mode_minimum".to_string(), 0.92)),
+            s1_verdict: Some(S1IntentVerdict {
+                choice: "mode_minimum".to_string(),
+                confidence: 0.92,
+                top2_margin: 0.85,
+                model: "laya:322m-multilingual-bf16".to_string(),
+                router: "s1:ollama:laya:322m-multilingual-bf16".to_string(),
+                latency_ms: 12,
+                accepted: true,
+                reject_reason: "accepted".to_string(),
+            }),
             ..Default::default()
         });
         let run_id = format!("run-test-{}", Uuid::now_v7());
@@ -2046,5 +2122,49 @@ mod tests {
         );
         assert!(!debug_str.contains("sk-super-secret-value"));
         assert!(debug_str.contains("[REDACTED]"));
+    }
+
+    #[tokio::test]
+    async fn defer_llm_to_client_emits_escalate_to_llm_with_pre_routed_ops() {
+        let runner = Arc::new(MockGapRunner {
+            s1_verdict: Some(S1IntentVerdict {
+                choice: "general_llm".to_string(),
+                confidence: 0.91,
+                top2_margin: 0.82,
+                model: "laya:322m-multilingual-bf16".to_string(),
+                router: "s1:ollama".to_string(),
+                latency_ms: 15,
+                accepted: false,
+                reject_reason: "complex_prompt".to_string(),
+            }),
+            pre_routed: Some((
+                "[S1_PRE_ROUTED_OPS]\n1. `dockerDiagnose` — Diagnose".to_string(),
+                vec!["dockerDiagnose".to_string(), "containerLogs".to_string()],
+            )),
+            ..Default::default()
+        });
+        let events = collect_events(
+            AgUiRunRequest {
+                thread_id: "t-esc".into(),
+                prompt: "tại sao container postgres bị crash exit 137?".into(),
+                defer_llm_to_client: true,
+                ..Default::default()
+            },
+            runner,
+        )
+        .await;
+
+        let esc = events
+            .iter()
+            .find(|e| e.event_type == EventType::Custom && e.name.as_deref() == Some("escalate_to_llm"))
+            .expect("escalate_to_llm event");
+        let val = esc.value.as_ref().expect("value");
+        assert_eq!(val["reason"], "complex_prompt");
+        assert_eq!(val["tier"], "strong");
+        assert_eq!(val["s1Model"], "laya:322m-multilingual-bf16");
+        assert_eq!(val["preRoutedOps"][0], "dockerDiagnose");
+
+        let fin = events.last().unwrap();
+        assert_eq!(fin.result.as_ref().unwrap()["source"], "escalate");
     }
 }

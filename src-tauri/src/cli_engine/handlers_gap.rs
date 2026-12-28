@@ -1240,11 +1240,16 @@ pub async fn handle_gap_router_status(
     if use_json {
         print_json_ok(&val);
     } else {
+        let ollama_count = val
+            .get("ollamaDecisionModels")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
         println!(
-            "System-1 Router v2: provider={} active={} native_s1={} tls={}",
-            val.get("provider").and_then(Value::as_str).unwrap_or("local"),
+            "System-1 Router v2: provider={} active={} native_s1={} ollama_models={} tls={}",
+            val.get("provider").and_then(Value::as_str).unwrap_or("auto"),
             val.get("activeBackend").and_then(Value::as_str).unwrap_or("local"),
             val.get("usingNativeS1").and_then(Value::as_bool).unwrap_or(false),
+            ollama_count,
             val.get("pqcTlsMode").and_then(Value::as_str).unwrap_or("hybrid_preferred")
         );
         if let Some(warn) = val.get("degradedWarning").and_then(Value::as_str) {

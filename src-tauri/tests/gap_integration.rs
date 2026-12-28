@@ -1287,26 +1287,30 @@ async fn lan_qr_pairing_lifecycle_t2_promote_t1_and_revoke() {
     let dir_a = TestDir::new("lan-a");
     let dir_b = TestDir::new("lan-b");
 
-    let gw_a = ColimaGapGateway::build_with_options_and_cache(
-        &dir_a.0,
-        &[("agent", "agent-a")],
-        false,
-        false,
-        Some("http://127.0.0.1:11420"),
-    )
-    .await
-    .expect("build gw_a");
-    let gw_b = ColimaGapGateway::build_with_options_and_cache(
-        &dir_b.0,
-        &[("agent", "agent-b")],
-        false,
-        false,
-        Some("http://127.0.0.1:11421"),
-    )
-    .await
-    .expect("build gw_b");
-    let gw_b = Arc::new(gw_b);
-    colima_ui_lib::gap::set_active_gateway_for_test(&gw_b);
+    let gw_a = Arc::new(
+        ColimaGapGateway::build_with_options_and_cache(
+            &dir_a.0,
+            &[("agent", "agent-a")],
+            false,
+            false,
+            Some("http://127.0.0.1:11420"),
+        )
+        .await
+        .expect("build gw_a"),
+    );
+    gw_a.bind_self();
+    let gw_b = Arc::new(
+        ColimaGapGateway::build_with_options_and_cache(
+            &dir_b.0,
+            &[("agent", "agent-b")],
+            false,
+            false,
+            Some("http://127.0.0.1:11421"),
+        )
+        .await
+        .expect("build gw_b"),
+    );
+    gw_b.bind_self();
 
     let id_a = gw_a.lan_identity_summary().expect("id_a");
     let id_b = gw_b.lan_identity_summary().expect("id_b");
@@ -2372,12 +2376,12 @@ async fn system1_hot_swap_to_native_laya_candle_evaluates_zero_output_tokens() {
         assert!(!ans["probabilities"].as_array().unwrap().is_empty());
     }
 
-    // Restore back to local live without restart.
+    // Restore back to default ("auto", which falls back to local calibrated in tests) live without restart.
     let restore = gw
         .set_router_config(colima_ui_lib::gap::GapRouterSettings::default())
         .await
-        .expect("restore local");
-    assert_eq!(restore.provider, "local");
+        .expect("restore default auto");
+    assert_eq!(restore.provider, "auto");
     assert!(!restore.using_native_s1);
 }
 

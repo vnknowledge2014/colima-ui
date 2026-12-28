@@ -162,25 +162,53 @@
 
   const runSpeedBadge = $derived.by(() => {
     if (!lastRunMeta) return null;
+    const durationText = lastRunMeta.latencyMs >= 1000
+      ? `${(lastRunMeta.latencyMs / 1000).toFixed(1)}s`
+      : `${Math.round(lastRunMeta.latencyMs)}ms`;
     if (lastRunMeta.source === "slash" || lastRunMeta.source === "s1-fast") {
       const tokens = lastRunMeta.outputTokens ?? 0;
       return {
         fast: true,
         text: t("ai.fast_path_badge", {
-          default: "⚡ {tokens} tokens · {ms}ms",
+          default: "⚡ S1 · {tokens} tokens · {ms}ms",
           tokens,
           ms: Math.max(0, Math.round(lastRunMeta.latencyMs)),
         }),
         title: t("ai.fast_path_badge_title", {
-          default: "Executed deterministically via Rust AG-UI fast-path",
+          default: "Executed deterministically via System-1 / AG-UI fast-path ({model})",
+          model: lastRunMeta.s1Model || "ag-ui",
+        }),
+      };
+    }
+    if ((lastRunMeta.offloadCount ?? 0) > 0) {
+      return {
+        fast: true,
+        text: t("ai.llm_offload_badge", {
+          default: "LLM + S1 (×{count}) · {duration}",
+          count: lastRunMeta.offloadCount ?? 0,
+          duration: durationText,
+        }),
+        title: t("ai.llm_offload_badge_title", {
+          default: "LLM turn assisted by {count} System-1 offloads (0 output tokens each)",
+          count: lastRunMeta.offloadCount ?? 0,
+        }),
+      };
+    }
+    if (lastRunMeta.tier === "fast") {
+      return {
+        fast: true,
+        text: t("ai.fast_llm_badge", {
+          default: "⚡ Fast LLM · {duration}",
+          duration: durationText,
+        }),
+        title: t("ai.fast_llm_badge_title", {
+          default: "Routed by System-1 to the configured fast-tier LLM",
         }),
       };
     }
     return {
       fast: false,
-      text: lastRunMeta.latencyMs >= 1000
-        ? `${(lastRunMeta.latencyMs / 1000).toFixed(1)}s`
-        : `${Math.round(lastRunMeta.latencyMs)}ms`,
+      text: durationText,
       title: t("ai.llm_latency_title", { default: "Last LLM turn duration" }),
     };
   });
@@ -294,8 +322,7 @@
       {#each matchingSlashCommands as cmd, i (cmd.command)}
         <button
           type="button"
-          class="ai-autocomplete-item"
-          class:active={i === activePopoverIdx}
+          class={["ai-autocomplete-item", { active: i === activePopoverIdx }]}
           role="option"
           aria-selected={i === activePopoverIdx}
           onclick={() => selectSlashCommand(cmd)}
@@ -317,8 +344,7 @@
       {#each matchingMentions as item, i (`${item.mention.kind}:${item.mention.id}`)}
         <button
           type="button"
-          class="ai-autocomplete-item"
-          class:active={i === activePopoverIdx}
+          class={["ai-autocomplete-item", { active: i === activePopoverIdx }]}
           role="option"
           aria-selected={i === activePopoverIdx}
           onclick={() => selectMention(item)}
@@ -380,8 +406,7 @@
 
     {#if runSpeedBadge}
       <span
-        class="ai-speed-badge"
-        class:fast={runSpeedBadge.fast}
+        class={["ai-speed-badge", { fast: runSpeedBadge.fast }]}
         title={runSpeedBadge.title}
       >
         {runSpeedBadge.text}

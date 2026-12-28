@@ -150,6 +150,23 @@ export interface GapCuaStatusSummary {
   executionTierPriority: boolean;
 }
 
+/** Metadata for a `capabilities: ["decision"]` model installed on local Ollama (`/api/tags`). */
+export interface OllamaDecisionModelInfo {
+  name: string;
+  family?: string | null;
+  sizeBytes?: number | null;
+  capabilities?: string[];
+}
+
+/** Bidirectional `System-1 ⇄ LLM` offload capabilities summary. */
+export interface GapOffloadCapabilities {
+  s1ToLlmFastPath?: boolean;
+  preRoutedDiscovery?: boolean;
+  llmToS1RiskGate?: boolean;
+  llmToS1DecideTool?: boolean;
+  fastTierRouting?: boolean;
+}
+
 /** System-1 Router v2 (`[router]`, `M18`) configuration and active mode summary. */
 export interface GapRouterStatusSummary {
   provider: string;
@@ -164,6 +181,8 @@ export interface GapRouterStatusSummary {
   usingNativeS1?: boolean;
   degradedWarning?: string | null;
   supportedProviders?: string[];
+  ollamaDecisionModels?: OllamaDecisionModelInfo[];
+  offloadCapabilities?: GapOffloadCapabilities;
 }
 
 /** GitHub Releases API fallback payload returned by `system.checkReleaseUpdate`. */

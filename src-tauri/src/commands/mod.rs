@@ -62,6 +62,7 @@ pub mod models;
 pub mod networks;
 pub mod registries;
 pub mod runtime;
+pub mod s1_offload;
 pub mod sandbox;
 pub mod searxng;
 pub mod secret_store;

@@ -20,7 +20,8 @@ export type StreamingTagKind =
   | "security"
   | "schedule"
   | "navigate"
-  | "memory";
+  | "memory"
+  | "decide";
 
 export interface StreamingPartialTagResult {
   cleanText: string;
@@ -48,6 +49,7 @@ export interface ParsedTools {
   schedCrons: string[][];
   schedTimers: string[][];
   schedCancels: string[][];
+  decides: string[][];
   /** `[label, prompt?]` per chip. Deliberately excluded from `hasTools`. */
   suggests: string[][];
   /** Interactive choice card prompt, if present. Deliberately excluded from `hasTools`. */
@@ -64,7 +66,7 @@ interface ExtractedTag {
 }
 
 const KNOWN_TAG_OPEN_RE =
-  /^\[(?:QUERY_APP_STATE|QUERY|EVENT_APPROVE|RUN_APPROVE|RUN|DIAGNOSE|LEARN_REASONING|LEARN|REMEMBER_PREFERENCE|NAVIGATE|READ_REFERENCE|SECURITY_THREAT_MODEL|SECURITY_VULN_SCAN|SECURITY_TRIAGE|SECURITY_PATCH_GEN|SCHEDULE_CRON|SCHEDULE_TIMER|SCHEDULE_CANCEL|SUGGEST|ASK_CHOICE)(?::|\])/i;
+  /^\[(?:QUERY_APP_STATE|QUERY|EVENT_APPROVE|RUN_APPROVE|RUN|DECIDE|DIAGNOSE|LEARN_REASONING|LEARN|REMEMBER_PREFERENCE|NAVIGATE|READ_REFERENCE|SECURITY_THREAT_MODEL|SECURITY_VULN_SCAN|SECURITY_TRIAGE|SECURITY_PATCH_GEN|SCHEDULE_CRON|SCHEDULE_TIMER|SCHEDULE_CANCEL|SUGGEST|ASK_CHOICE)(?::|\])/i;
 
 function extractColonTags(
   text: string,
@@ -375,7 +377,7 @@ export function stripStreamingPartialTags(text: string): StreamingPartialTagResu
   // Matches [TAG_NAME: or [TAG_NAME that has not closed.
   // QUERY_APP_STATE precedes QUERY to avoid prefix shadowing.
   const partialTagMatch = workingText.match(
-    /\[(QUERY_APP_STATE|QUERY|EVENT_APPROVE|RUN_APPROVE|RUN|ASK_CHOICE|SUGGEST|DIAGNOSE|SECURITY_[A-Z_]+|SCHEDULE_[A-Z_]+|NAVIGATE|READ_REFERENCE|LEARN_REASONING|LEARN|REMEMBER_PREFERENCE)(?::|\]|\s|$|[^\n\]]*$)/i
+    /\[(QUERY_APP_STATE|QUERY|EVENT_APPROVE|RUN_APPROVE|RUN|DECIDE|ASK_CHOICE|SUGGEST|DIAGNOSE|SECURITY_[A-Z_]+|SCHEDULE_[A-Z_]+|NAVIGATE|READ_REFERENCE|LEARN_REASONING|LEARN|REMEMBER_PREFERENCE)(?::|\]|\s|$|[^\n\]]*$)/i
   );
 
   if (!partialTagMatch || partialTagMatch.index === undefined) {
@@ -396,6 +398,7 @@ export function stripStreamingPartialTags(text: string): StreamingPartialTagResu
   if (rawTagName === "QUERY") pendingTagKind = "query";
   else if (rawTagName === "EVENT_APPROVE") pendingTagKind = "event_approve";
   else if (rawTagName === "RUN" || rawTagName === "RUN_APPROVE") pendingTagKind = "run";
+  else if (rawTagName === "DECIDE") pendingTagKind = "decide";
   else if (rawTagName === "ASK_CHOICE") pendingTagKind = "choice";
   else if (rawTagName === "SUGGEST") pendingTagKind = "suggest";
   else if (rawTagName === "DIAGNOSE" || rawTagName === "QUERY_APP_STATE") pendingTagKind = "diagnose";
@@ -514,6 +517,9 @@ export function parseAiTools(responseText: string): ParsedTools {
 
   const runs = collect(extractColonTags(responseText, "RUN"));
   const runApprovals = collect(extractColonTags(responseText, "RUN_APPROVE"));
+  const decides = collect(
+    extractColonTags(responseText, "DECIDE", { caseInsensitive: true }),
+  );
 
   const diagnoseMatches = [...responseText.matchAll(/\[DIAGNOSE\]/g)];
   for (const m of diagnoseMatches) {
@@ -613,6 +619,7 @@ export function parseAiTools(responseText: string): ParsedTools {
     hasQueryState ||
     runs.length > 0 ||
     runApprovals.length > 0 ||
+    decides.length > 0 ||
     learns.length > 0 ||
     learnReasoning.length > 0 ||
     prefs.length > 0 ||
@@ -647,6 +654,7 @@ export function parseAiTools(responseText: string): ParsedTools {
     schedCrons,
     schedTimers,
     schedCancels,
+    decides,
     // Capped here rather than at the call site so every consumer gets the same
     // list and a chatty model cannot flood the panel.
     suggests: suggests.slice(0, MAX_SUGGESTIONS),

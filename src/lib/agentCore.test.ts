@@ -601,4 +601,119 @@ describe("agentCore intermediate draft bubble revocation (Milestone 3)", () => {
 
     vi.restoreAllMocks();
   });
+
+  it("handles [DECIDE: ...] reverse offload and notifies onS1Offload", async () => {
+    const { gapApi } = await import("./api/gap");
+    const decideSpy = vi.spyOn(gapApi, "decide").mockResolvedValueOnce({
+      status: "COMPLETED",
+      model: "laya:322m-multilingual-bf16",
+      router: "s1:ollama:laya:322m-multilingual-bf16",
+      inputTokens: 42,
+      outputTokens: 0,
+      answers: [
+        {
+          key: "cause",
+          kind: "CHOICE",
+          choice: "oom_killed",
+          confidence: 0.94,
+          probabilities: [{ key: "oom_killed", probability: 0.94 }],
+        },
+      ],
+    });
+
+    let callCount = 0;
+    const capturedHistories: unknown[] = [];
+    vi.spyOn(llmProviders, "chatStream").mockImplementation(
+      async (_p, _m, _k, history, _ep, onChunk) => {
+        callCount += 1;
+        capturedHistories.push(JSON.parse(JSON.stringify(history)));
+        if (callCount === 1) {
+          onChunk('[DECIDE: {"state":{"exitCode":137},"questions":[{"key":"cause","kind":"choice","instructions":"Pick cause","criteria":{"oom_killed":"OOM"}}]}]');
+        } else {
+          onChunk("Container was OOM killed.");
+        }
+      },
+    );
+
+    const offloads: string[] = [];
+    const messages = new Map<string, string>();
+    const callbacks: AgentCallbacks = {
+      onStatus: () => {},
+      onMessage: (m) => { messages.set(m.id, m.content); },
+      onMessageUpdate: (id, content) => { messages.set(id, content); },
+      onMessageDelete: (id) => { messages.delete(id); },
+      onApprovalRequired: async () => true,
+      onNavigate: () => {},
+      onTimerSchedule: () => {},
+      onCronSchedule: () => {},
+      onScheduleCancel: () => {},
+      onS1Offload: (kind) => { offloads.push(kind); },
+    };
+
+    await runAgent(
+      "Triage container crash",
+      { provider: "ollama-local", model: "qwen2.5", apiKey: "", endpoint: "http://127.0.0.1:11434" },
+      callbacks,
+      [],
+      "",
+      [],
+    );
+
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    expect(offloads).toEqual(["decide"]);
+    const round2History = capturedHistories[1] as Array<{ role: string; content: string }>;
+    expect(round2History[round2History.length - 1].content).toContain("oom_killed");
+    expect(round2History[round2History.length - 1].content).toContain("0 output tokens");
+
+    vi.restoreAllMocks();
+  });
+
+  it("falls back to fallbackModel once on Round-0 stream failure", async () => {
+    const modelsTried: string[] = [];
+    vi.spyOn(llmProviders, "chatStream").mockImplementation(
+      async (_p, model, _k, _h, _ep, onChunk) => {
+        modelsTried.push(model);
+        if (model === "fast-model") {
+          throw new Error("fast model unavailable");
+        }
+        onChunk("Recovered via primary model.");
+      },
+    );
+
+    let fellBack = false;
+    const messages: string[] = [];
+    const callbacks: AgentCallbacks = {
+      onStatus: () => {},
+      onMessage: (m) => { messages.push(m.content); },
+      onMessageUpdate: (_id, content) => { messages.push(content); },
+      onMessageDelete: () => {},
+      onApprovalRequired: async () => true,
+      onNavigate: () => {},
+      onTimerSchedule: () => {},
+      onCronSchedule: () => {},
+      onScheduleCancel: () => {},
+      onFastModelFallback: () => { fellBack = true; },
+    };
+
+    await runAgent(
+      "Hello",
+      {
+        provider: "ollama-local",
+        model: "fast-model",
+        fallbackModel: "strong-model",
+        apiKey: "",
+        endpoint: "http://127.0.0.1:11434",
+      },
+      callbacks,
+      [],
+      "",
+      [],
+    );
+
+    expect(modelsTried).toEqual(["fast-model", "strong-model"]);
+    expect(fellBack).toBe(true);
+    expect(messages.some((m) => m.includes("Recovered via primary model."))).toBe(true);
+
+    vi.restoreAllMocks();
+  });
 });

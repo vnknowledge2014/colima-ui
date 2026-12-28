@@ -45,7 +45,7 @@ describe("System1DecisionSection.svelte", () => {
     cleanup();
   });
 
-  it("renders all 9 System-1 providers and switches live to laya_candle", async () => {
+  it("renders all 11 System-1 providers and switches live to laya_candle", async () => {
     mockSetRouter.mockResolvedValueOnce({
       router: {
         provider: "laya_candle",
@@ -66,7 +66,7 @@ describe("System1DecisionSection.svelte", () => {
 
     render(System1DecisionSection);
     const select = await screen.findByLabelText(/Decision Provider/i);
-    expect(select.querySelectorAll("option").length).toBe(9);
+    expect(select.querySelectorAll("option").length).toBe(11);
 
     await fireEvent.change(select, { target: { value: "laya_candle" } });
     await fireEvent.click(screen.getByRole("button", { name: /Apply Live/i }));

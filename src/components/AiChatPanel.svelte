@@ -51,6 +51,7 @@
     parseLegacyApprovalToPayload,
     resumeAgUiInterrupt,
     streamAgUiRun,
+    type AgUiEscalationPayload,
     type AgUiEvent,
     type AgUiInterruptApprovalPayload,
     type AgUiMode,
@@ -722,9 +723,13 @@
       ? `${effectiveAppContext}\n\n${modeGuidance}`
       : modeGuidance;
 
+    let escalationInfo: AgUiEscalationPayload | null = null;
+    let s1OffloadCount = 0;
+
     const handleAgUiFastPath = async (): Promise<boolean> => {
       let receivedAnyEvent = false;
       let receivedRunError = false;
+      let escalatedToLlm = false;
       let activeRunId = "";
       let activeAssistantId = "";
       let activeAssistantText = "";
@@ -741,6 +746,13 @@
           }
           case "STEP_STARTED": {
             if (ev.stepName) statusText = ev.stepName;
+            break;
+          }
+          case "CUSTOM": {
+            if (ev.name === "escalate_to_llm" && ev.value && typeof ev.value === "object") {
+              escalatedToLlm = true;
+              escalationInfo = ev.value as AgUiEscalationPayload;
+            }
             break;
           }
           case "TOOL_CALL_START": {
@@ -808,11 +820,18 @@
             break;
           }
           case "RUN_FINISHED": {
+            if (escalatedToLlm) break;
             const elapsed = Date.now() - startedAt;
+            const resultObj = (ev.result && typeof ev.result === "object")
+              ? (ev.result as Record<string, unknown>)
+              : {};
+            const s1Model = typeof resultObj.s1Model === "string" ? resultObj.s1Model : undefined;
             setLastRunMeta({
               source: isSlashCommand(text) ? "slash" : "s1-fast",
               latencyMs: elapsed,
               outputTokens: 0,
+              s1Model,
+              tier: "s1",
             });
             if (ev.outcome?.type === "interrupt") {
               for (const intr of ev.outcome.interrupts) {
@@ -860,10 +879,12 @@
             mentions: [...aiState.pinnedMentions],
             contextSnapshot: effectiveAppContext || undefined,
             history: historyBeforeTurn.map((m) => ({ role: m.role, content: m.content })),
+            deferLlmToClient: true,
           },
           onEvent,
           abortController?.signal,
         );
+        if (escalatedToLlm) return false;
         return true;
       } catch {
         // Fall back to `runAgent` if the unified AG-UI backend is absent/unreachable.
@@ -937,6 +958,12 @@
             activeSchedules.delete(id);
           }
         },
+        onS1Offload: () => {
+          s1OffloadCount += 1;
+        },
+        onFastModelFallback: () => {
+          fellBackToPrimary = true;
+        },
       };
 
       const customPresets: unknown = (() => {
@@ -947,18 +974,42 @@
         }
       })();
 
+      const preRoutedBlock = escalationInfo?.preRoutedOpsBlock?.trim();
+      const enrichedContext = preRoutedBlock
+        ? `${llmAppContext}\n\n${preRoutedBlock}`
+        : llmAppContext;
+      const decideGuidance =
+        "You may offload batch classification, risk scoring, or yes/no triage to System-1 (0 output tokens) via `[DECIDE: {\"state\":{...},\"questions\":[{\"key\":\"...\",\"kind\":\"choice|score|noul\",\"instructions\":\"...\",\"criteria\":{...}}]}]`.";
+      const finalContext = `${enrichedContext}\n\n${decideGuidance}`;
+
+      const useFastModel =
+        escalationInfo?.tier === "fast"
+        && Boolean(escalationInfo.recommendedModel?.trim())
+        && escalationInfo.recommendedModel!.trim() !== config.model;
+      let fellBackToPrimary = false;
+      const chosenConfig = useFastModel
+        ? {
+            ...config,
+            model: escalationInfo!.recommendedModel!.trim(),
+            fallbackModel: config.model,
+          }
+        : config;
+
       await runAgent(
         text,
-        config,
+        chosenConfig,
         callbacks,
         historyBeforeTurn,
-        llmAppContext,
+        finalContext,
         customPresets,
         abortController?.signal,
       );
       setLastRunMeta({
         source: "llm",
         latencyMs: Date.now() - startedAt,
+        tier: (useFastModel && !fellBackToPrimary) ? "fast" : "strong",
+        s1Model: escalationInfo?.s1Model ?? undefined,
+        offloadCount: s1OffloadCount > 0 ? s1OffloadCount : undefined,
       });
     };
 
@@ -1087,8 +1138,7 @@
     <div class="ai-panel-backdrop" role="presentation" onclick={hidePanel}></div>
   {/if}
   <div
-    class="ai-panel"
-    class:overlay={layoutState.aiPanelOverlay}
+    class={["ai-panel", { overlay: layoutState.aiPanelOverlay }]}
     style="width: {effectivePanelWidth}px"
   >
     <div class="ai-panel-resizer" onmousedown={handleMouseDown} title="Drag to resize"></div>
@@ -1116,7 +1166,7 @@
           {t("ai.conversations", { default: "Conversations" })} · {aiState.conversations.length}
         </div>
         {#each aiState.conversations as conv (conv.id)}
-          <div class="ai-history-row" class:active={conv.id === aiState.activeConversationId}>
+          <div class={["ai-history-row", { active: conv.id === aiState.activeConversationId }]}>
             {#if renamingId === conv.id}
               <!-- svelte-ignore a11y_autofocus -->
               <input
@@ -1195,7 +1245,7 @@
             />
           </div>
         {:else}
-          {@const msg = block.msg}
+          {const msg = $derived(block.msg)}
           <div class="ai-msg {msg.role}" id="ai-msg-{msg.id}">
             {#if msg.role === "system"}
               <div class="ai-msg-system">
@@ -1235,7 +1285,7 @@
                 <AiMessageBody content={formatUserMessageForDisplay(msg.content)} onInsert={handleInsert} />
               </div>
             {:else}
-              {@const parsed = parseAiTools(msg.content)}
+              {const parsed = $derived(parseAiTools(msg.content))}
               <div class="ai-msg-header">
                 <span class="ai-msg-label">{t("ai.role_assistant", { default: "Colima AI" })}</span>
                 <div class="ai-msg-actions">
@@ -1313,7 +1363,7 @@
 
       <!-- Legacy Fallback Pending Approvals Rendered via AiApprovalCard -->
       {#each pendingApprovals.filter((a) => !aiState.messages.some((m) => m.id === a.id)) as approval (approval.id)}
-        {@const approvalPayload = parseLegacyApprovalToPayload(approval.id, approval.command)}
+        {const approvalPayload = $derived(parseLegacyApprovalToPayload(approval.id, approval.command))}
         <div class="ai-msg system">
           <AiApprovalCard
             id={approval.id}
@@ -1410,8 +1460,7 @@
 {/if}
 
 <button
-  class="ai-bubble-trigger"
-  class:ai-bubble-trigger-hidden={uiState.aiPanelOpen}
+  class={["ai-bubble-trigger", { "ai-bubble-trigger-hidden": uiState.aiPanelOpen }]}
   onclick={showPanel}
   aria-hidden={uiState.aiPanelOpen}
   tabindex={uiState.aiPanelOpen ? -1 : 0}

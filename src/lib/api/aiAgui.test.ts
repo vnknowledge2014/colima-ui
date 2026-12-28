@@ -45,18 +45,23 @@ describe("aiAgui client", () => {
     expect(SLASH_COMMANDS.every((c) => c.deterministic)).toBe(true);
   });
 
-  it("detects slash commands and deterministic intents as fast-path candidates", () => {
+  it("detects slash commands and short single-line prompts for System-1 routing", () => {
     expect(isAgUiFastPathCandidate("/ps")).toBe(true);
     expect(isAgUiFastPathCandidate("/mode status")).toBe(true);
     expect(isAgUiFastPathCandidate("/logs searxng")).toBe(true);
     expect(isAgUiFastPathCandidate("/health")).toBe(true);
     expect(isAgUiFastPathCandidate("list running containers")).toBe(true);
     expect(isAgUiFastPathCandidate("switch to minimum mode")).toBe(true);
+    // Vietnamese and natural phrasing now go through System-1 Stage 2 first
+    expect(isAgUiFastPathCandidate("liệt kê các container đang chạy")).toBe(true);
+    expect(isAgUiFastPathCandidate("Check Ollama status")).toBe(true);
+    expect(isAgUiFastPathCandidate("Why is my nginx container failing?")).toBe(true);
 
-    // General natural-language questions stay off fast-path so runAgent handles them
-    expect(isAgUiFastPathCandidate("Check Ollama status")).toBe(false);
-    expect(isAgUiFastPathCandidate("Why is my nginx container failing?")).toBe(false);
+    // Unknown slash commands, multiline pastes, >200 chars, and diagnostic logs bypass S1
     expect(isAgUiFastPathCandidate("/unknown-cmd")).toBe(false);
+    expect(isAgUiFastPathCandidate("line 1\nline 2")).toBe(false);
+    expect(isAgUiFastPathCandidate("a".repeat(201))).toBe(false);
+    expect(isAgUiFastPathCandidate("[UNTRUSTED_DIAGNOSTIC_LOG] boom")).toBe(false);
 
     expect(isSlashCommand("/ps")).toBe(true);
     expect(isSlashCommand("list running containers")).toBe(false);

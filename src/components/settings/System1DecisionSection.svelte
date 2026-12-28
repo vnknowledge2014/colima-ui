@@ -7,13 +7,16 @@
     type GapRouterStatusSummary,
   } from "../../lib/api/gap";
   import { globalToast } from "../../lib/globalToast";
+  import { getAppSetting, setAppSetting } from "../../lib/settingsStore.svelte";
   import { t } from "../../lib/i18n.svelte";
   import Icon from "../Icon.svelte";
   import GapExplorerModal from "../gap/GapExplorerModal.svelte";
   import SettingsSection from "./SettingsSection.svelte";
 
   const PROVIDER_OPTIONS = [
-    { value: "local", label: "local — Colima Calibrated (Instant, In-Process)" },
+    { value: "auto", label: "auto — Auto-detect local Ollama decision model (Recommended)" },
+    { value: "ollama", label: "ollama — Local Ollama /v1/systemone (laya, kev, d3, tev1)" },
+    { value: "local", label: "local — Colima Calibrated Fallback (In-Process)" },
     { value: "laya_candle", label: "laya_candle — Native gap-s1 LayaCandle F16 (In-Process)" },
     { value: "laya_serve", label: "laya_serve — Laya 0.6.0 / Vega-U (/v1/systemone)" },
     { value: "jev", label: "jev — TypeSafe AI Jev (/v1/systemone)" },
@@ -24,12 +27,27 @@
     { value: "http_sidecar", label: "http_sidecar — Generic /v1/systemone Sidecar" },
   ] as const;
 
-  type TestPresetId = "self_heal" | "why_stopped" | "severity_score";
+  type TestPresetId = "chat_intent_vi" | "self_heal" | "why_stopped" | "severity_score";
 
   const TEST_PRESETS: Record<
     TestPresetId,
     { label: string; state: Record<string, unknown>; question: DecisionQuestionInput }
   > = {
+    chat_intent_vi: {
+      label: "VI Chat Intent Routing (CHOICE)",
+      state: { intent: "liệt kê các container đang chạy" },
+      question: {
+        key: "chat_intent",
+        kind: "CHOICE",
+        instructions: "Classify a short ColimaUI user chat prompt into an operation or general_llm.",
+        criteria: [
+          { key: "list_containers", description: "List or show running or stopped Docker containers" },
+          { key: "list_instances", description: "List or show Colima VM instances" },
+          { key: "mode_minimum", description: "Switch container mode to minimum" },
+          { key: "general_llm", description: "General troubleshooting or multi-step reasoning needing LLM" },
+        ],
+      },
+    },
     self_heal: {
       label: "Self-Heal Safety Gate (NOUL)",
       state: { containerName: "redis-cache", action: "restart_container", healthy: false, oom: false },
@@ -82,34 +100,37 @@
   let errorMsg = $state<string | null>(null);
   let explorerOpen = $state(false);
 
-  let provider = $state("local");
+  let provider = $state("auto");
   let endpoint = $state("");
   let model = $state("");
   let apiKeyEnv = $state("");
   let pqcTlsMode = $state("hybrid_preferred");
-  let timeoutMs = $state(400);
+  let timeoutMs = $state(1500);
   let minConfidence = $state("");
   let maxLen = $state("");
+  let fastModel = $state(getAppSetting("ai_fast_model", ""));
 
-  let selectedPreset = $state<TestPresetId>("self_heal");
+  let selectedPreset = $state<TestPresetId>("chat_intent_vi");
   let testResult = $state<DecisionBatchView | null>(null);
   let testLatencyMs = $state<number | null>(null);
   let testError = $state<string | null>(null);
 
   const isLocalFallback = $derived(provider === "local");
+  const isAutoOrOllama = $derived(provider === "auto" || provider === "ollama");
   const isLayaCandle = $derived(provider === "laya_candle");
-  const isRemote = $derived(!isLocalFallback && !isLayaCandle);
+  const isRemote = $derived(!isLocalFallback && !isLayaCandle && !isAutoOrOllama);
   const isLayaServe = $derived(provider === "laya_serve");
   const isGemini = $derived(provider === "gemini_decision_1" || provider === "gemini_decisions");
+  const ollamaModels = $derived(router?.ollamaDecisionModels ?? []);
 
   function syncDraft(next: GapRouterStatusSummary) {
     router = next;
-    provider = next.provider || "local";
+    provider = next.provider || "auto";
     endpoint = next.endpoint ?? "";
     model = next.model ?? "";
     apiKeyEnv = next.apiKeyEnv ?? "";
     pqcTlsMode = next.pqcTlsMode || "hybrid_preferred";
-    timeoutMs = next.timeoutMs || 400;
+    timeoutMs = next.timeoutMs || 1500;
     minConfidence = next.minConfidence !== null && next.minConfidence !== undefined ? String(next.minConfidence) : "";
     maxLen = next.maxLen !== null && next.maxLen !== undefined ? String(next.maxLen) : "";
   }
@@ -135,14 +156,18 @@
       const parsedMaxLen = maxLen.trim() ? Number.parseInt(maxLen, 10) : null;
       const res = await gapApi.setRouterConfig({
         provider,
-        endpoint: isRemote ? (endpoint.trim() || null) : null,
+        endpoint: (isRemote || provider === "ollama") ? (endpoint.trim() || null) : null,
         model: !isLocalFallback ? (model.trim() || null) : null,
         apiKeyEnv: isRemote ? (apiKeyEnv.trim() || null) : null,
         pqcTlsMode,
-        timeoutMs: Number.isFinite(Number(timeoutMs)) ? Math.max(50, Math.min(30000, Number(timeoutMs))) : 400,
+        timeoutMs: Number.isFinite(Number(timeoutMs)) ? Math.max(50, Math.min(30000, Number(timeoutMs))) : 1500,
         minConfidence: isLayaServe && parsedConf !== null && Number.isFinite(parsedConf) ? parsedConf : null,
         maxLen: isLayaServe && parsedMaxLen !== null && Number.isFinite(parsedMaxLen) ? parsedMaxLen : null,
       });
+      const nextFastModel = fastModel.trim();
+      if (nextFastModel !== getAppSetting("ai_fast_model", "")) {
+        void setAppSetting("ai_fast_model", nextFastModel);
+      }
       syncDraft(res.router);
       globalToast(
         "success",
@@ -241,6 +266,44 @@
           {/each}
         </select>
       </label>
+
+      {#if isAutoOrOllama}
+        <label class="s1-field s1-field-wide">
+          <span class="s1-label">
+            {t("s1.ollama_models_label", { default: "Detected Local Ollama Decision Models" })}
+          </span>
+          {#if ollamaModels.length > 0}
+            <select class="input select s1-mono" bind:value={model}>
+              <option value="">
+                {t("s1.ollama_auto_best", {
+                  default: "Auto-pick best installed ({model})",
+                  model: ollamaModels[0].name,
+                })}
+              </option>
+              {#each ollamaModels as om (om.name)}
+                <option value={om.name}>{om.name}</option>
+              {/each}
+            </select>
+          {:else}
+            <span class="s1-hint">
+              {t("s1.ollama_none_detected", {
+                default: "No Ollama decision models detected (falling back to local calibrated)",
+              })}
+            </span>
+          {/if}
+        </label>
+        {#if provider === "ollama"}
+          <label class="s1-field s1-field-wide">
+            <span class="s1-label">{t("s1.endpoint_label", { default: "Endpoint URL" })}</span>
+            <input
+              class="input"
+              type="url"
+              bind:value={endpoint}
+              placeholder="http://127.0.0.1:11434"
+            />
+          </label>
+        {/if}
+      {/if}
 
       {#if isLayaCandle}
         <label class="s1-field s1-field-wide">
@@ -344,6 +407,43 @@
       </button>
     </div>
 
+    <div class="s1-offload-card">
+      <div class="s1-tester-title">
+        {t("s1.offload_title", { default: "Bidirectional System-1 ⇄ LLM Offload" })}
+      </div>
+      <p class="s1-hint">
+        {t("s1.offload_desc", {
+          default:
+            "System-1 handles 0-token routing, schema pre-ranking, risk gates, and [DECIDE] batch triage. LLM handles multi-step reasoning, prose, and tool orchestration.",
+        })}
+      </p>
+      <div class="s1-badges-bar">
+        <span class="badge s1-badge-live">{t("s1.cap_s1_fast_path", { default: "S1 → LLM Fast-Path" })}</span>
+        <span class="badge s1-badge-live">{t("s1.cap_pre_routed", { default: "Pre-Routed Schema" })}</span>
+        <span class="badge s1-badge-live">{t("s1.cap_risk_gate", { default: "LLM → S1 Risk Gate" })}</span>
+        <span class="badge s1-badge-live">{t("s1.cap_decide_tool", { default: "[DECIDE] Tool" })}</span>
+        <span class="badge s1-badge-zero">{t("s1.cap_fast_tier", { default: "Fast-Tier LLM" })}</span>
+      </div>
+      <label class="s1-field s1-field-wide">
+        <span class="s1-label">
+          {t("s1.fast_model_label", { default: "Optional Fast-Tier LLM Model (ai_fast_model)" })}
+        </span>
+        <input
+          class="input s1-mono"
+          type="text"
+          bind:value={fastModel}
+          placeholder={t("s1.fast_model_placeholder", {
+            default: "e.g. gemma4:e4b (leave empty to always use primary model)",
+          })}
+        />
+        <span class="s1-hint">
+          {t("s1.fast_model_hint", {
+            default: "Simple escalated turns route here first and fall back to your primary model on error.",
+          })}
+        </span>
+      </label>
+    </div>
+
     <div class="s1-tester">
       <div class="s1-tester-head">
         <span class="s1-tester-title">
@@ -378,7 +478,7 @@
       {/if}
 
       {#if testResult}
-        {@const ans = testResult.answers[0]}
+        {const ans = $derived(testResult.answers[0])}
         <div class="s1-result-card">
           <div class="s1-result-meta">
             <span class="badge s1-badge-live">{testResult.status}</span>
@@ -541,6 +641,14 @@
   .s1-actions {
     display: flex;
     flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .s1-offload-card {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
     gap: 8px;
   }
 

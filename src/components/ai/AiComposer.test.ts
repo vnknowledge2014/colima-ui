@@ -146,4 +146,16 @@ describe("AiComposer.svelte", () => {
     expect(option.textContent).toContain("2C/4G");
     expect(option.textContent).not.toContain("4294967296");
   });
+
+  it("renders fast-tier LLM and LLM+S1 offload telemetry pills", () => {
+    const { rerender } = render(AiComposer, {
+      lastRunMeta: { source: "llm", tier: "fast", latencyMs: 1200 },
+    });
+    expect(screen.getByText(/Fast LLM · 1\.2s/)).toBeInTheDocument();
+
+    rerender({
+      lastRunMeta: { source: "llm", tier: "strong", offloadCount: 2, latencyMs: 3100 },
+    });
+    expect(screen.getByText(/LLM \+ S1 \(×2\) · 3\.1s/)).toBeInTheDocument();
+  });
 });

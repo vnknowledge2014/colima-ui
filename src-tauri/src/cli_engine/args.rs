@@ -1728,7 +1728,7 @@ pub enum GapRouterCommand {
     /// Show active System-1 Router v2 configuration
     Status,
 
-    /// Persist and hot-swap System-1 Router v2 settings live (local, laya_candle, laya_serve, jev, jev_lts, gemini_decision_1, gemini_decisions, receptron_laya, http_sidecar; env var names only, INV-15)
+    /// Persist and hot-swap System-1 Router v2 settings live (auto, ollama, local, laya_candle, laya_serve, jev, jev_lts, gemini_decision_1, gemini_decisions, receptron_laya, http_sidecar; env var names only, INV-15)
     Set {
         #[arg(long)]
         provider: String,
@@ -1740,7 +1740,7 @@ pub enum GapRouterCommand {
         api_key_env: Option<String>,
         #[arg(long = "pqc-tls-mode", default_value = "hybrid_preferred")]
         pqc_tls_mode: String,
-        #[arg(long = "timeout-ms", default_value_t = 400)]
+        #[arg(long = "timeout-ms", default_value_t = 1500)]
         timeout_ms: u64,
         #[arg(long = "min-confidence")]
         min_confidence: Option<f64>,
