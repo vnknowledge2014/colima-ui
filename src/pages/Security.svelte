@@ -259,7 +259,7 @@
       </div>
     </div>
   {:else if scannerMissing}
-    {@const cap = capability("trivy")}
+    {const cap = $derived(capability("trivy"))}
     <div class="card scanner-missing">
       <div class="empty-state-title">
         {t("security.scanner_missing", { default: "Trivy is not installed" })}
@@ -280,7 +280,7 @@
   {/if}
 
   {#snippet noImages()}
-    {@const blocked = blockingCapability("colima", "docker")}
+    {const blocked = $derived(blockingCapability("colima", "docker"))}
     <div class="empty-state">
       {#if blocked}
         <div class="empty-state-title">{capabilityNotice(blocked).title}</div>
@@ -302,32 +302,28 @@
        one thing this bar exists to say. -->
   <nav class="tabs" aria-label={t("security.sections", { default: "Security sections" })}>
     <button
-      class="tab-btn"
-      class:active={tab === "overview"}
+      class={["tab-btn", { active: tab === "overview" }]}
       aria-current={tab === "overview" ? "page" : undefined}
       onclick={() => (tab = "overview")}
     >
       {t("security.tab_overview", { default: "Overview" })}
     </button>
     <button
-      class="tab-btn"
-      class:active={tab === "images"}
+      class={["tab-btn", { active: tab === "images" }]}
       aria-current={tab === "images" ? "page" : undefined}
       onclick={() => (tab = "images")}
     >
       {t("security.tab_images", { default: "Images" })}
     </button>
     <button
-      class="tab-btn"
-      class:active={tab === "runtime"}
+      class={["tab-btn", { active: tab === "runtime" }]}
       aria-current={tab === "runtime" ? "page" : undefined}
       onclick={() => (tab = "runtime")}
     >
       {t("security.tab_runtime", { default: "Runtime" })}
     </button>
     <button
-      class="tab-btn"
-      class:active={tab === "history"}
+      class={["tab-btn", { active: tab === "history" }]}
       aria-current={tab === "history" ? "page" : undefined}
       onclick={() => (tab = "history")}
     >
@@ -404,11 +400,10 @@
     <div class="layout">
       <aside class="list card">
         {#each images as img (img.Id + img.Tag)}
-          {@const ref = refName(img)}
-          {@const score = audits[ref]?.score.total}
+          {const ref = $derived(refName(img))}
+          {const score = $derived(audits[ref]?.score.total)}
           <button
-            class="row"
-            class:active={selected === ref}
+            class={["row", { active: selected === ref }]}
             aria-current={selected === ref ? "true" : undefined}
             onclick={() => (selected = ref)}
           >

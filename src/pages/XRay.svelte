@@ -183,12 +183,9 @@
       <div class="column">
         <h4>{t('xray.ingress', { default: 'Ingress' })} ({ingresses.length})</h4>
         {#each ingresses as item (item.metadata.name + item.metadata.namespace)}
-          {@const isActive = hoveredId === `ingress:${item.metadata.name}:${item.metadata.namespace}`}
-          {@const isHighlighted = isRelated("ingress", item, hoveredId)}
-          <div class="node-card" 
-               class:active={isActive}
-               class:highlight={isHighlighted && !isActive}
-               class:dimmed={hoveredId && !isActive && !isHighlighted}
+          {const isActive = $derived(hoveredId === `ingress:${item.metadata.name}:${item.metadata.namespace}`)}
+          {const isHighlighted = $derived(isRelated("ingress", item, hoveredId))}
+          <div class={["node-card", { active: isActive, highlight: isHighlighted && !isActive, dimmed: hoveredId && !isActive && !isHighlighted }]} 
                onmouseenter={() => hoveredId = `ingress:${item.metadata.name}:${item.metadata.namespace}`}
                onmouseleave={() => hoveredId = null}>
             <div class="title">{item.metadata.name}</div>
@@ -204,12 +201,9 @@
       <div class="column">
         <h4>{t('xray.services', { default: 'Services' })} ({services.length})</h4>
         {#each services as item (item.metadata.name + item.metadata.namespace)}
-          {@const isActive = hoveredId === `service:${item.metadata.name}:${item.metadata.namespace}`}
-          {@const isHighlighted = isRelated("service", item, hoveredId)}
-          <div class="node-card" 
-               class:active={isActive}
-               class:highlight={isHighlighted && !isActive}
-               class:dimmed={hoveredId && !isActive && !isHighlighted}
+          {const isActive = $derived(hoveredId === `service:${item.metadata.name}:${item.metadata.namespace}`)}
+          {const isHighlighted = $derived(isRelated("service", item, hoveredId))}
+          <div class={["node-card", { active: isActive, highlight: isHighlighted && !isActive, dimmed: hoveredId && !isActive && !isHighlighted }]} 
                onmouseenter={() => hoveredId = `service:${item.metadata.name}:${item.metadata.namespace}`}
                onmouseleave={() => hoveredId = null}>
             <div class="title">{item.metadata.name}</div>
@@ -225,12 +219,9 @@
       <div class="column">
         <h4>{t('xray.workloads', { default: 'Workloads' })} ({deployments.length})</h4>
         {#each deployments as item (item.metadata.name + item.metadata.namespace)}
-          {@const isActive = hoveredId === `deployment:${item.metadata.name}:${item.metadata.namespace}`}
-          {@const isHighlighted = isRelated("deployment", item, hoveredId)}
-          <div class="node-card" 
-               class:active={isActive}
-               class:highlight={isHighlighted && !isActive}
-               class:dimmed={hoveredId && !isActive && !isHighlighted}
+          {const isActive = $derived(hoveredId === `deployment:${item.metadata.name}:${item.metadata.namespace}`)}
+          {const isHighlighted = $derived(isRelated("deployment", item, hoveredId))}
+          <div class={["node-card", { active: isActive, highlight: isHighlighted && !isActive, dimmed: hoveredId && !isActive && !isHighlighted }]} 
                onmouseenter={() => hoveredId = `deployment:${item.metadata.name}:${item.metadata.namespace}`}
                onmouseleave={() => hoveredId = null}>
             <div class="title">{item.metadata.name}</div>
@@ -246,16 +237,13 @@
       <div class="column">
         <h4>{t('xray.pods', { default: 'Pods' })} ({pods.length})</h4>
         {#each pods as item (item.metadata.name + item.metadata.namespace)}
-          {@const isActive = hoveredId === `pod:${item.metadata.name}:${item.metadata.namespace}`}
-          {@const isHighlighted = isRelated("pod", item, hoveredId)}
-          <div class="node-card" 
-               class:active={isActive}
-               class:highlight={isHighlighted && !isActive}
-               class:dimmed={hoveredId && !isActive && !isHighlighted}
+          {const isActive = $derived(hoveredId === `pod:${item.metadata.name}:${item.metadata.namespace}`)}
+          {const isHighlighted = $derived(isRelated("pod", item, hoveredId))}
+          <div class={["node-card", { active: isActive, highlight: isHighlighted && !isActive, dimmed: hoveredId && !isActive && !isHighlighted }]} 
                onmouseenter={() => hoveredId = `pod:${item.metadata.name}:${item.metadata.namespace}`}
                onmouseleave={() => hoveredId = null}>
             <div class="title">{item.metadata.name}</div>
-            <div class="subtitle status" class:running={item.status?.phase === 'Running'}>
+            <div class={["subtitle status", { running: item.status?.phase === 'Running' }]}>
               {item.status?.phase}
             </div>
           </div>

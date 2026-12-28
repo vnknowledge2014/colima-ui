@@ -1075,7 +1075,7 @@
   {/if}
 
   {#if filtered.length > 0}
-    <div class="vtable vtable-adaptive-containers" use:columnResize style="--cols: 40px var(--col-1, minmax(150px, 1.5fr)) var(--col-2, minmax(120px, 1.1fr)) var(--col-3, minmax(135px, 175px)) var(--col-4, minmax(90px, 0.8fr)) minmax(168px, max-content);">
+    <div class="vtable vtable-adaptive-containers" {@attach columnResize} style="--cols: 40px var(--col-1, minmax(150px, 1.5fr)) var(--col-2, minmax(120px, 1.1fr)) var(--col-3, minmax(135px, 175px)) var(--col-4, minmax(90px, 0.8fr)) minmax(168px, max-content);">
       <div class="vtable-x" tabindex="0" role="region" aria-label={t('containers.title', { default: 'Containers' })}>
       <div class="vtable-table">
       <div class="vtable-header">
@@ -1092,14 +1092,14 @@
       <div class="vtable-scroll">
         {#each renderGroups as group (group.id)}
           {#if grouped && group.id !== FLAT_GROUP}
-            {@const collapsed = collapsedGroups.has(group.id)}
+            {const collapsed = $derived(collapsedGroups.has(group.id))}
             <div class="vtable-row vtable-expanded compose-group-header">
               <button
                 class="compose-group-toggle"
                 aria-expanded={!collapsed}
                 onclick={() => toggleGroup(group.id)}
               >
-                <span class="compose-group-caret" class:collapsed>▾</span>
+                <span class={["compose-group-caret", { collapsed }]}>▾</span>
                 <span class="compose-group-name">
                   {group.project || t('containers.standalone', { default: 'Standalone' })}
                 </span>
@@ -1126,10 +1126,10 @@
 
           {#if !(grouped && collapsedGroups.has(group.id))}
         {#each group.containers as c (c.Id)}
-          {@const isRunning = c.State === "running"}
-          {@const isPaused = c.Status.toLowerCase().includes("paused")}
-          {@const isLoading = actionLoading?.startsWith(c.Id)}
-          {@const modeBadges = getContainerModeBadges(c.Names)}
+          {const isRunning = $derived(c.State === "running")}
+          {const isPaused = $derived(c.Status.toLowerCase().includes("paused"))}
+          {const isLoading = $derived(actionLoading?.startsWith(c.Id))}
+          {const modeBadges = $derived(getContainerModeBadges(c.Names))}
           <div role="button" tabindex="0" class="vtable-row {selected.has(c.Id) ? 'selected' : ''}" style="opacity: {isLoading ? 0.6 : 1};" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => selectedContainerId = c.Id}>
             <div role="button" tabindex="0" class="vtable-cell" style="text-align: center;" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()}>
               <input type="checkbox" class="checkbox" checked={selected.has(c.Id)} onchange={() => toggleSelect(c.Id)} />
@@ -1194,7 +1194,7 @@
       </div>
     </div>
   {:else}
-    {@const blocked = blockingCapability("colima", "docker")}
+    {const blocked = $derived(blockingCapability("colima", "docker"))}
     <div class="empty-state">
       {#if blocked}
         <!-- The list is empty because a tool is missing or stopped, not because
@@ -1242,7 +1242,7 @@
 {/if}
 
 {#if selectedContainer}
-  {@const isRunning = selectedContainer.State === "running"}
+  {const isRunning = $derived(selectedContainer.State === "running")}
   <div role="button" tabindex="0" class="modal-overlay" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => selectedContainerId = null}>
     <div role="button" tabindex="0" class="modal" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={(e) => e.stopPropagation()} style="width: min(960px, 95vw); max-height: 85vh;">
       <div class="modal-header">

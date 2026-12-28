@@ -413,8 +413,7 @@
       <div class="sb-list">
         {#each sandboxes as sb (sb.id)}
           <div
-            class="sb-row"
-            class:selected={selectedSandbox?.id === sb.id}
+            class={["sb-row", { selected: selectedSandbox?.id === sb.id }]}
             data-testid={`sandbox-row-${sb.id}`}
           >
             <div class="sb-row-main">

@@ -123,8 +123,7 @@
       <span class="ai-timeline-meta">· {elapsedLabel}</span>
     {/if}
     <svg
-      class="ai-timeline-chevron"
-      class:open={openState}
+      class={["ai-timeline-chevron", { open: openState }]}
       width="12"
       height="12"
       viewBox="0 0 24 24"

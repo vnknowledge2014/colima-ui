@@ -285,8 +285,7 @@
         type="button"
         role="tab"
         aria-selected={activeView === "images"}
-        class="btn btn-ghost"
-        class:active-action={activeView === "images"}
+        class={["btn btn-ghost", { "active-action": activeView === "images" }]}
         onclick={() => (activeView = "images")}
       >
         {t('images.title', { default: 'Images' })}
@@ -295,8 +294,7 @@
         type="button"
         role="tab"
         aria-selected={activeView === "buildx"}
-        class="btn btn-ghost"
-        class:active-action={activeView === "buildx"}
+        class={["btn btn-ghost", { "active-action": activeView === "buildx" }]}
         onclick={() => (activeView = "buildx")}
       >
         {t('images.buildx.tab', { default: 'Buildx Builders' })}
@@ -365,7 +363,7 @@
   {/if}
 
   {#if filteredImages.length > 0}
-    <div class="vtable vtable-adaptive-images" use:columnResize style="--cols: 40px var(--col-1, minmax(180px, 1.85fr)) var(--col-2, minmax(162px, 1.15fr)) var(--col-3, 124px) var(--col-4, minmax(98px, 114px)) var(--col-5, 92px) minmax(168px, max-content);">
+    <div class="vtable vtable-adaptive-images" {@attach columnResize} style="--cols: 40px var(--col-1, minmax(180px, 1.85fr)) var(--col-2, minmax(162px, 1.15fr)) var(--col-3, 124px) var(--col-4, minmax(98px, 114px)) var(--col-5, 92px) minmax(168px, max-content);">
       <div class="vtable-x" tabindex="0" role="region" aria-label={t('images.title', { default: 'Images' })}>
       <div class="vtable-table">
       <div class="vtable-header">
@@ -395,7 +393,7 @@
               </div>
             </div>
             <div class="vtable-cell">
-              <span class="image-tag-pill" class:image-tag-latest={img.Tag === 'latest'} title={img.Tag}>{img.Tag}</span>
+              <span class={["image-tag-pill", { "image-tag-latest": img.Tag === 'latest' }]} title={img.Tag}>{img.Tag}</span>
             </div>
             <div class="vtable-cell vtable-col-secondary" style="font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-muted);" title={img.Id}>{truncateId(img.Id)}</div>
             <div class="vtable-cell vtable-col-secondary" style="color: var(--text-secondary); font-size: var(--text-sm);" title={img.CreatedAt}>{formatTimestamp(img.CreatedAt)}</div>
@@ -411,15 +409,13 @@
                   onclick={() => viewInTopology("image", `${img.Repository}:${img.Tag}`)}
                 >{@html Icons.Topology}</button>
                 <button
-                  class="btn btn-ghost btn-icon"
-                  class:active-action={inspecting === img.Id}
+                  class={["btn btn-ghost btn-icon", { "active-action": inspecting === img.Id }]}
                   data-tooltip={inspecting === img.Id ? t("common.hide_details", { default: "Hide details" }) : t("common.inspect", { default: "Inspect" })}
                   aria-label="{inspecting === img.Id ? t("common.hide_details", { default: "Hide details" }) : t("common.inspect", { default: "Inspect" })} {img.Repository}:{img.Tag}"
                   onclick={() => handleInspect(img.Id)}
                 >{@html Icons.Search}</button>
                 <button
-                  class="btn btn-ghost btn-icon vtable-actions-secondary"
-                  class:active-action={showTag === img.Id}
+                  class={["btn btn-ghost btn-icon vtable-actions-secondary", { "active-action": showTag === img.Id }]}
                   data-tooltip={t("images.tag_action", { default: "Tag image" })}
                   aria-label="{t("images.tag_action", { default: "Tag image" })} {img.Repository}:{img.Tag}"
                   onclick={() => { showTag = showTag === img.Id ? null : img.Id; tagTarget = ''; }}
@@ -487,7 +483,7 @@
       </div>
     </div>
   {:else}
-    {@const blocked = searchTerm ? undefined : blockingCapability("colima", "docker")}
+    {const blocked = $derived(searchTerm ? undefined : blockingCapability("colima", "docker"))}
     <div class="empty-state">
       {#if blocked}
         <div class="empty-state-title">{capabilityNotice(blocked).title}</div>

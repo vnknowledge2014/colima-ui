@@ -1401,8 +1401,7 @@
           type="button"
           role="tab"
           aria-selected={activeTab === "playground"}
-          class="gap-tab"
-          class:active={activeTab === "playground"}
+          class={["gap-tab", { active: activeTab === "playground" }]}
           onclick={() => (activeTab = "playground")}
         >
           <Icon name="Terminal" size={14} />
@@ -1413,8 +1412,7 @@
           type="button"
           role="tab"
           aria-selected={activeTab === "decide"}
-          class="gap-tab"
-          class:active={activeTab === "decide"}
+          class={["gap-tab", { active: activeTab === "decide" }]}
           onclick={() => (activeTab = "decide")}
         >
           <Icon name="Bolt" size={14} />
@@ -1425,8 +1423,7 @@
           type="button"
           role="tab"
           aria-selected={activeTab === "cua"}
-          class="gap-tab"
-          class:active={activeTab === "cua"}
+          class={["gap-tab", { active: activeTab === "cua" }]}
           onclick={openCuaTab}
         >
           <Icon name="Shield" size={14} />
@@ -1437,8 +1434,7 @@
           type="button"
           role="tab"
           aria-selected={activeTab === "approvals"}
-          class="gap-tab"
-          class:active={activeTab === "approvals"}
+          class={["gap-tab", { active: activeTab === "approvals" }]}
           onclick={() => (activeTab = "approvals")}
         >
           <Icon name="Warning" size={14} />
@@ -1452,8 +1448,7 @@
           type="button"
           role="tab"
           aria-selected={activeTab === "receipts"}
-          class="gap-tab"
-          class:active={activeTab === "receipts"}
+          class={["gap-tab", { active: activeTab === "receipts" }]}
           onclick={() => (activeTab = "receipts")}
         >
           <Icon name="Shield" size={14} />
@@ -1466,8 +1461,7 @@
           type="button"
           role="tab"
           aria-selected={activeTab === "mesh"}
-          class="gap-tab"
-          class:active={activeTab === "mesh"}
+          class={["gap-tab", { active: activeTab === "mesh" }]}
           onclick={openMeshTab}
         >
           <Icon name="Network" size={14} />
@@ -1480,8 +1474,7 @@
           type="button"
           role="tab"
           aria-selected={activeTab === "clients"}
-          class="gap-tab"
-          class:active={activeTab === "clients"}
+          class={["gap-tab", { active: activeTab === "clients" }]}
           onclick={() => (activeTab = "clients")}
         >
           <Icon name="Robot" size={14} />
@@ -2040,7 +2033,7 @@
             {/if}
 
             {#if decideResult}
-              {@const ans = decideResult.answers[0]}
+              {const ans = $derived(decideResult.answers[0])}
               <div class="gap-panel">
                 <div class="gap-panel-header">
                   <div class="gap-presets-row">
@@ -2353,11 +2346,9 @@
             {:else}
               <div class="gap-cards-list">
                 {#each approvals as item (item.id)}
-                  {@const isPending =
-                    (item.status || "").toUpperCase() === "PENDING"}
-                  {@const sigHash =
-                    item.approvalSignatureHash ||
-                    lastApprovalSignature[item.id]}
+                  {const isPending = $derived((item.status || "").toUpperCase() === "PENDING")}
+                  {const sigHash = $derived(item.approvalSignatureHash ||
+                    lastApprovalSignature[item.id])}
                   <div class="gap-panel gap-approval-card">
                     <div class="gap-panel-header">
                       <div class="gap-hit-top">
@@ -2523,8 +2514,7 @@
                     {#each receipts as item (item.id)}
                       <button
                         type="button"
-                        class="gap-receipt-row"
-                        class:selected={selectedReceiptId === item.id}
+                        class={["gap-receipt-row", { selected: selectedReceiptId === item.id }]}
                         onclick={() => loadReceiptIntoVerifier(item)}
                       >
                         <div class="gap-panel-header">
@@ -2629,8 +2619,7 @@
 
                 {#if verifyReport}
                   <div
-                    class="gap-verify-report"
-                    class:is-valid={verifyReport.valid}
+                    class={["gap-verify-report", { "is-valid": verifyReport.valid }]}
                     data-testid="gap-verify-report"
                   >
                     <div class="gap-panel-header">

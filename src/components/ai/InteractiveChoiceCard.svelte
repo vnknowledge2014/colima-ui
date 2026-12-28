@@ -121,8 +121,7 @@
 </script>
 
 <div
-  class="choice-card"
-  class:disabled={!canInteract}
+  class={["choice-card", { disabled: !canInteract }]}
   role={isMulti ? "group" : "radiogroup"}
   aria-label={choice.question}
 >
@@ -151,11 +150,9 @@
     role="presentation"
   >
     {#each choice.options as opt, idx (opt.value || opt.label)}
-      {@const active = isMulti ? isSelected(opt.value || opt.label) : submittedChoice === (opt.value || opt.label)}
+      {const active = $derived(isMulti ? isSelected(opt.value || opt.label) : submittedChoice === (opt.value || opt.label))}
       <div
-        class="choice-option-row"
-        class:selected={active}
-        class:focused={canInteract && focusedIndex === idx}
+        class={["choice-option-row", { selected: active, focused: canInteract && focusedIndex === idx }]}
         role={isMulti ? "checkbox" : "radio"}
         aria-checked={active}
         aria-disabled={!canInteract}
@@ -181,13 +178,13 @@
       >
         <div class="choice-selection-indicator" aria-hidden="true">
           {#if isMulti}
-            <div class="checkbox-box" class:checked={active}>
+            <div class={["checkbox-box", { checked: active }]}>
               {#if active}
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
               {/if}
             </div>
           {:else}
-            <div class="radio-circle" class:checked={active}>
+            <div class={["radio-circle", { checked: active }]}>
               {#if active}
                 <div class="radio-inner-dot"></div>
               {/if}

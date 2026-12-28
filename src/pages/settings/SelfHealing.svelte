@@ -264,7 +264,7 @@
         aria-expanded={showRules}
         onclick={() => (showRules = !showRules)}
       >
-        <span class="caret" class:open={showRules}>▾</span>
+        <span class={["caret", { open: showRules }]}>▾</span>
         <span class="rules-summary">
           {t("self_heal.rules_count", {
             count: rules.length,
@@ -287,7 +287,7 @@
     {#if loaded && showRules}
       <ul class="rules">
         {#each rules as rule (rule.id)}
-          <li class="rule" class:off={!rule.enabled}>
+          <li class={["rule", { off: !rule.enabled }]}>
             <div class="rule-head">
               <label class="rule-on">
                 <input

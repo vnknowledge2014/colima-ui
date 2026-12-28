@@ -217,8 +217,7 @@
     <button
       bind:this={pillBtnEl}
       type="button"
-      class="ai-model-pill"
-      class:open={popoverOpen}
+      class={["ai-model-pill", { open: popoverOpen }]}
       onclick={togglePopover}
       aria-expanded={popoverOpen}
       aria-haspopup="dialog"
@@ -228,16 +227,13 @@
       })}
     >
       <span
-        class="ai-status-dot"
-        class:connected={isConfigured}
-        class:warning={!isConfigured}
+        class={["ai-status-dot", { connected: isConfigured, warning: !isConfigured }]}
         aria-hidden="true"
       ></span>
       <span class="ai-provider-badge">{providerSpec?.label.split(" ")[0] || effectiveProvider}</span>
       <span class="ai-model-label">{effectiveModel}</span>
       <svg
-        class="ai-chevron-icon"
-        class:rotated={popoverOpen}
+        class={["ai-chevron-icon", { rotated: popoverOpen }]}
         width="11"
         height="11"
         viewBox="0 0 24 24"
@@ -258,8 +254,7 @@
     <!-- Live UI Context Toggle Chip -->
     <button
       type="button"
-      class="ai-context-chip"
-      class:active={liveContextEnabled}
+      class={["ai-context-chip", { active: liveContextEnabled }]}
       onclick={handleToggleLiveContext}
       aria-pressed={liveContextEnabled}
       title={liveContextEnabled
@@ -291,7 +286,7 @@
         ? tr("ai.quickbar_vm_status", "Colima VM: {name} ({status})", { name: runningVm.name, status: runningVm.status })
         : tr("ai.quickbar_vm_none", "No active Colima VM running")}
     >
-      <span class="ai-vm-dot" class:running={Boolean(runningVm)} aria-hidden="true"></span>
+      <span class={["ai-vm-dot", { running: Boolean(runningVm) }]} aria-hidden="true"></span>
       <span class="ai-vm-label">{runningVm ? runningVm.name : "no vm"}</span>
     </div>
 
@@ -339,8 +334,7 @@
         {#each AI_PROVIDERS as prov (prov.id)}
           <button
             type="button"
-            class="ai-provider-tab"
-            class:active={selectedProvider === prov.id}
+            class={["ai-provider-tab", { active: selectedProvider === prov.id }]}
             onclick={() => handleSelectProviderTab(prov.id)}
           >
             {prov.label.split(" ")[0]}
@@ -409,8 +403,7 @@
             {#each currentPresets as preset (preset)}
               <button
                 type="button"
-                class="ai-preset-chip"
-                class:active={effectiveModel === preset && effectiveProvider === selectedProvider}
+                class={["ai-preset-chip", { active: effectiveModel === preset && effectiveProvider === selectedProvider }]}
                 onclick={() => applyModelChoice(selectedProvider, preset)}
               >
                 {preset}
@@ -428,8 +421,7 @@
             {#each availableModels as modelName (modelName)}
               <button
                 type="button"
-                class="ai-model-option"
-                class:active={effectiveModel === modelName && effectiveProvider === selectedProvider}
+                class={["ai-model-option", { active: effectiveModel === modelName && effectiveProvider === selectedProvider }]}
                 onclick={() => applyModelChoice(selectedProvider, modelName)}
               >
                 <span class="ai-model-opt-name">{modelName}</span>

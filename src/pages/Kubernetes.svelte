@@ -580,7 +580,7 @@
         </button>
       </div>
       {#each RESOURCE_GROUPS as group (group.label)}
-        {@const groupActive = group.items.some(i => i.id === activeResource)}
+        {const groupActive = $derived(group.items.some(i => i.id === activeResource))}
         <div style="margin-bottom: 16px;">
           <div class="k8s-group-label" style="color: {groupActive ? 'var(--accent-blue)' : 'var(--text-muted)'};">
             <span class="k8s-group-bar" style="background: {groupActive ? 'var(--accent-blue)' : 'transparent'}; box-shadow: {groupActive ? '0 0 6px var(--accent-blue)' : 'none'};"></span>
@@ -646,7 +646,7 @@
             >
               <!-- Header row -->
               {#each columns as col (col.key)}
-                <div class="k8s-header-cell" class:k8s-col-secondary={col.key !== 'name' && col.key !== 'status' && col.key !== 'type'}>
+                <div class={["k8s-header-cell", { "k8s-col-secondary": col.key !== 'name' && col.key !== 'status' && col.key !== 'type' }]}>
                   {col.label}
                 </div>
               {/each}
@@ -658,14 +658,12 @@
               {#each filtered as item (item.namespace + '/' + item.name)}
                 <div class="k8s-row-group">
                 {#each columns as col (col.key)}
-                  {@const val = (col.key === 'age' || (col.key === 'lastSchedule' && item[col.key] !== 'Never')) ? timeAgo(item[col.key] || '') : String(item[col.key as keyof K8sResource] || '')}
-                  {@const color = (col.key === 'status' || col.key === 'type' || col.key === 'restarts' || col.key === 'replicas') ? statusColor(val) : ''}
+                  {const val = $derived((col.key === 'age' || (col.key === 'lastSchedule' && item[col.key] !== 'Never')) ? timeAgo(item[col.key] || '') : String(item[col.key as keyof K8sResource] || ''))}
+                  {const color = $derived((col.key === 'status' || col.key === 'type' || col.key === 'restarts' || col.key === 'replicas') ? statusColor(val) : '')}
                   <div
                     role="button"
                     tabindex="0"
-                    class="k8s-cell"
-                    class:k8s-col-primary={col.key === 'name'}
-                    class:k8s-col-secondary={col.key !== 'name' && col.key !== 'status' && col.key !== 'type'}
+                    class={["k8s-cell", { "k8s-col-primary": col.key === 'name', "k8s-col-secondary": col.key !== 'name' && col.key !== 'status' && col.key !== 'type' }]}
                     style="font-family: {col.mono ? 'var(--font-mono)' : 'inherit'}; color: {col.key === 'namespace' || col.key === 'age' ? 'var(--text-muted)' : 'var(--text-primary)'}; font-weight: {col.key === 'name' ? 500 : 'inherit'};"
                     onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()}
                     onclick={() => openDetail(item)}
@@ -791,10 +789,10 @@
             <!-- Tabs -->
             <div style="display: flex; padding: 0 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-secondary); gap: 16px;">
               {#if activeResource === "pods"}
-                <button class="tab-btn" class:active={detailTab === "logs"} onclick={() => detailTab = "logs"}>Logs</button>
+                <button class={["tab-btn", { active: detailTab === "logs" }]} onclick={() => detailTab = "logs"}>Logs</button>
               {/if}
-              <button class="tab-btn" class:active={detailTab === "describe"} onclick={() => detailTab = "describe"}>Describe</button>
-              <button class="tab-btn" class:active={detailTab === "yaml"} onclick={() => detailTab = "yaml"}>YAML</button>
+              <button class={["tab-btn", { active: detailTab === "describe" }]} onclick={() => detailTab = "describe"}>Describe</button>
+              <button class={["tab-btn", { active: detailTab === "yaml" }]} onclick={() => detailTab = "yaml"}>YAML</button>
             </div>
 
             <div style="flex: 1; overflow: hidden; display: flex; flex-direction: column; background: var(--bg-content);">

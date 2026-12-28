@@ -269,8 +269,8 @@
     {#if vms.length > 0}
       <div style="display: flex; flex-direction: column; gap: 8px;">
         {#each vms as vm (vm.name)}
-          {@const isLoading = actionLoading?.startsWith(vm.name)}
-          {@const isRunning = vm.status === "Running"}
+          {const isLoading = $derived(actionLoading?.startsWith(vm.name))}
+          {const isRunning = $derived(vm.status === "Running")}
           <div
             onclick={() => {
               selectedVM = vm;

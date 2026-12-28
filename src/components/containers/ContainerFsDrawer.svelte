@@ -259,7 +259,7 @@
           {:else}
             <ul class="fs-entry-list">
               {#each entries as entry (entry.path)}
-                {@const selected = preview?.path === entry.path}
+                {const selected = $derived(preview?.path === entry.path)}
                 <li>
                   <button
                     type="button"

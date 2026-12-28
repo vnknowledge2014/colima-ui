@@ -290,9 +290,7 @@
          containers are drawn on, not shapes competing with them. -->
     {#each layout.groups as group (group.id)}
       <g
-        class="group"
-        class:dimmed={highlighted && !highlighted.has(group.id)}
-        class:selected={selectedId === group.id}
+        class={["group", { dimmed: highlighted && !highlighted.has(group.id), selected: selectedId === group.id }]}
         role="button"
         tabindex="0"
         onpointerdown={(e) => {
@@ -330,30 +328,27 @@
     {/each}
 
     {#each renderEdges as edge (edge.from + ">" + edge.to)}
-      {@const a = anchorOf(edge.from)}
-      {@const b = anchorOf(edge.to)}
+      {const a = $derived(anchorOf(edge.from))}
+      {const b = $derived(anchorOf(edge.to))}
       {#if a && b}
         <line
           x1={a.x}
           y1={a.y}
           x2={b.x}
           y2={b.y}
-          class="edge edge-{edge.kind}"
-          class:dimmed={highlighted && !(highlighted.has(edge.from) && highlighted.has(edge.to))}
+          class={[`edge edge-${edge.kind}`, { dimmed: highlighted && !(highlighted.has(edge.from) && highlighted.has(edge.to)) }]}
         />
       {/if}
     {/each}
 
     {#each nodes as node (node.id)}
-      {@const pos = positions.get(node.id)}
-      {@const box = layout.sizes.get(node.id)}
+      {const pos = $derived(positions.get(node.id))}
+      {const box = $derived(layout.sizes.get(node.id))}
       {#if pos && box}
-        {@const left = pos.x - box.width / 2}
-        {@const top = pos.y - box.height / 2}
+        {const left = $derived(pos.x - box.width / 2)}
+        {const top = $derived(pos.y - box.height / 2)}
         <g
-          class="node kind-{node.kind} status-{node.status}"
-          class:dimmed={highlighted && !highlighted.has(node.id)}
-          class:selected={selectedId === node.id}
+          class={[`node kind-${node.kind} status-${node.status}`, { dimmed: highlighted && !highlighted.has(node.id), selected: selectedId === node.id }]}
           role="button"
           tabindex="0"
           aria-label="{node.kind}: {node.label}"
@@ -388,7 +383,7 @@
           {#if node.status === "running"}
             <circle cx={left + box.width - MARKER_INSET} cy={pos.y} r="3.5" class="marker-running" />
           {:else if node.status === "unhealthy"}
-            {@const mx = left + box.width - MARKER_INSET}
+            {const mx = $derived(left + box.width - MARKER_INSET)}
             <path d="M{mx},{pos.y - 4} L{mx + 4.5},{pos.y + 3.5} L{mx - 4.5},{pos.y + 3.5} Z"
               class="marker-unhealthy" />
           {:else if node.status === "stopped"}

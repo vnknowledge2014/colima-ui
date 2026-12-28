@@ -135,8 +135,7 @@
   <button
     bind:this={triggerEl}
     type="button"
-    class="btn btn-ghost action-overflow-trigger"
-    class:btn-icon={compact}
+    class={["btn btn-ghost action-overflow-trigger", { "btn-icon": compact }]}
     aria-label={label}
     aria-expanded={open}
     aria-controls={panelId}
@@ -154,9 +153,7 @@
     bind:this={panelEl}
     id={panelId}
     popover={supportsPopover ? "auto" : undefined}
-    class="action-overflow-panel"
-    class:align-start={align === "start"}
-    class:fallback-open={!supportsPopover && open}
+    class={["action-overflow-panel", { "align-start": align === "start", "fallback-open": !supportsPopover && open }]}
     hidden={!supportsPopover && !open ? true : undefined}
     role="group"
     aria-label={label}
@@ -166,9 +163,7 @@
     {#each items as item (item.id)}
       <button
         type="button"
-        class="action-overflow-item"
-        class:is-danger={item.danger}
-        class:is-active={item.active}
+        class={["action-overflow-item", { "is-danger": item.danger, "is-active": item.active }]}
         disabled={item.disabled}
         onclick={() => handleSelect(item)}
       >

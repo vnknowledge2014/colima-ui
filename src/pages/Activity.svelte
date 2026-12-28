@@ -242,8 +242,7 @@
         <button
           type="button"
           role="tab"
-          class="btn btn-ghost"
-          class:active={tab === key}
+          class={["btn btn-ghost", { active: tab === key }]}
           aria-selected={tab === key}
           onclick={() => (tab = key as Tab)}
         >
@@ -255,8 +254,7 @@
       {#each INTERVALS as ms (ms)}
         <button
           type="button"
-          class="btn btn-ghost"
-          class:active={intervalMs === ms}
+          class={["btn btn-ghost", { active: intervalMs === ms }]}
           onclick={() => changeInterval(ms)}
         >
           {ms / 1000}s
@@ -268,7 +266,7 @@
 
 <div class="content-body activity-body">
   <div class="status-bar">
-    <span class="dot" class:live={connected}></span>
+    <span class={["dot", { live: connected }]}></span>
     <span>
       {connected
         ? t("activity.live", { default: "Live" })
@@ -353,8 +351,7 @@
             {#each RANGES as r (r.key)}
               <button
                 type="button"
-                class="btn btn-ghost"
-                class:active={range === r.key}
+                class={["btn btn-ghost", { active: range === r.key }]}
                 onclick={() => (range = r.key)}
               >
                 {r.key}

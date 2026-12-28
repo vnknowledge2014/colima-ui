@@ -305,17 +305,17 @@
 
       <!-- 3-Step Indicator -->
       <div class="stepper" role="tablist" aria-label={t("migration.steps_label", { default: "Migration steps" })}>
-        <div class="step-pill" class:active={step === 1} class:completed={step > 1}>
+        <div class={["step-pill", { active: step === 1, completed: step > 1 }]}>
           <span class="step-num">1</span>
           <span>{t("migration.step_detect", { default: "Detect Engine" })}</span>
         </div>
         <div class="step-divider"></div>
-        <div class="step-pill" class:active={step === 2} class:completed={step > 2}>
+        <div class={["step-pill", { active: step === 2, completed: step > 2 }]}>
           <span class="step-num">2</span>
           <span>{t("migration.step_select", { default: "Select & Preview" })}</span>
         </div>
         <div class="step-divider"></div>
-        <div class="step-pill" class:active={step === 3}>
+        <div class={["step-pill", { active: step === 3 }]}>
           <span class="step-num">3</span>
           <span>{t("migration.step_report", { default: "Migrate & Report" })}</span>
         </div>
@@ -366,8 +366,7 @@
                   type="button"
                   role="radio"
                   aria-checked={selectedSocket === engine.socket_path}
-                  class="engine-card"
-                  class:selected={selectedSocket === engine.socket_path}
+                  class={["engine-card", { selected: selectedSocket === engine.socket_path }]}
                   disabled={!engine.available}
                   onclick={() => {
                     selectedSocket = engine.socket_path;
@@ -547,7 +546,7 @@
               </span>
             </div>
           {:else if report}
-            <div class="report-banner" class:has-errors={report.errors.length > 0}>
+            <div class={["report-banner", { "has-errors": report.errors.length > 0 }]}>
               <span class="icon-box icon-sm">
                 {@html report.errors.length > 0 ? Icons.Warning : Icons.Check}
               </span>

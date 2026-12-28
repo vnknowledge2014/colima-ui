@@ -190,7 +190,7 @@
     </div>
   </section>
 {:else if diagnosis}
-  {@const tone = causeTone(diagnosis.cause)}
+  {const tone = $derived(causeTone(diagnosis.cause))}
   <section
     class="why-stopped-card tone-{tone}"
     aria-label={t("containers.why_stopped.label", { default: "Why Stopped" })}

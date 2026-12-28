@@ -74,11 +74,9 @@
     }
     node.addEventListener("click", activate);
     node.addEventListener("keydown", activate);
-    return {
-      destroy() {
-        node.removeEventListener("click", activate);
-        node.removeEventListener("keydown", activate);
-      },
+    return () => {
+      node.removeEventListener("click", activate);
+      node.removeEventListener("keydown", activate);
     };
   }
 
@@ -236,7 +234,7 @@
         </section>
       </aside>
 
-      <article class="help-article card" use:delegateArticleLinks>
+      <article class="help-article card" {@attach delegateArticleLinks}>
         {#if error}
           <p class="help-error">{error}</p>
         {:else if current}

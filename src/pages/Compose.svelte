@@ -183,9 +183,9 @@
     {#if projects.length > 0}
       <div class="resource-card-list">
         {#each projects as p (p.Name)}
-          {@const { running } = parseComposeStatus(p.Status)}
-          {@const isLoading = actionLoading?.startsWith(p.Name)}
-          {@const hasRunning = running > 0}
+          {const { running } = $derived(parseComposeStatus(p.Status))}
+          {const isLoading = $derived(actionLoading?.startsWith(p.Name))}
+          {const hasRunning = $derived(running > 0)}
           <div role="button" tabindex="0" class="resource-card" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => openProject(p)} style="cursor: pointer; opacity: {isLoading ? 0.6 : 1};">
             <div class="resource-card-body">
               <div style="flex: 1; min-width: 0;">
@@ -297,7 +297,7 @@
 
       {#if detailTab === "services"}
         {#if intelByProject[selectedProject.Name]?.services?.length}
-          {@const stackIntel = intelByProject[selectedProject.Name]}
+          {const stackIntel = $derived(intelByProject[selectedProject.Name])}
           <div class="compose-intel-panel">
             <div class="compose-intel-panel-head">
               <span>{t('compose.intel.resolved_services', { default: 'Detected Stack Services' })}</span>
@@ -339,7 +339,7 @@
       {#if detailTab === "logs"}
         <div class="log-viewer" style="max-height: 50vh;">
           {#each logs.split("\n") as line, i (i)}
-            {@const cls = /error|fatal|panic/i.test(line) ? "log-error" : /warn/i.test(line) ? "log-warn" : ""}
+            {const cls = $derived(/error|fatal|panic/i.test(line) ? "log-error" : /warn/i.test(line) ? "log-warn" : "")}
             <div class="log-line {cls}">
               <span style="color: var(--text-muted); margin-right: 8px; user-select: none;">{i + 1}</span>
               {line}

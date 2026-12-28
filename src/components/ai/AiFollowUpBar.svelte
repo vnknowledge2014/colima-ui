@@ -48,7 +48,7 @@
   <div class="ai-follow-up-bar" role="toolbar" aria-label="Follow-up suggestions">
     <div class="ai-chips-scroll-container">
       {#each normalizedSuggestions as chip, i (`${i}-${chip.label}`)}
-        <div class="ai-chip-wrapper" class:disabled>
+        <div class={["ai-chip-wrapper", { disabled }]}>
           <button
             type="button"
             class="ai-chip-btn"

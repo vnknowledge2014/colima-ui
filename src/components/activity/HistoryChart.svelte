@@ -144,14 +144,14 @@
     <!-- Horizontal guides at quarters. Enough to read a value off, few enough
          not to compete with the data. -->
     {#each [0, 0.25, 0.5, 0.75, 1] as fraction (fraction)}
-      {@const value = bounds.maxValue * (1 - fraction)}
-      {@const gy = PAD_TOP + (height - PAD_TOP - PAD_BOTTOM) * fraction}
+      {const value = $derived(bounds.maxValue * (1 - fraction))}
+      {const gy = $derived(PAD_TOP + (height - PAD_TOP - PAD_BOTTOM) * fraction)}
       <line x1={PAD_LEFT} x2={WIDTH - 8} y1={gy} y2={gy} class="grid" />
       <text x={PAD_LEFT - 6} y={gy + 4} class="axis" text-anchor="end">{formatValue(value)}</text>
     {/each}
 
     {#each [0, 0.5, 1] as fraction (fraction)}
-      {@const ts = bounds.minTs + (bounds.maxTs - bounds.minTs) * fraction}
+      {const ts = $derived(bounds.minTs + (bounds.maxTs - bounds.minTs) * fraction)}
       <text
         x={x(ts)}
         y={height - 6}

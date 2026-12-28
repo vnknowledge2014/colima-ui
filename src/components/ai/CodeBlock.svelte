@@ -99,9 +99,8 @@
     <div class="ai-code-actions">
       <button
         type="button"
-        class="ai-code-action-btn"
-        class:copied
-        onclick={handleCopy}
+        class={["ai-code-action-btn", { copied }]}
+onclick={handleCopy}
         title={copied ? tr("ai.copied", "Copied!") : tr("ai.copy_code", "Copy code")}
         aria-label={copied ? tr("ai.copied", "Copied!") : tr("ai.copy_code", "Copy code")}
       >

@@ -274,7 +274,7 @@
   {#if resourceState.networksLoading}
     <div style="text-align: center; padding: 40px; color: var(--text-muted);">{t('networks.loading', { default: 'Loading networks...' })}</div>
   {:else if filteredNetworks.length === 0}
-    {@const blocked = searchTerm ? undefined : blockingCapability("colima", "docker")}
+    {const blocked = $derived(searchTerm ? undefined : blockingCapability("colima", "docker"))}
     <div style="text-align: center; padding: 40px; color: var(--text-muted);">
       {#if blocked}
         <div>{capabilityNotice(blocked).title}</div>

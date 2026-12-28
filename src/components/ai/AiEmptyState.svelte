@@ -106,8 +106,7 @@
       <div class="ai-starters-grid">
         {#each starterPrompts as prompt (prompt.id)}
           <div
-            class="ai-starter-card"
-            class:is-warning={prompt.category === "warning"}
+            class={["ai-starter-card", { "is-warning": prompt.category === "warning" }]}
             role="button"
             tabindex="0"
             onclick={() => handleSelect(prompt.prompt)}

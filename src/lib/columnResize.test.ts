@@ -39,7 +39,7 @@ describe("columnResize action", () => {
   it("attaches resize handles only to resizable middle columns, clamps minimum width, resets on dblclick, and cleans up", () => {
     const table = buildVTable(4);
     const cells = table.querySelectorAll<HTMLElement>(".vtable-header-cell");
-    const { destroy } = columnResize(table);
+    const destroy = columnResize(table);
 
     // Checkbox column (0) and Actions column (3) do not get handles.
     expect(cells[0].querySelector(".vtable-col-resize")).toBeNull();

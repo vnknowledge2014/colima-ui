@@ -181,8 +181,7 @@
       {#each KINDS as kind (kind)}
         <button
           type="button"
-          class="kind-chip kind-{kind}"
-          class:off={!enabledKinds.has(kind)}
+          class={[`kind-chip kind-${kind}`, { off: !enabledKinds.has(kind) }]}
           aria-pressed={enabledKinds.has(kind)}
           onclick={() => toggleKind(kind)}
         >
@@ -194,8 +193,7 @@
       {#if unattachedCount > 0 && connectedIds.size > 0}
         <button
           type="button"
-          class="kind-chip"
-          class:off={!showUnattached}
+          class={["kind-chip", { off: !showUnattached }]}
           aria-pressed={showUnattached}
           onclick={() => (showUnattached = !showUnattached)}
         >

@@ -122,8 +122,7 @@
       type="button"
       role="tab"
       aria-selected={activeTab === "overview"}
-      class="img-insp-tab"
-      class:img-insp-tab-active={activeTab === "overview"}
+      class={["img-insp-tab", { "img-insp-tab-active": activeTab === "overview" }]}
       onclick={() => selectTab("overview")}
     >
       {t("images.inspector.tab_overview", { default: "Overview JSON" })}
@@ -132,8 +131,7 @@
       type="button"
       role="tab"
       aria-selected={activeTab === "layers"}
-      class="img-insp-tab"
-      class:img-insp-tab-active={activeTab === "layers"}
+      class={["img-insp-tab", { "img-insp-tab-active": activeTab === "layers" }]}
       onclick={() => selectTab("layers")}
     >
       {t("images.inspector.tab_layers", { default: "Layers" })}
@@ -142,8 +140,7 @@
       type="button"
       role="tab"
       aria-selected={activeTab === "files"}
-      class="img-insp-tab"
-      class:img-insp-tab-active={activeTab === "files"}
+      class={["img-insp-tab", { "img-insp-tab-active": activeTab === "files" }]}
       onclick={() => selectTab("files")}
     >
       {t("images.inspector.tab_files", { default: "Files (Read-Only)" })}
@@ -176,7 +173,7 @@
 
         <div class="img-insp-layers">
           {#each layersReport.layers as layer, idx (`${idx}-${layer.id}`)}
-            {@const pct = Math.max(2, Math.round((layer.sizeBytes / maxLayerBytes) * 100))}
+            {const pct = $derived(Math.max(2, Math.round((layer.sizeBytes / maxLayerBytes) * 100)))}
             <div class="img-layer-row">
               <div class="img-layer-top">
                 <code class="img-layer-cmd">{layer.createdBy || layer.comment || layer.id}</code>

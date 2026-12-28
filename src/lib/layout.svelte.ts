@@ -227,8 +227,8 @@ export function resetLayoutState(): void {
   layoutState.manualSidebarOverride = null;
 }
 
-/** Svelte action attached to `.app-layout` to track shell and main-pane inline widths via ResizeObserver. */
-export function observeShellLayout(shellEl: HTMLElement): { destroy: () => void } {
+/** Svelte attachment attached to `.app-layout` to track shell and main-pane inline widths via ResizeObserver. */
+export function observeShellLayout(shellEl: HTMLElement): () => void {
   const measure = () => {
     const shellRect = shellEl.getBoundingClientRect();
     const mainEl = shellEl.querySelector<HTMLElement>(".main-content");
@@ -256,10 +256,8 @@ export function observeShellLayout(shellEl: HTMLElement): { destroy: () => void 
   }
 
   window.addEventListener("resize", measure);
-  return {
-    destroy: () => {
-      ro?.disconnect();
-      window.removeEventListener("resize", measure);
-    },
+  return () => {
+    ro?.disconnect();
+    window.removeEventListener("resize", measure);
   };
 }

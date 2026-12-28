@@ -199,7 +199,7 @@
         </span>
         <div class="hint-pills">
           {#each report.exposedPorts as port (port)}
-            {@const clean = cleanPort(port)}
+            {const clean = $derived(cleanPort(port))}
             <button
               type="button"
               class="hint-pill"

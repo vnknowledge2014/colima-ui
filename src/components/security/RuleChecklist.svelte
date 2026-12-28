@@ -43,7 +43,7 @@
   {/if}
 
   {#each failed as result (result.ruleId)}
-    {@const rule = ruleOf(result)}
+    {const rule = $derived(ruleOf(result))}
     <div class="rule failed sev-{result.severity}">
       <div class="rule-head">
         <span class="marker" aria-hidden="true">✕</span>

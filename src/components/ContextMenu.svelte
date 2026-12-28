@@ -81,9 +81,7 @@
         <div class="ctx-divider"></div>
       {:else}
         <button
-          class="ctx-item"
-          class:ctx-danger={item.danger}
-          class:ctx-active={activeIndex >= 0 && actionableItems[activeIndex] === item}
+          class={["ctx-item", { "ctx-danger": item.danger, "ctx-active": activeIndex >= 0 && actionableItems[activeIndex] === item }]}
           disabled={item.disabled}
           onclick={(e) => { e.stopPropagation(); item.action(); onClose(); }}
           onmouseover={() => { activeIndex = actionableItems.indexOf(item); }}

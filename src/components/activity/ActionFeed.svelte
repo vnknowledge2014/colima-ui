@@ -98,11 +98,11 @@
 
 <div class="feed">
   <div class="filters" role="group" aria-label={t("activity.actions.filter", { default: "Filter by kind" })}>
-    <button type="button" class="btn btn-ghost" class:active={kind === ""} onclick={() => (kind = "")}>
+    <button type="button" class={["btn btn-ghost", { active: kind === "" }]} onclick={() => (kind = "")}>
       {t("activity.actions.all", { default: "All" })}
     </button>
     {#each KINDS as k (k)}
-      <button type="button" class="btn btn-ghost" class:active={kind === k} onclick={() => (kind = k)}>
+      <button type="button" class={["btn btn-ghost", { active: kind === k }]} onclick={() => (kind = k)}>
         {kindLabel(k)}
       </button>
     {/each}

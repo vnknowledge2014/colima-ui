@@ -84,7 +84,7 @@
         />
       {/if}
       {#each segment.runs as run, j (run.scannedAt)}
-        {@const coords = points(segment, i, segments.length).split(" ")[j].split(",")}
+        {const coords = $derived(points(segment, i, segments.length).split(" ")[j].split(","))}
         <circle cx={coords[0]} cy={coords[1]} r="1" fill="var(--accent-green)" vector-effect="non-scaling-stroke" />
       {/each}
     {/each}
@@ -92,7 +92,7 @@
 
   <div style="display: flex; flex-direction: column; gap: 4px; font-size: var(--text-xs); color: var(--text-muted);">
     {#each segments as segment, i (segment.packVersion + i)}
-      {@const delta = segmentDelta(segment)}
+      {const delta = $derived(segmentDelta(segment))}
       <div>
         {#if i > 0}
           <!-- The break, stated. Without this the gap looks like missing data

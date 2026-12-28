@@ -40,7 +40,7 @@
               {/if}
               <code class="ref">{action.imageRef}</code>
             </span>
-            <span class="gain" class:unmeasured={action.estimatedGain === null}>
+            <span class={["gain", { unmeasured: action.estimatedGain === null }]}>
               {#if action.estimatedGain === null}
                 {t("security.gain_unknown", { default: "not measured" })}
               {:else}

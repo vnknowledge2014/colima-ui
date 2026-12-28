@@ -387,13 +387,13 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
           Colima Instances ({dashboardState.colimaInstances.length})
         </div>
         {#each dashboardState.colimaInstances as inst (inst.name)}
-          {@const statusLower = (inst.status || "stopped").toLowerCase()}
-          {@const isRunning = statusLower === "running"}
-          {@const isStarting = statusLower === "starting"}
-          {@const isUnhealthy = statusLower === "unhealthy"}
-          {@const isSelected = selected?.type === "colima" && selected.data.name === inst.name}
-          {@const itemProfile = profileIdFor(inst.name)}
-          {@const itemModeOv = getModeOverview(itemProfile)}
+          {const statusLower = $derived((inst.status || "stopped").toLowerCase())}
+          {const isRunning = $derived(statusLower === "running")}
+          {const isStarting = $derived(statusLower === "starting")}
+          {const isUnhealthy = $derived(statusLower === "unhealthy")}
+          {const isSelected = $derived(selected?.type === "colima" && selected.data.name === inst.name)}
+          {const itemProfile = $derived(profileIdFor(inst.name))}
+          {const itemModeOv = $derived(getModeOverview(itemProfile))}
           <div role="button" tabindex="0" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => selected = { type: "colima", data: inst }} class="inst-item" style="padding: 10px 14px; cursor: pointer; display: flex; align-items: center; gap: 10px; background: {isSelected ? 'var(--bg-card-hover)' : 'transparent'}; border-left: 3px solid {isSelected ? 'var(--accent-blue)' : 'transparent'};">
             <div style="width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: {isRunning ? 'var(--accent-green)' : isStarting ? 'var(--accent-yellow)' : isUnhealthy ? 'var(--accent-red)' : 'var(--text-muted)'}; box-shadow: {isRunning ? '0 0 6px var(--accent-green)' : isStarting ? '0 0 6px var(--accent-yellow)' : isUnhealthy ? '0 0 6px var(--accent-red)' : 'none'};"></div>
             <div style="flex: 1; min-width: 0;">
@@ -426,7 +426,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
           <div style="display: flex; justify-content: center; padding: 16px;"><div class="spinner" style="width: 16px; height: 16px;"></div></div>
         {:else}
           {#each kindClusters as name (name)}
-            {@const isSelected = selected?.type === "kind" && selected.name === name}
+            {const isSelected = $derived(selected?.type === "kind" && selected.name === name)}
             <div role="button" tabindex="0" onkeydown={(e) => e.key === 'Enter' && e.currentTarget.click()} onclick={() => selected = { type: "kind", name }} class="inst-item" style="padding: 10px 14px; cursor: pointer; display: flex; align-items: center; gap: 10px; background: {isSelected ? 'rgba(167,139,250,0.08)' : 'transparent'}; border-left: 3px solid {isSelected ? 'var(--accent-purple)' : 'transparent'};">
               <div style="flex: 1; min-width: 0;">
                 <div style="font-weight: 600; font-size: var(--text-sm); color: var(--text-primary); font-family: var(--font-mono);">{name}</div>
@@ -447,18 +447,18 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
           </div>
         {:else if selected.type === "colima"}
           <!-- Inline ColimaDetail equivalent for brevity in this rewrite -->
-          {@const inst = selected.data}
-          {@const profileId = profileIdFor(inst.name)}
-          {@const statusLower = (inst.status || "stopped").toLowerCase()}
-          {@const isRunning = statusLower === "running"}
-          {@const isStarting = statusLower === "starting"}
-          {@const isUnhealthy = statusLower === "unhealthy"}
-          {@const isLoading = actionLoading?.startsWith(profileId)}
-          {@const modeOv = getModeOverview(profileId)}
-          {@const pendingRestart = containerModeState.pendingVmRestartByProfile[profileId]}
-          {@const instMemGib = normalizeMemoryToGiB(inst.memory)}
-          {@const matchedPreset = allPresets.find(p => p.cpus === inst.cpus && p.memory === instMemGib)}
-          {@const runningContainers = dockerState.containers.filter((c) => c.State === "running").length}
+          {const inst = $derived(selected.data)}
+          {const profileId = $derived(profileIdFor(inst.name))}
+          {const statusLower = $derived((inst.status || "stopped").toLowerCase())}
+          {const isRunning = $derived(statusLower === "running")}
+          {const isStarting = $derived(statusLower === "starting")}
+          {const isUnhealthy = $derived(statusLower === "unhealthy")}
+          {const isLoading = $derived(actionLoading?.startsWith(profileId))}
+          {const modeOv = $derived(getModeOverview(profileId))}
+          {const pendingRestart = $derived(containerModeState.pendingVmRestartByProfile[profileId])}
+          {const instMemGib = $derived(normalizeMemoryToGiB(inst.memory))}
+          {const matchedPreset = $derived(allPresets.find(p => p.cpus === inst.cpus && p.memory === instMemGib))}
+          {const runningContainers = $derived(dockerState.containers.filter((c) => c.State === "running").length)}
           
           <div class="detail-header">
             <div style="min-width: 0;">
@@ -473,7 +473,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
                   {modeShortLabel(modeOv.activeMode)}
                 </span>
               {/if}
-              <span class="inst-preset-chip" class:matched={Boolean(matchedPreset)}>
+              <span class={["inst-preset-chip", { matched: Boolean(matchedPreset) }]}>
                 {matchedPreset ? matchedPreset.label : "Custom"}
               </span>
             </div>
@@ -552,7 +552,7 @@ Format: {"minimal": {"cpus": N, "memory": N, "disk": N}, ...}`;
             <div class="detail-item"><span class="detail-label">Kubernetes</span><span class="detail-value">{inst.kubernetes ? "Enabled" : "Disabled"}</span></div>
           </div>
         {:else if selected.type === "kind"}
-          {@const name = selected.name}
+          {const name = $derived(selected.name)}
           <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px;">
             <div>
               <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px;">

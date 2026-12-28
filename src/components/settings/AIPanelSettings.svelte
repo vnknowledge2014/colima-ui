@@ -386,9 +386,7 @@
   <div class="keychain-banner">
     <div class="keychain-banner-info">
       <span
-        class="keychain-badge"
-        class:stored={isProviderInKeychain}
-        class:plaintext={!isProviderInKeychain && plaintextCount > 0}
+        class={["keychain-badge", { stored: isProviderInKeychain, plaintext: !isProviderInKeychain && plaintextCount > 0 }]}
       >
         <Icon name={isProviderInKeychain ? "Check" : "Shield"} size={12} />
         {#if isProviderInKeychain}

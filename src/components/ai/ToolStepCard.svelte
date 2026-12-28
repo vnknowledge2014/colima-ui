@@ -176,8 +176,7 @@
         aria-expanded={isPayloadOpen}
       >
         <svg
-          class="chevron"
-          class:open={isPayloadOpen}
+          class={["chevron", { open: isPayloadOpen }]}
           width="12"
           height="12"
           viewBox="0 0 24 24"
@@ -189,7 +188,7 @@
         </svg>
         <span>{tr("ai.tool_details", "Parameters & Output")}</span>
         {#if step.exitCode !== undefined}
-          <span class="exit-code-badge" class:error={step.exitCode !== 0}>
+          <span class={["exit-code-badge", { error: step.exitCode !== 0 }]}>
             exit {step.exitCode}
           </span>
         {/if}

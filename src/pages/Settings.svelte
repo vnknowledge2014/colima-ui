@@ -130,16 +130,10 @@
     }
   }
 
-  function beforeMatch(node: HTMLElement, callback: () => void) {
-    const handler = () => callback();
-    node.addEventListener("beforematch", handler);
-    return {
-      update(nextCb: () => void) {
-        callback = nextCb;
-      },
-      destroy() {
-        node.removeEventListener("beforematch", handler);
-      },
+  function beforeMatch(callback: () => void) {
+    return (node: HTMLElement) => {
+      node.addEventListener("beforematch", callback);
+      return () => node.removeEventListener("beforematch", callback);
     };
   }
 
@@ -364,8 +358,7 @@
             aria-controls={`settings-panel-${cat.id}`}
             aria-selected={activeCategory === cat.id}
             tabindex={activeCategory === cat.id ? 0 : -1}
-            class="settings-tab"
-            class:active={activeCategory === cat.id}
+            class={["settings-tab", { active: activeCategory === cat.id }]}
             onclick={() => selectCategory(cat.id)}
             onkeydown={(e) => handleTabKeydown(e, idx)}
           >
@@ -384,10 +377,10 @@
         role="tabpanel"
         aria-labelledby="settings-tab-general"
         hidden={activeCategory !== "general" ? ("until-found" as unknown as boolean) : undefined}
-        use:beforeMatch={() => (activeCategory = "general")}
+        {@attach beforeMatch(() => (activeCategory = "general"))}
       >
         <div class="settings-panel-body">
-          <div id="settings-appearance" tabindex="-1" class:settings-highlight={highlightedSection === "appearance"}>
+          <div id="settings-appearance" tabindex="-1" class={{ "settings-highlight": highlightedSection === "appearance" }}>
             <SettingsSection title={t('settings.appearance', { default: 'Appearance' })} icon="Settings">
               <div style="display: flex; flex-direction: column; gap: 16px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
@@ -408,19 +401,19 @@
             </SettingsSection>
           </div>
 
-          <div id="settings-tray" tabindex="-1" class:settings-highlight={highlightedSection === "tray"}>
+          <div id="settings-tray" tabindex="-1" class={{ "settings-highlight": highlightedSection === "tray" }}>
             <TraySettings />
           </div>
 
-          <div id="settings-notifications" tabindex="-1" class:settings-highlight={highlightedSection === "notifications"}>
+          <div id="settings-notifications" tabindex="-1" class={{ "settings-highlight": highlightedSection === "notifications" }}>
             <NotificationSettings />
           </div>
 
-          <div id="settings-updates" tabindex="-1" class:settings-highlight={highlightedSection === "updates"}>
+          <div id="settings-updates" tabindex="-1" class={{ "settings-highlight": highlightedSection === "updates" }}>
             <UpdateSettings />
           </div>
 
-          <div id="settings-about" tabindex="-1" class:settings-highlight={highlightedSection === "about"}>
+          <div id="settings-about" tabindex="-1" class={{ "settings-highlight": highlightedSection === "about" }}>
             <SettingsSection title={t('settings.about_title', { default: 'About ColimaUI' })}>
               <p style="font-size: var(--text-sm); color: var(--text-secondary); line-height: 1.7; margin: 0;">
                 ColimaUI is a cross-platform graphical interface for managing Colima instances,
@@ -438,7 +431,7 @@
 
           <!-- Third-party notices. EPL-2.0 obliges us to name the component, state the
                licence, and point at the source we redistribute. -->
-          <div id="settings-licenses" tabindex="-1" class:settings-highlight={highlightedSection === "licenses"}>
+          <div id="settings-licenses" tabindex="-1" class={{ "settings-highlight": highlightedSection === "licenses" }}>
             <details class="settings-details">
               <summary class="settings-details-summary">
                 <span>{t('settings.licenses_title', { default: 'Open Source Licenses' })}</span>
@@ -471,22 +464,22 @@
         role="tabpanel"
         aria-labelledby="settings-tab-runtime"
         hidden={activeCategory !== "runtime" ? ("until-found" as unknown as boolean) : undefined}
-        use:beforeMatch={() => (activeCategory = "runtime")}
+        {@attach beforeMatch(() => (activeCategory = "runtime"))}
       >
         <div class="settings-panel-body">
-          <div id="settings-container-modes" tabindex="-1" class:settings-highlight={highlightedSection === "container-modes"}>
+          <div id="settings-container-modes" tabindex="-1" class={{ "settings-highlight": highlightedSection === "container-modes" }}>
             <ContainerModesSettings />
           </div>
 
-          <div id="settings-colima-config" tabindex="-1" class:settings-highlight={highlightedSection === "colima-config"}>
+          <div id="settings-colima-config" tabindex="-1" class={{ "settings-highlight": highlightedSection === "colima-config" }}>
             <ColimaConfig />
           </div>
 
-          <div id="settings-resource-saver" tabindex="-1" class:settings-highlight={highlightedSection === "resource-saver"}>
+          <div id="settings-resource-saver" tabindex="-1" class={{ "settings-highlight": highlightedSection === "resource-saver" }}>
             <ResourceSaverSettings />
           </div>
 
-          <div id="settings-dependencies" tabindex="-1" class:settings-highlight={highlightedSection === "dependencies"}>
+          <div id="settings-dependencies" tabindex="-1" class={{ "settings-highlight": highlightedSection === "dependencies" }}>
             <SettingsSection title={t('settings.deps_title', { default: 'System Dependencies' })}>
               <div style="display: flex; flex-direction: column; gap: 0;">
                 {#each deps as dep, i (dep.name)}
@@ -500,7 +493,7 @@
                         {dep.installed ? "INSTALLED" : "NOT FOUND"}
                       </span>
                       {#if dep.version}
-                        {@const verLine = dep.version.split("\n")[0]}
+                        {const verLine = $derived(dep.version.split("\n")[0])}
                         <div style="font-size: var(--text-xs); color: var(--text-muted); font-family: var(--font-mono); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px;" title={verLine}>
                           {verLine}
                         </div>
@@ -512,11 +505,11 @@
             </SettingsSection>
           </div>
 
-          <div id="settings-cli-installer" tabindex="-1" class:settings-highlight={highlightedSection === "cli-installer"}>
+          <div id="settings-cli-installer" tabindex="-1" class={{ "settings-highlight": highlightedSection === "cli-installer" }}>
             <CliInstallerSection />
           </div>
 
-          <div id="settings-migration-domains" tabindex="-1" class:settings-highlight={highlightedSection === "migration-domains"}>
+          <div id="settings-migration-domains" tabindex="-1" class={{ "settings-highlight": highlightedSection === "migration-domains" }}>
             <SettingsSection title={t('settings.migration_domains_title', { default: 'Migration & Local Domains' })}>
               <div style="display: flex; flex-direction: column; gap: 16px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;">
@@ -554,14 +547,14 @@
         role="tabpanel"
         aria-labelledby="settings-tab-security"
         hidden={activeCategory !== "security" ? ("until-found" as unknown as boolean) : undefined}
-        use:beforeMatch={() => (activeCategory = "security")}
+        {@attach beforeMatch(() => (activeCategory = "security"))}
       >
         <div class="settings-panel-body">
-          <div id="settings-registries" tabindex="-1" class:settings-highlight={highlightedSection === "registries"}>
+          <div id="settings-registries" tabindex="-1" class={{ "settings-highlight": highlightedSection === "registries" }}>
             <RegistrySettings />
           </div>
 
-          <div id="settings-tls-trust" tabindex="-1" class:settings-highlight={highlightedSection === "tls-trust"}>
+          <div id="settings-tls-trust" tabindex="-1" class={{ "settings-highlight": highlightedSection === "tls-trust" }}>
             <SettingsSection title={t('settings.tls_trust_title', { default: 'TLS Trust Store' })}>
               <div style="display: flex; flex-direction: column; gap: 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
@@ -612,11 +605,11 @@
             </SettingsSection>
           </div>
 
-          <div id="settings-self-healing" tabindex="-1" class:settings-highlight={highlightedSection === "self-healing"}>
+          <div id="settings-self-healing" tabindex="-1" class={{ "settings-highlight": highlightedSection === "self-healing" }}>
             <SelfHealing />
           </div>
 
-          <div id="settings-privacy" tabindex="-1" class:settings-highlight={highlightedSection === "privacy"}>
+          <div id="settings-privacy" tabindex="-1" class={{ "settings-highlight": highlightedSection === "privacy" }}>
             <PrivacySettings />
           </div>
         </div>
@@ -628,14 +621,14 @@
         role="tabpanel"
         aria-labelledby="settings-tab-ai"
         hidden={activeCategory !== "ai" ? ("until-found" as unknown as boolean) : undefined}
-        use:beforeMatch={() => (activeCategory = "ai")}
+        {@attach beforeMatch(() => (activeCategory = "ai"))}
       >
         <div class="settings-panel-body">
-          <div id="settings-ai-panel" tabindex="-1" class:settings-highlight={highlightedSection === "ai-panel"}>
+          <div id="settings-ai-panel" tabindex="-1" class={{ "settings-highlight": highlightedSection === "ai-panel" }}>
             <AIPanelSettings />
           </div>
 
-          <div id="settings-system1-decision" tabindex="-1" class:settings-highlight={highlightedSection === "system1-decision"}>
+          <div id="settings-system1-decision" tabindex="-1" class={{ "settings-highlight": highlightedSection === "system1-decision" }}>
             <System1DecisionSection />
           </div>
         </div>
@@ -647,14 +640,14 @@
         role="tabpanel"
         aria-labelledby="settings-tab-protocol"
         hidden={activeCategory !== "protocol" ? ("until-found" as unknown as boolean) : undefined}
-        use:beforeMatch={() => (activeCategory = "protocol")}
+        {@attach beforeMatch(() => (activeCategory = "protocol"))}
       >
         <div class="settings-panel-body">
-          <div id="settings-graphprotocol" tabindex="-1" class:settings-highlight={highlightedSection === "graphprotocol"}>
+          <div id="settings-graphprotocol" tabindex="-1" class={{ "settings-highlight": highlightedSection === "graphprotocol" }}>
             <GraphProtocolSection />
           </div>
 
-          <div id="settings-extensions" tabindex="-1" class:settings-highlight={highlightedSection === "extensions"}>
+          <div id="settings-extensions" tabindex="-1" class={{ "settings-highlight": highlightedSection === "extensions" }}>
             <ExtensionsSettings />
           </div>
         </div>

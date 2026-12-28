@@ -337,7 +337,7 @@
   }
 </script>
 
-<div class="mode-bar-wrap" class:compact class:embedded aria-busy={busy}>
+<div class={["mode-bar-wrap", { compact, embedded }]} aria-busy={busy}>
   <div
     class="mode-toolbar"
     role="toolbar"
@@ -345,15 +345,13 @@
   >
     <div class="mode-segmented" role="group" aria-label={t("modes.group_label", { default: "Switch container mode" })}>
       {#each CONTAINER_MODES as mode (mode)}
-        {@const summary = modeSummary(mode)}
-        {@const isActive = activeMode === mode}
-        {@const isTargetBusy = switchingTarget === mode}
-        {@const vmSpec = summary ? `${summary.vmProfile.cpu}C/${summary.vmProfile.memoryGib}G` : ""}
+        {const summary = $derived(modeSummary(mode))}
+        {const isActive = $derived(activeMode === mode)}
+        {const isTargetBusy = $derived(switchingTarget === mode)}
+        {const vmSpec = $derived(summary ? `${summary.vmProfile.cpu}C/${summary.vmProfile.memoryGib}G` : "")}
         <button
           type="button"
-          class="mode-btn"
-          class:active={isActive}
-          class:switching={isTargetBusy}
+          class={["mode-btn", { active: isActive, switching: isTargetBusy }]}
           data-mode={mode}
           aria-pressed={isActive}
           aria-disabled={busy ? "true" : undefined}
@@ -383,7 +381,7 @@
     </div>
 
     {#if isProfileSwitching && switchingTarget && !compact}
-      {@const targetSum = modeSummary(switchingTarget)}
+      {const targetSum = $derived(modeSummary(switchingTarget))}
       <span class="mode-live-pill" role="status">
         <span class="mode-spinner" aria-hidden="true"></span>
         {#if switchingPhase === "vm_restart" && targetSum}
@@ -404,8 +402,7 @@
     {#if !compact}
       <button
         type="button"
-        class="mode-vm-pill"
-        class:linked={overview?.linkVmResources}
+        class={["mode-vm-pill", { linked: overview?.linkVmResources }]}
         aria-pressed={Boolean(overview?.linkVmResources)}
         title={overview?.linkVmResources
           ? t("modes.vm_pill_on_title", { default: "Click to stop resizing Colima VM CPU/RAM on mode switch" })
@@ -428,7 +425,7 @@
         {/if}
       </button>
 
-      <span class="mode-sync-pill" class:synced={overview?.inSync} class:dirty={overview && !overview.inSync}>
+      <span class={["mode-sync-pill", { synced: overview?.inSync, dirty: overview && !overview.inSync }]}>
         <span class="mode-sync-dot" aria-hidden="true"></span>
         {overview?.inSync
           ? t("modes.synced", { default: "Synced" })
@@ -510,7 +507,7 @@
 </div>
 
 {#if initModal}
-  {@const modal = initModal}
+  {const modal = $derived(initModal)}
   <div class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="mode-init-title">
     <div class="modal mode-modal">
       <div class="modal-header">
@@ -627,7 +624,7 @@
 {/if}
 
 {#if confirmModal}
-  {@const modal = confirmModal}
+  {const modal = $derived(confirmModal)}
   <div class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="mode-confirm-title">
     <div class="modal mode-modal">
       <div class="modal-header">
@@ -684,7 +681,7 @@
 {/if}
 
 {#if manageOpen}
-  {@const activeSnap = modeSummary(manageTab)}
+  {const activeSnap = $derived(modeSummary(manageTab))}
   <div class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="mode-manage-title">
     <div class="modal mode-modal">
       <div class="modal-header">
@@ -700,8 +697,7 @@
                 type="button"
                 role="tab"
                 aria-selected={manageTab === mode}
-                class="mode-btn"
-                class:active={manageTab === mode}
+                class={["mode-btn", { active: manageTab === mode }]}
                 onclick={() => (manageTab = mode)}
               >
                 <Icon name={modeIconName(mode)} size={14} />
@@ -736,7 +732,7 @@
             {/if}
             <div class="mode-sug-grid">
               {#each CONTAINER_MODES as mode (mode)}
-                {@const rec = suggestion.modes[mode]}
+                {const rec = $derived(suggestion.modes[mode])}
                 {#if rec}
                   <div class="mode-sug-item">
                     <div class="mode-sug-item-head">
@@ -768,7 +764,7 @@
               <div class="mode-empty">{t("modes.no_saved_containers", { default: "No containers saved in this mode." })}</div>
             {:else}
               {#each activeSnap.containers as entry (entry.name)}
-                {@const isPinned = overview?.pinnedContainers.includes(entry.name) ?? false}
+                {const isPinned = $derived(overview?.pinnedContainers.includes(entry.name) ?? false)}
                 <div class="mode-check-row">
                   <span class="mode-check-name">{entry.name}</span>
                   <button

@@ -163,7 +163,7 @@
 
         <div class="labs-steps">
           {#each activeLab.steps as step, idx (step.id)}
-            {@const latest = verifyOutputs[step.id]}
+            {const latest = $derived(verifyOutputs[step.id])}
             <div class="lab-step {step.completed ? 'lab-step-done' : ''}">
               <div class="lab-step-top">
                 <div class="lab-step-title-row">

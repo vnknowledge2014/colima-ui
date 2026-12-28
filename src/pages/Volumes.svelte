@@ -247,7 +247,7 @@
   {#if resourceState.volumesLoading}
     <div style="text-align: center; padding: 40px; color: var(--text-muted);">{t('volumes.loading', { default: 'Loading volumes...' })}</div>
   {:else if filteredVolumes.length === 0}
-    {@const blocked = searchTerm ? undefined : blockingCapability("colima", "docker")}
+    {const blocked = $derived(searchTerm ? undefined : blockingCapability("colima", "docker"))}
     <div style="text-align: center; padding: 40px; color: var(--text-muted);">
       {#if blocked}
         <div>{capabilityNotice(blocked).title}</div>
@@ -259,7 +259,7 @@
   {:else}
     <div class="resource-card-list">
       {#each filteredVolumes as vol (vol.Name)}
-        {@const formatted = formatVolumeName(vol.Name)}
+        {const formatted = $derived(formatVolumeName(vol.Name))}
         <div class="resource-card {selected.has(vol.Name) ? 'selected' : ''}">
           <!-- Only the header row toggles inspect, so the output it reveals stays
                selectable without collapsing under the click. -->

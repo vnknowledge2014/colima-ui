@@ -185,8 +185,7 @@
     >
       <button
         type="button"
-        class="ai-mode-btn"
-        class:active={agentMode === "ask"}
+        class={["ai-mode-btn", { active: agentMode === "ask" }]}
         aria-pressed={agentMode === "ask"}
         title={t("ai.mode_ask_tooltip", { default: "Ask: read-only safe inspection and answers" })}
         onclick={() => onModeChange?.("ask")}
@@ -195,8 +194,7 @@
       </button>
       <button
         type="button"
-        class="ai-mode-btn act"
-        class:active={agentMode === "act"}
+        class={["ai-mode-btn act", { active: agentMode === "act" }]}
         aria-pressed={agentMode === "act"}
         title={t("ai.mode_act_tooltip", { default: "Act: can propose and run changes with confirmation" })}
         onclick={() => onModeChange?.("act")}
@@ -210,8 +208,7 @@
     <button
       bind:this={pillBtnEl}
       type="button"
-      class="ai-model-pill"
-      class:open={modelPopoverOpen}
+      class={["ai-model-pill", { open: modelPopoverOpen }]}
       onclick={toggleModelPopover}
       aria-expanded={modelPopoverOpen}
       aria-haspopup="dialog"
@@ -222,15 +219,12 @@
       })}
     >
       <span
-        class="ai-model-dot"
-        class:connected={isConfigured}
-        class:warning={!isConfigured}
+        class={["ai-model-dot", { connected: isConfigured, warning: !isConfigured }]}
         aria-hidden="true"
       ></span>
       <span class="ai-model-name">{effectiveModel}</span>
       <svg
-        class="ai-chevron"
-        class:rotated={modelPopoverOpen}
+        class={["ai-chevron", { rotated: modelPopoverOpen }]}
         width="10"
         height="10"
         viewBox="0 0 24 24"
@@ -258,8 +252,7 @@
       </button>
       <button
         type="button"
-        class="ai-icon-btn"
-        class:active={showHistory}
+        class={["ai-icon-btn", { active: showHistory }]}
         onclick={() => onToggleHistory?.()}
         title={t("ai.chat_history", { default: "Chat history" })}
         aria-label={t("ai.chat_history", { default: "Chat history" })}
@@ -320,8 +313,7 @@
         {#each AI_PROVIDERS as prov (prov.id)}
           <button
             type="button"
-            class="ai-provider-tab"
-            class:active={selectedProvider === prov.id}
+            class={["ai-provider-tab", { active: selectedProvider === prov.id }]}
             onclick={() => handleSelectProviderTab(prov.id)}
           >
             {prov.label.split(" ")[0]}
@@ -385,8 +377,7 @@
           {#each currentPresets as preset (preset)}
             <button
               type="button"
-              class="ai-preset-chip"
-              class:active={effectiveModel === preset && effectiveProvider === selectedProvider}
+              class={["ai-preset-chip", { active: effectiveModel === preset && effectiveProvider === selectedProvider }]}
               onclick={() => applyModelChoice(selectedProvider, preset)}
             >
               {preset}
@@ -400,8 +391,7 @@
           {#each availableModels as modelName (modelName)}
             <button
               type="button"
-              class="ai-model-option"
-              class:active={effectiveModel === modelName && effectiveProvider === selectedProvider}
+              class={["ai-model-option", { active: effectiveModel === modelName && effectiveProvider === selectedProvider }]}
               onclick={() => applyModelChoice(selectedProvider, modelName)}
             >
               <span>{modelName}</span>

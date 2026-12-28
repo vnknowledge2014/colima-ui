@@ -123,7 +123,7 @@
 <div class="editor">
   <ul class="rules">
     {#each rules as rule (rule.id)}
-      <li class:disabled={!rule.enabled}>
+      <li class={{ disabled: !rule.enabled }}>
         <div class="rule-main">
           <span class="rule-name">{rule.name}</span>
           <span class="rule-detail">{describe(rule)}</span>

@@ -161,11 +161,11 @@
     >
       <!-- The icon set has no chevron; the group headers in Containers use this
            same glyph for the same purpose. -->
-      <span class="model-picker-caret" class:open>▾</span>
+      <span class={["model-picker-caret", { open }]}>▾</span>
     </button>
 
     {#if open}
-      <ul class="model-picker-list" class:up={dropUp} id="model-picker-list" role="listbox" bind:this={listEl}>
+      <ul class={["model-picker-list", { up: dropUp }]} id="model-picker-list" role="listbox" bind:this={listEl}>
         {#if fetching}
           <li class="model-picker-empty"><span class="spinner"></span> Fetching models…</li>
         {:else if models.length === 0}
@@ -177,8 +177,7 @@
             <li>
               <button
                 type="button"
-                class="model-picker-option"
-                class:selected={model === value}
+                class={["model-picker-option", { selected: model === value }]}
                 data-highlighted={i === highlighted}
                 role="option"
                 aria-selected={model === value}

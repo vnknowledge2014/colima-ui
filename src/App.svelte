@@ -58,8 +58,8 @@
   // plain -webkit-app-region CSS is unreliable in macOS WKWebView with an
   // overlay titlebar. Pages swap headers on navigation, so re-tag on DOM
   // changes instead of tagging each page's markup.
-  function windowDragRegion(node: HTMLElement) {
-    if (!isRunningInTauri()) return {};
+  function windowDragRegion(node: HTMLElement): (() => void) | void {
+    if (!isRunningInTauri()) return;
     const tag = () => {
       node.querySelectorAll<HTMLElement>(".content-header, .sidebar-header").forEach((el) => {
         if (!el.hasAttribute("data-tauri-drag-region")) el.setAttribute("data-tauri-drag-region", "");
@@ -68,7 +68,7 @@
     tag();
     const observer = new MutationObserver(tag);
     observer.observe(node, { childList: true, subtree: true });
-    return { destroy: () => observer.disconnect() };
+    return () => observer.disconnect();
   }
 
   let showWizard = $state(false);
@@ -170,8 +170,8 @@
   class="app-layout {isTauri ? 'tauri-app' : ''}"
   data-shell-tier={layoutState.shellTier}
   data-sidebar-mode={layoutState.sidebarMode}
-  use:windowDragRegion
-  use:observeShellLayout
+  {@attach windowDragRegion}
+  {@attach observeShellLayout}
 >
   {#if layoutState.sidebarMode === "drawer" && layoutState.sidebarDrawerOpen}
     <button

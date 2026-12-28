@@ -484,7 +484,7 @@
       <div class="nav-section">
         <div class="nav-section-label">{group.label}</div>
         {#each group.items as item (item.id)}
-          {@const isPanelToggle = item.id === "ai-chat"}
+          {const isPanelToggle = $derived(item.id === "ai-chat")}
           <!-- The panel toggle carries two cues: the ◧/◫ glyph below is the
                visual one, its `title` the text one. The glyph alone is too
                small to explain why this item behaves unlike every other. -->

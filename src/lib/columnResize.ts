@@ -1,8 +1,8 @@
-export function columnResize(node: HTMLElement): { destroy: () => void } {
+export function columnResize(node: HTMLElement): () => void {
   const header = node.querySelector<HTMLElement>(".vtable-header");
-  if (!header) return { destroy: () => {} };
+  if (!header) return () => {};
   const cells = Array.from(header.querySelectorAll<HTMLElement>(".vtable-header-cell"));
-  if (cells.length < 3) return { destroy: () => {} };
+  if (cells.length < 3) return () => {};
 
   const MIN_WIDTH = 64;
   const handles: { el: HTMLElement; onDown: (e: PointerEvent) => void; onDblClick: () => void }[] = [];
@@ -40,13 +40,11 @@ export function columnResize(node: HTMLElement): { destroy: () => void } {
     handles.push({ el: handle, onDown, onDblClick });
   }
 
-  return {
-    destroy() {
-      for (const { el, onDown, onDblClick } of handles) {
-        el.removeEventListener("pointerdown", onDown);
-        el.removeEventListener("dblclick", onDblClick);
-        el.remove();
-      }
-    },
+  return () => {
+    for (const { el, onDown, onDblClick } of handles) {
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("dblclick", onDblClick);
+      el.remove();
+    }
   };
 }

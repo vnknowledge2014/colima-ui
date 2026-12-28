@@ -435,8 +435,7 @@
             {t("gap.kpi_pending_approvals", { default: "Pending Approvals" })}
           </div>
           <div
-            class="gap-kpi-value"
-            class:has-pending={status.pendingApprovals > 0}
+            class={["gap-kpi-value", { "has-pending": status.pendingApprovals > 0 }]}
           >
             {status.pendingApprovals}
           </div>

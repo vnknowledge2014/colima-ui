@@ -136,7 +136,7 @@
         bind:value={selectedProfile}
       >
         {#each instances as inst (inst.name)}
-          {@const p = inst.name === "colima" ? "default" : inst.name.replace("colima-", "")}
+          {const p = $derived(inst.name === "colima" ? "default" : inst.name.replace("colima-", ""))}
           <option value={p}>{inst.name}</option>
         {/each}
       </select>
@@ -193,7 +193,7 @@
   {:else if models.length > 0}
     <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px;">
       {#each models as model (model.name)}
-        {@const isLoading = actionLoading?.startsWith(model.name)}
+        {const isLoading = $derived(actionLoading?.startsWith(model.name))}
         <div class="card" style="opacity: {isLoading ? 0.6 : 1}; min-width: 0;">
           <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px;">
             <div style="flex: 1; min-width: 0;">

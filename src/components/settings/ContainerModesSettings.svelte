@@ -150,7 +150,7 @@
           {/if}
           <div class="cms-grid">
             {#each CONTAINER_MODES as mode (mode)}
-              {@const rec = suggestion.modes[mode]}
+              {const rec = $derived(suggestion.modes[mode])}
               {#if rec}
                 <div class="cms-sug-item">
                   <div class="cms-card-head">
@@ -229,9 +229,9 @@
 
       <div class="cms-grid">
         {#each CONTAINER_MODES as mode (mode)}
-          {@const snap = overview.modes.find((m) => m.mode === mode)}
+          {const snap = $derived(overview.modes.find((m) => m.mode === mode))}
           {#if snap}
-            <div class="cms-mode-card" class:active={overview.activeMode === mode}>
+            <div class={["cms-mode-card", { active: overview.activeMode === mode }]}>
               <div class="cms-card-head">
                 <strong>{modeLabel(mode)}</strong>
                 <span class="badge">{snap.initialized ? `${snap.savedCount}` : t("modes.uninit_short", { default: "Empty" })}</span>

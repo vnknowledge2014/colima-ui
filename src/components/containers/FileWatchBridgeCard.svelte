@@ -124,9 +124,9 @@
   {:else}
     <div class="watch-bridge-list">
       {#each mounts as mount (`${mount.hostPath}:${mount.guestPath}`)}
-        {@const bridge = activeBridgeForMount(mount)}
-        {@const mountKey = `${mount.hostPath}:${mount.guestPath}`}
-        {@const isBusy = busyKey === mountKey || (bridge && busyKey === bridge.id)}
+        {const bridge = $derived(activeBridgeForMount(mount))}
+        {const mountKey = $derived(`${mount.hostPath}:${mount.guestPath}`)}
+        {const isBusy = $derived(busyKey === mountKey || (bridge && busyKey === bridge.id))}
         <div class="watch-bridge-row {bridge ? 'is-running' : ''}">
           <div class="watch-bridge-paths">
             <div class="watch-bridge-path-line">
@@ -204,7 +204,7 @@
       {/each}
 
       {#each unmatchedActiveBridges as bridge (bridge.id)}
-        {@const isBusy = busyKey === bridge.id}
+        {const isBusy = $derived(busyKey === bridge.id)}
         <div class="watch-bridge-row is-running">
           <div class="watch-bridge-paths">
             <div class="watch-bridge-path-line">

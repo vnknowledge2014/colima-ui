@@ -39,7 +39,7 @@
   <h1>{t("environment.title", { default: "Environment" })}</h1>
   <div class="content-header-actions">
     <button type="button" class="btn btn-ghost" onclick={refresh} disabled={loading}>
-      <span class:env-spin={loading} aria-hidden="true">↻</span> {t("environment.refresh", { default: "Re-scan" })}
+      <span class={{ "env-spin": loading }} aria-hidden="true">↻</span> {t("environment.refresh", { default: "Re-scan" })}
     </button>
   </div>
 </div>

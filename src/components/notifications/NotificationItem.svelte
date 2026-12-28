@@ -123,17 +123,13 @@
 </script>
 
 <li
-  class="item status-{entry.status}"
-  class:unread={!entry.read}
-  class:announcement={!!entry.announcement}
-  class:severity-critical={entry.announcement?.severity === "critical"}
-  class:severity-warning={entry.announcement?.severity === "warning"}
+  class={[`item status-${entry.status}`, { unread: !entry.read, announcement: !!entry.announcement, "severity-critical": entry.announcement?.severity === "critical", "severity-warning": entry.announcement?.severity === "warning" }]}
 >
   <div class="head">
     <!-- The glyph spins, not the chip: rotating the tinted square would read as
          the whole row churning rather than one operation being in flight. -->
     <span class="icon-chip" aria-hidden="true">
-      <span class="glyph" class:spin={running}>{icon}</span>
+      <span class={["glyph", { spin: running }]}>{icon}</span>
     </span>
     <span class="title">
       {entry.title}{#if entry.count > 1}<span class="count">×{entry.count}</span>{/if}
@@ -164,8 +160,7 @@
       >
         <!-- Indeterminate rather than pretending to a percentage it cannot know. -->
         <div
-          class="fill"
-          class:indeterminate={percent === null}
+          class={["fill", { indeterminate: percent === null }]}
           style="width: {percent ?? 100}%"
         ></div>
       </div>

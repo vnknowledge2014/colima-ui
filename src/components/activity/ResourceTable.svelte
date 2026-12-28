@@ -62,7 +62,7 @@
   <thead>
     <tr>
       {#each columns as col (col.key)}
-        <th class:numeric={col.numeric}>
+        <th class={{ numeric: col.numeric }}>
           <button type="button" onclick={() => onSort(col.key)}>
             {col.label}
             {#if sortKey === col.key}<span class="caret">{sortAsc ? "▲" : "▼"}</span>{/if}
@@ -75,8 +75,7 @@
   <tbody>
     {#each sorted as row (row.containerId)}
       <tr
-        class:selected={selectedId === row.containerId}
-        class:stale={history.isStale(row.containerId)}
+        class={{ selected: selectedId === row.containerId, stale: history.isStale(row.containerId) }}
         onclick={() => onSelect(row)}
       >
         <td class="name" title={row.name}>{row.name}</td>

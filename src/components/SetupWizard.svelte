@@ -333,11 +333,11 @@
       {#if availableMethods.length > 1}
         <div style="display: flex; gap: 6px; margin-bottom: 20px; flex-wrap: wrap;">
           {#each availableMethods as m (m)}
-            {@const info = METHOD_LABELS[m]}
-            {@const isActive = installMethod === m}
-            {@const pmInfo = platform?.package_managers.find(pm => pm.name === m)}
-            {@const isManual = m === "manual"}
-            {@const isAvailable = isManual || pmInfo?.available}
+            {const info = $derived(METHOD_LABELS[m])}
+            {const isActive = $derived(installMethod === m)}
+            {const pmInfo = $derived(platform?.package_managers.find(pm => pm.name === m))}
+            {const isManual = $derived(m === "manual")}
+            {const isAvailable = $derived(isManual || pmInfo?.available)}
             <button
               class="btn {isActive ? 'btn-primary' : 'btn-ghost'}"
               style="font-size: var(--text-xs); padding: 6px 12px; opacity: {isAvailable ? 1 : 0.5}; display: flex; align-items: center; gap: 4px;"
