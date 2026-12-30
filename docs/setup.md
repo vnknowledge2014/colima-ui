@@ -16,6 +16,22 @@ Canonical checklist for setting up a ColimaUI development environment, running C
     sudo apt-get update
     sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
     ```
+  - **NixOS (`flake.nix` & AppImage)**:
+    ```bash
+    # Run the official release AppImage immediately:
+    nix-shell -p appimage-run --run "appimage-run ./ColimaUI_0.4.0_amd64.AppImage"
+
+    # Or enter the reproducible dev/build shell from the repo root (flake.nix):
+    nix develop
+    # Wayland / NVIDIA WebKitGTK workaround (if the window renders blank):
+    WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev
+    ```
+    For declarative `/etc/nixos/configuration.nix` support (running AppImage directly and standalone `cui`/`colimaui` CLI tarballs):
+    ```nix
+    programs.appimage = { enable = true; binfmt = true; };
+    programs.nix-ld.enable = true;
+    environment.systemPackages = with pkgs; [ colima docker lima kubectl trivy ];
+    ```
 
 ### Runtime Tools
 - **Required for container workflows**: `colima`, `docker`, `limactl`

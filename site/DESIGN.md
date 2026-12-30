@@ -1,7 +1,7 @@
 # DESIGN.md — ColimaUI Website
 
 ## Overview
-Native desktop control plane website using Frost and slate minimalism, live product fragments, and zero-slop engineering copy for ColimaUI v0.4.0.
+Native desktop control plane website using Frost and slate minimalism, an opening launch film stage, live product fragments, and NixOS support for ColimaUI v0.4.0.
 
 ## Colors
 - Light: canvas `#f7f9fa`, surface `#ecf0f2`, sunk `#dfe6e9`, ink `#1f3038`, ink-2 `#384b54`, muted `#4a5a62`, accent `#0b6671`, accent-ink `#ffffff`, link `#0b6671`, ok `#166246`, warn `#8a4b06`.
@@ -10,11 +10,11 @@ Native desktop control plane website using Frost and slate minimalism, live prod
 ## Typography
 - Display: Switzer 600, tracking `-0.04em`, leading `0.95`, sentence case.
 - Body: Switzer 400–500, `17px` base, leading `1.5`, max `65ch`.
-- Mono: `JetBrains Mono` strictly inside `<code>`, `<pre>`, `<kbd>` with `tabular-nums`.
+- Mono: `ui-monospace` strictly inside `<code>`, `<pre>`, `<kbd>`, `<samp>` with `tabular-nums`.
 
 ## Layout
 - 4px grid. Margins `clamp(16px, 3vw, 32px)`. Desktop max `1376px`.
-- Sections alternate geometry: split hero frame, 5/7 live output sheet, run-in reading column, slider stat field, sticky FAQ tiles, inline blank CTA, quiet 3-col footer.
+- Story order: launch film hero stage (`opening-film`), feature demo + interactive cockpit + 5 surfaces, sticky SVG architecture, slider stat field, tabbed OS install (macOS/Linux/NixOS/Agents), sticky FAQ, inline blank CTA.
 - Mobile (`<= 640px`): single stack, `>= 44px` tap targets, zero horizontal overflow.
 
 ## Elevation & Depth
@@ -26,13 +26,13 @@ Native desktop control plane website using Frost and slate minimalism, live prod
 
 ## Components
 - Plain top nav (wordmark, 4 links, EN/VI, theme toggle, 1 CTA) with native `popover` mobile menu.
-- Interactive `[data-ui]` cockpit fragments: Container Mode switcher, System-1 router, and SVG node inspector.
+- Interactive `[data-ui]` fragments: cinema player (chapter seek, mute, replay), Container Mode switcher, System-1 router, and OS install tabs.
 - Native `<details>` accordion tiles that fill with accent color when open.
 
 ## Motion & Game-Feel
-- Pinned sticky story + scroll-driven `view()` entry animations (`transform` and `opacity` only).
-- `180ms` ease-out control feedback. `prefers-reduced-motion: reduce` disables travel instantly.
+- GSAP ScrollTrigger opening-film stage (`stage.js`/`stage.css`, Lenis smoothing on desktop) plus CSS `view()` entry animations.
+- `180ms` ease-out control feedback. `prefers-reduced-motion: reduce` rests at finished state instantly.
 
 ## Do's and Don'ts
-- Do: keep headings <= 2 lines, use real screenshots, hold WCAG AA >= 4.5:1, credit upstream tools.
+- Do: keep headings <= 2 lines, use real screenshots/video, hold WCAG AA >= 4.5:1, verify provenance.
 - Don't: use purple gradients, glassmorphism, resting shadows, emoji chrome, eyebrow chips, or hype copy.

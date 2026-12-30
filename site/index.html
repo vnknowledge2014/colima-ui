@@ -4,30 +4,32 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
+  <script>document.documentElement.classList.add('js');</script>
   <script>
     try {
       document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
     } catch (_) {}
   </script>
-  <title>ColimaUI — Native Control Plane for Colima, Docker, Kubernetes &amp; AI Agents</title>
-  <meta name="description" content="ColimaUI v0.4.0 is a native desktop GUI, TUI, and CLI control plane for Colima, Docker, Kubernetes, and Linux VMs powered by GraphProtocol v2.2.0 (8 branches, 321 ops), Neural System-1, OTP Supervisor, and PQC receipts." />
+  <title>ColimaUI — Native Control Plane for Colima, Docker, Kubernetes &amp; NixOS</title>
+  <meta name="description" content="ColimaUI v0.4.0 is a native desktop GUI, TUI, and CLI control plane for Colima, Docker, Kubernetes, and Linux VMs on macOS, Linux, and NixOS — powered by GraphProtocol v2.2.0 (8 branches, 321 ops), Neural System-1, OTP Supervisor, and PQC receipts." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://vnknowledge2014.github.io/colima-ui/" />
   <meta property="og:title" content="ColimaUI v0.4.0 — Native Control Plane for Colima &amp; GraphProtocol v2.2.0" />
-  <meta property="og:description" content="Manage Docker, Kubernetes, Linux VMs, Container Modes, and zero-token System-1 routing through one local GraphProtocol v2.2.0 gateway." />
+  <meta property="og:description" content="Watch the product launch film, explore the live cockpit, and install natively on macOS, Linux, or NixOS." />
   <meta property="og:image" content="https://vnknowledge2014.github.io/colima-ui/assets/og-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="ColimaUI v0.4.0" />
-  <meta name="twitter:description" content="Native macOS &amp; Linux GUI, TUI, and CLI for Colima, Docker, Kubernetes, and AI agents." />
+  <meta name="twitter:description" content="Native macOS, Linux &amp; NixOS GUI, TUI, and CLI for Colima, Docker, Kubernetes, and AI agents." />
   <meta name="twitter:image" content="https://vnknowledge2014.github.io/colima-ui/assets/og-preview.png" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="alternate icon" type="image/png" href="./assets/favicon.png" />
-  <link rel="preload" as="image" href="./assets/containers-modes.webp" fetchpriority="high" />
+  <link rel="preload" as="image" href="./assets/launch-poster.webp" fetchpriority="high" />
   <link rel="preconnect" href="https://api.fontshare.com" />
   <link rel="preconnect" href="https://cdn.fontshare.com" crossorigin />
   <link rel="preload" as="style" href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600&display=swap" />
   <link href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600&display=swap" rel="stylesheet" /></noscript>
+  <link rel="stylesheet" href="./scenes/stage.css" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -78,18 +80,90 @@
   </header>
 
   <main id="main-content">
-    <section class="hero" id="top" aria-labelledby="hero-heading">
-      <div class="hero-copy motion-item">
-        <h1 id="hero-heading" data-i18n="hero.title">Control Colima natively.</h1>
-        <p class="hero-lead" data-i18n="hero.lead">Manage Docker, Kubernetes, Linux VMs, and AI agents through one local GraphProtocol v2.2.0 gateway.</p>
-        <div class="hero-actions">
-          <a class="btn-primary" href="https://github.com/vnknowledge2014/colima-ui/releases/latest" data-i18n="hero.cta_primary">Download v0.4.0</a>
-          <a class="btn-link" href="#cockpit" data-i18n="hero.cta_secondary">Try live cockpit</a>
+    <section class="hero scene" id="top" data-scene="opening-film" data-options='{"hold":0.85}' aria-labelledby="hero-heading">
+      <div class="scene-stage hero-stage-inner">
+        <div class="hero-copy" data-move>
+          <h1 id="hero-heading" data-i18n="hero.title">Control Colima natively.</h1>
+          <p class="hero-lead" data-i18n="hero.lead">Manage Docker, Kubernetes, Linux VMs, and AI agents through one local GraphProtocol v2.2.0 gateway.</p>
+          <div class="hero-actions">
+            <a class="btn-primary" href="https://github.com/vnknowledge2014/colima-ui/releases/latest" data-i18n="hero.cta_primary">Download v0.4.0</a>
+            <a class="btn-link" href="#showcase" data-i18n="hero.cta_secondary">Watch feature demo</a>
+          </div>
+        </div>
+
+        <div class="film-theater" data-ui data-move aria-label="ColimaUI v0.4.0 product launch film">
+          <div class="film-screen">
+            <video
+              id="promo-video"
+              poster="./assets/launch-poster.webp"
+              width="1280"
+              height="720"
+              preload="metadata"
+              muted
+              loop
+              playsinline
+              fetchpriority="high"
+            >
+              <source src="./assets/colimaui-launch.webm" type="video/webm" />
+              <source src="./assets/colimaui-launch.mp4" type="video/mp4" />
+            </video>
+          </div>
+          <div class="film-progress" role="presentation">
+            <div class="film-progress-fill" id="film-progress-fill"></div>
+          </div>
+          <div class="film-bar">
+            <div class="film-controls" role="group" aria-label="Film playback controls">
+              <button type="button" class="film-btn" id="film-play-btn" aria-pressed="false" data-i18n="film.pause">Pause</button>
+              <button type="button" class="film-btn" id="film-sound-btn" aria-pressed="true" data-i18n="film.unmute">Sound on</button>
+              <button type="button" class="film-btn" id="film-replay-btn" data-i18n="film.replay">Replay</button>
+              <button type="button" class="film-btn" id="film-full-btn" data-i18n="film.fullscreen">Fullscreen</button>
+              <code class="film-time" id="film-time">0:00 / 0:28</code>
+            </div>
+            <div class="film-chapters" role="group" aria-label="Launch film chapters" data-move>
+              <button type="button" class="chapter-btn is-active" data-seek="0">0:00 Reveal</button>
+              <button type="button" class="chapter-btn" data-seek="4">0:04 Modes</button>
+              <button type="button" class="chapter-btn" data-seek="9">0:09 System-1</button>
+              <button type="button" class="chapter-btn" data-seek="14.5">0:14 GAP</button>
+              <button type="button" class="chapter-btn" data-seek="24">0:24 Launch</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-metrics" data-move aria-label="Verified v0.4.0 metrics">
+          <div class="metric-item"><strong>8</strong><span data-i18n="metrics.branches">NGC branches</span></div>
+          <div class="metric-item"><strong>321</strong><span data-i18n="metrics.ops">Typed GraphQL ops</span></div>
+          <div class="metric-item"><strong>0 tok</strong><span data-i18n="metrics.s1">System-1 fast path</span></div>
+          <div class="metric-item"><strong>&lt; 5 ms</strong><span data-i18n="metrics.cli">cui CLI local call</span></div>
         </div>
       </div>
+    </section>
 
-      <div class="hero-stage" id="cockpit">
-        <div class="cockpit-shell motion-item" data-ui aria-label="Interactive ColimaUI Control Plane Cockpit">
+    <section class="showcase" id="showcase" aria-labelledby="showcase-heading">
+      <div class="showcase-head motion-item">
+        <h2 id="showcase-heading" data-i18n="showcase.heading">Watch the feature demo.</h2>
+        <p class="section-intro" data-i18n="showcase.intro">See live walkthrough footage beside the interactive Container Modes and System-1 router cockpit.</p>
+      </div>
+
+      <div class="demo-cockpit-grid">
+        <figure class="video-tile motion-item">
+          <video
+            id="walkthrough-video"
+            data-src="./assets/walkthrough.webm"
+            poster="./assets/containers-modes.webp"
+            width="1200"
+            height="750"
+            preload="none"
+            muted
+            loop
+            playsinline
+          ></video>
+          <figcaption class="video-caption">
+            <span data-i18n="showcase.video_label">Silent walkthrough of modes, instances, slash commands, and GAP settings.</span>
+            <button type="button" class="video-toggle" id="video-toggle" aria-pressed="true" data-i18n="showcase.play">Play video</button>
+          </figcaption>
+        </figure>
+
+        <div class="cockpit-shell motion-item" id="cockpit" data-ui aria-label="Interactive ColimaUI Control Plane Cockpit">
           <div class="cockpit-topbar">
             <div class="cockpit-brand">
               <img src="./assets/colima-icon.webp" alt="" width="18" height="18" />
@@ -198,19 +272,9 @@
         </div>
       </div>
 
-      <div class="hero-metrics motion-item" aria-label="Verified v0.4.0 metrics">
-        <div class="metric-item"><strong>8</strong><span data-i18n="metrics.branches">NGC branches</span></div>
-        <div class="metric-item"><strong>321</strong><span data-i18n="metrics.ops">Typed GraphQL ops</span></div>
-        <div class="metric-item"><strong>0 tok</strong><span data-i18n="metrics.s1">System-1 fast path</span></div>
-        <div class="metric-item"><strong>&lt; 5 ms</strong><span data-i18n="metrics.cli">cui CLI local call</span></div>
-      </div>
-    </section>
-
-    <section class="showcase" id="showcase" aria-labelledby="showcase-heading">
       <div class="showcase-grid">
         <div class="showcase-index motion-item">
-          <h2 id="showcase-heading" data-i18n="showcase.heading">Inspect real surfaces.</h2>
-          <p class="section-intro" data-i18n="showcase.intro">Pick a surface to preview its captured desktop screen and key controls.</p>
+          <h3 data-i18n="showcase.surfaces_heading">Real desktop surfaces.</h3>
           <div class="surface-list" role="tablist" aria-label="ColimaUI screens">
             <button type="button" role="tab" aria-selected="true" class="surface-btn is-active" data-surface="containers" data-i18n="showcase.s_containers">Container modes</button>
             <button type="button" role="tab" aria-selected="false" class="surface-btn" data-surface="dashboard" data-i18n="showcase.s_dashboard">Dashboard</button>
@@ -229,53 +293,33 @@
               alt="ColimaUI Containers page showing Minimum, Normal, and Maximum mode bar with running Docker containers"
               width="1200"
               height="750"
-              fetchpriority="high"
+              loading="lazy"
             />
           </figure>
         </div>
       </div>
 
-      <div class="media-strip">
-        <figure class="video-tile motion-item">
-          <video
-            id="walkthrough-video"
-            data-src="./assets/walkthrough.webm"
-            poster="./assets/containers-modes.webp"
-            width="1200"
-            height="750"
-            preload="none"
-            muted
-            loop
-            playsinline
-          ></video>
-          <figcaption class="video-caption">
-            <span data-i18n="showcase.video_label">Silent walkthrough of modes, instances, slash commands, and GAP settings.</span>
-            <button type="button" class="video-toggle" id="video-toggle" aria-pressed="false" data-i18n="showcase.pause">Pause video</button>
-          </figcaption>
-        </figure>
-
-        <div class="thumb-grid" aria-label="All product screenshots">
-          <button type="button" class="thumb-card motion-item is-active" data-surface="containers">
-            <img src="./assets/thumb-containers-modes.webp" alt="Container modes screenshot" width="480" height="300" loading="lazy" />
-            <span>Container modes</span>
-          </button>
-          <button type="button" class="thumb-card motion-item" data-surface="dashboard">
-            <img src="./assets/thumb-dashboard.webp" alt="Dashboard overview screenshot" width="480" height="300" loading="lazy" />
-            <span>Dashboard</span>
-          </button>
-          <button type="button" class="thumb-card motion-item" data-surface="instances">
-            <img src="./assets/thumb-instances-sync.webp" alt="Instances sync screenshot" width="480" height="300" loading="lazy" />
-            <span>Instance sync</span>
-          </button>
-          <button type="button" class="thumb-card motion-item" data-surface="assistant">
-            <img src="./assets/thumb-ai-assistant.webp" alt="AI Assistant slash palette screenshot" width="480" height="300" loading="lazy" />
-            <span>AI assistant</span>
-          </button>
-          <button type="button" class="thumb-card motion-item" data-surface="gap">
-            <img src="./assets/thumb-gap-protocol.webp" alt="GraphProtocol v2.2.0 settings screenshot" width="480" height="300" loading="lazy" />
-            <span>GAP protocol</span>
-          </button>
-        </div>
+      <div class="thumb-grid" aria-label="All product screenshots">
+        <button type="button" class="thumb-card motion-item is-active" data-surface="containers">
+          <img src="./assets/thumb-containers-modes.webp" alt="Container modes screenshot" width="480" height="300" loading="lazy" />
+          <span>Container modes</span>
+        </button>
+        <button type="button" class="thumb-card motion-item" data-surface="dashboard">
+          <img src="./assets/thumb-dashboard.webp" alt="Dashboard overview screenshot" width="480" height="300" loading="lazy" />
+          <span>Dashboard</span>
+        </button>
+        <button type="button" class="thumb-card motion-item" data-surface="instances">
+          <img src="./assets/thumb-instances-sync.webp" alt="Instances sync screenshot" width="480" height="300" loading="lazy" />
+          <span>Instance sync</span>
+        </button>
+        <button type="button" class="thumb-card motion-item" data-surface="assistant">
+          <img src="./assets/thumb-ai-assistant.webp" alt="AI Assistant slash palette screenshot" width="480" height="300" loading="lazy" />
+          <span>AI assistant</span>
+        </button>
+        <button type="button" class="thumb-card motion-item" data-surface="gap">
+          <img src="./assets/thumb-gap-protocol.webp" alt="GraphProtocol v2.2.0 settings screenshot" width="480" height="300" loading="lazy" />
+          <span>GAP protocol</span>
+        </button>
       </div>
     </section>
 
@@ -424,7 +468,7 @@
     <section class="install-section" id="install" aria-labelledby="install-heading">
       <div class="install-head motion-item">
         <h2 id="install-heading" data-i18n="install.heading">Install ColimaUI v0.4.0.</h2>
-        <p class="section-intro" data-i18n="install.intro">Download unsigned direct artifacts with provenance attestations, or use the community-signed Apple Silicon Homebrew cask.</p>
+        <p class="section-intro" data-i18n="install.intro">Install natively on macOS, Linux, or NixOS with build-provenance attestations, or connect AI agents over MCP and GAP.</p>
       </div>
 
       <div class="install-table-wrap motion-item">
@@ -463,6 +507,12 @@
               <td data-label="Link"><a href="https://github.com/vnknowledge2014/colima-ui/releases/latest">Release asset</a></td>
             </tr>
             <tr>
+              <td data-label="Platform">NixOS</td>
+              <td data-label="Artifact"><code>flake.nix · appimage-run</code></td>
+              <td data-label="Architecture">x86_64 / arm64</td>
+              <td data-label="Link"><a href="https://github.com/vnknowledge2014/colima-ui/blob/main/flake.nix">Flake source</a></td>
+            </tr>
+            <tr>
               <td data-label="Platform">Standalone CLI &amp; MCP</td>
               <td data-label="Artifact"><code>cui-*.tar.gz</code></td>
               <td data-label="Architecture">macOS ARM64 / Intel, Linux</td>
@@ -472,40 +522,104 @@
         </table>
       </div>
 
-      <div class="snippet-grid">
-        <div class="snippet-card motion-item" data-ui>
-          <div class="snippet-head">
-            <span data-i18n="install.brew_label">Apple Silicon Homebrew (signed)</span>
-            <button type="button" class="copy-btn" data-copy-target="cmd-brew">Copy</button>
-          </div>
-          <pre><code id="cmd-brew">brew install --cask georgeharker/colima-ui/colima-ui
-gh attestation verify ColimaUI_0.4.0_aarch64.dmg -R vnknowledge2014/colima-ui</code></pre>
+      <div class="os-tabs-shell motion-item" data-ui>
+        <div class="os-tablist" role="tablist" aria-label="Install method by operating system">
+          <button type="button" role="tab" id="ostab-macos" aria-selected="true" aria-controls="ospanel-macos" class="os-tab is-active">macOS</button>
+          <button type="button" role="tab" id="ostab-linux" aria-selected="false" aria-controls="ospanel-linux" class="os-tab">Linux</button>
+          <button type="button" role="tab" id="ostab-nixos" aria-selected="false" aria-controls="ospanel-nixos" class="os-tab">NixOS</button>
+          <button type="button" role="tab" id="ostab-agents" aria-selected="false" aria-controls="ospanel-agents" class="os-tab">AI Agents</button>
         </div>
 
-        <div class="snippet-card motion-item" data-ui>
-          <div class="snippet-head">
-            <span data-i18n="install.mcp_label">MCP stdio server config</span>
-            <button type="button" class="copy-btn" data-copy-target="cmd-mcp">Copy</button>
+        <div id="ospanel-macos" role="tabpanel" aria-labelledby="ostab-macos" class="os-panel">
+          <div class="snippet-card">
+            <div class="snippet-head">
+              <span data-i18n="install.brew_label">Apple Silicon Homebrew (signed) &amp; attestation</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-brew">Copy</button>
+            </div>
+            <pre><code id="cmd-brew">brew install --cask georgeharker/colima-ui/colima-ui
+gh attestation verify ColimaUI_0.4.0_aarch64.dmg -R vnknowledge2014/colima-ui</code></pre>
           </div>
-          <pre><code id="cmd-mcp">{
+          <div class="snippet-card">
+            <div class="snippet-head">
+              <span data-i18n="install.gatekeeper_label">Clear quarantine for unsigned direct DMG</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-gatekeeper">Copy</button>
+            </div>
+            <pre><code id="cmd-gatekeeper">xattr -cr /Applications/ColimaUI.app
+open -a ColimaUI</code></pre>
+          </div>
+        </div>
+
+        <div id="ospanel-linux" role="tabpanel" aria-labelledby="ostab-linux" class="os-panel" hidden>
+          <div class="snippet-card">
+            <div class="snippet-head">
+              <span data-i18n="install.deb_label">Debian / Ubuntu (.deb package)</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-deb">Copy</button>
+            </div>
+            <pre><code id="cmd-deb">sudo apt install ./ColimaUI_0.4.0_amd64.deb
+gh attestation verify ColimaUI_0.4.0_amd64.deb -R vnknowledge2014/colima-ui</code></pre>
+          </div>
+          <div class="snippet-card">
+            <div class="snippet-head">
+              <span data-i18n="install.appimage_label">Universal AppImage</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-appimage">Copy</button>
+            </div>
+            <pre><code id="cmd-appimage">chmod +x ColimaUI_0.4.0_amd64.AppImage
+./ColimaUI_0.4.0_amd64.AppImage</code></pre>
+          </div>
+        </div>
+
+        <div id="ospanel-nixos" role="tabpanel" aria-labelledby="ostab-nixos" class="os-panel" hidden>
+          <div class="snippet-card">
+            <div class="snippet-head">
+              <span data-i18n="install.nix_run_label">Run AppImage immediately (appimage-run)</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-nix-run">Copy</button>
+            </div>
+            <pre><code id="cmd-nix-run">nix-shell -p appimage-run --run "appimage-run ./ColimaUI_0.4.0_amd64.AppImage"</code></pre>
+          </div>
+          <div class="snippet-card">
+            <div class="snippet-head">
+              <span data-i18n="install.nix_cfg_label">Declarative /etc/nixos/configuration.nix</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-nix-cfg">Copy</button>
+            </div>
+            <pre><code id="cmd-nix-cfg">programs.appimage = { enable = true; binfmt = true; };
+programs.nix-ld.enable = true;
+environment.systemPackages = with pkgs; [ colima docker lima kubectl trivy ];</code></pre>
+          </div>
+          <div class="snippet-card">
+            <div class="snippet-head">
+              <span data-i18n="install.nix_flake_label">Reproducible flake devShell &amp; Wayland tip</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-nix-flake">Copy</button>
+            </div>
+            <pre><code id="cmd-nix-flake">nix develop github:vnknowledge2014/colima-ui
+WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev</code></pre>
+          </div>
+        </div>
+
+        <div id="ospanel-agents" role="tabpanel" aria-labelledby="ostab-agents" class="os-panel" hidden>
+          <div class="snippet-card">
+            <div class="snippet-head">
+              <span data-i18n="install.mcp_label">MCP stdio server config</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-mcp">Copy</button>
+            </div>
+            <pre><code id="cmd-mcp">{
   "mcpServers": {
     "colima-ui": { "command": "cui", "args": ["mcp"] }
   }
 }</code></pre>
-        </div>
-
-        <div class="snippet-card motion-item" data-ui>
-          <div class="snippet-head">
-            <span data-i18n="install.gap_label">Master supergraph peer (gap.toml)</span>
-            <button type="button" class="copy-btn" data-copy-target="cmd-gap">Copy</button>
           </div>
-          <pre><code id="cmd-gap">[[branches]]
+          <div class="snippet-card">
+            <div class="snippet-head">
+              <span data-i18n="install.gap_label">Master supergraph peer (gap.toml)</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-gap">Copy</button>
+            </div>
+            <pre><code id="cmd-gap">[[branches]]
 id = "colima_ui"
 protocol = "peer"
 trust = "T2"
 [branches.peer]
 transport = "unix"
 endpoint = "unix:///Users/you/.gap/run/colima-ui.sock"</code></pre>
+          </div>
         </div>
       </div>
     </section>
@@ -521,6 +635,13 @@ endpoint = "unix:///Users/you/.gap/run/colima-ui.sock"</code></pre>
             <summary data-i18n="faq.q1">Unsigned macOS DMG warning?</summary>
             <div class="faq-body">
               <p data-i18n="faq.a1">Direct GitHub DMGs are unsigned today. Open System Settings, choose Privacy and Security, and click Open Anyway, or run xattr -cr /Applications/ColimaUI.app. Every artifact ships SHA256SUMS.txt and GitHub build-provenance attestations.</p>
+            </div>
+          </details>
+
+          <details class="faq-tile motion-item" name="faq">
+            <summary data-i18n="faq.q_nixos">Running ColimaUI on NixOS?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a_nixos">Run the official AppImage via appimage-run, or enable programs.appimage and programs.nix-ld inside configuration.nix. Use nix develop github:vnknowledge2014/colima-ui to build from source, and set WEBKIT_DISABLE_DMABUF_RENDERER=1 if Wayland or NVIDIA renders a blank window.</p>
             </div>
           </details>
 
@@ -548,7 +669,7 @@ endpoint = "unix:///Users/you/.gap/run/colima-ui.sock"</code></pre>
           <details class="faq-tile motion-item" name="faq">
             <summary data-i18n="faq.q5">Which platforms and licenses does ColimaUI use?</summary>
             <div class="faq-body">
-              <p data-i18n="faq.a5">ColimaUI runs natively on macOS Apple Silicon, macOS Intel, and Linux x86_64. All core desktop, TUI, CLI, MCP, and A2A features are MIT licensed, local-first, and require no account.</p>
+              <p data-i18n="faq.a5">ColimaUI runs natively on macOS Apple Silicon, macOS Intel, Linux x86_64, and NixOS. All core desktop, TUI, CLI, MCP, and A2A features are MIT licensed, local-first, and require no account.</p>
             </div>
           </details>
         </div>
@@ -586,6 +707,11 @@ endpoint = "unix:///Users/you/.gap/run/colima-ui.sock"</code></pre>
     <div class="footer-right">2026 · Built for <a href="https://github.com/abiosoft/colima">Colima</a></div>
   </footer>
 
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/ScrollTrigger.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/lenis@1.3.26/dist/lenis.min.js" defer></script>
+  <script src="./scenes/stage.js" defer></script>
+  <script src="./scenes/opening-film.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

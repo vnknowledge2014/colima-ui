@@ -13,7 +13,13 @@
       "hero.title": "Control Colima natively.",
       "hero.lead": "Manage Docker, Kubernetes, Linux VMs, and AI agents through one local GraphProtocol v2.2.0 gateway.",
       "hero.cta_primary": "Download v0.4.0",
-      "hero.cta_secondary": "Try live cockpit",
+      "hero.cta_secondary": "Watch feature demo",
+      "film.play": "Play",
+      "film.pause": "Pause",
+      "film.unmute": "Sound on",
+      "film.mute": "Mute",
+      "film.replay": "Replay",
+      "film.fullscreen": "Fullscreen",
       "cockpit.tab_modes": "Container modes",
       "cockpit.tab_router": "System-1 router",
       "cockpit.apply": "Apply mode",
@@ -21,8 +27,9 @@
       "metrics.ops": "Typed GraphQL ops",
       "metrics.s1": "System-1 fast path",
       "metrics.cli": "cui CLI local call",
-      "showcase.heading": "Inspect real surfaces.",
-      "showcase.intro": "Pick a surface to preview its captured desktop screen and key controls.",
+      "showcase.heading": "Watch the feature demo.",
+      "showcase.intro": "See live walkthrough footage beside the interactive Container Modes and System-1 router cockpit.",
+      "showcase.surfaces_heading": "Real desktop surfaces.",
       "showcase.s_containers": "Container modes",
       "showcase.s_dashboard": "Dashboard",
       "showcase.s_instances": "Instance sync",
@@ -49,13 +56,21 @@
       "stats.label": "Slash commands routed to System-1 per day",
       "stats.unit": "tokens saved / day",
       "install.heading": "Install ColimaUI v0.4.0.",
-      "install.intro": "Download unsigned direct artifacts with provenance attestations, or use the community-signed Apple Silicon Homebrew cask.",
-      "install.brew_label": "Apple Silicon Homebrew (signed)",
+      "install.intro": "Install natively on macOS, Linux, or NixOS with build-provenance attestations, or connect AI agents over MCP and GAP.",
+      "install.brew_label": "Apple Silicon Homebrew (signed) & attestation",
+      "install.gatekeeper_label": "Clear quarantine for unsigned direct DMG",
+      "install.deb_label": "Debian / Ubuntu (.deb package)",
+      "install.appimage_label": "Universal AppImage",
+      "install.nix_run_label": "Run AppImage immediately (appimage-run)",
+      "install.nix_cfg_label": "Declarative /etc/nixos/configuration.nix",
+      "install.nix_flake_label": "Reproducible flake devShell & Wayland tip",
       "install.mcp_label": "MCP stdio server config",
       "install.gap_label": "Master supergraph peer (gap.toml)",
       "faq.heading": "Common questions.",
       "faq.q1": "Unsigned macOS DMG warning?",
       "faq.a1": "Direct GitHub DMGs are unsigned today. Open System Settings, choose Privacy and Security, and click Open Anyway, or run xattr -cr /Applications/ColimaUI.app. Every artifact ships SHA256SUMS.txt and GitHub build-provenance attestations.",
+      "faq.q_nixos": "Running ColimaUI on NixOS?",
+      "faq.a_nixos": "Run the official AppImage via appimage-run, or enable programs.appimage and programs.nix-ld inside configuration.nix. Use nix develop github:vnknowledge2014/colima-ui to build from source, and set WEBKIT_DISABLE_DMABUF_RENDERER=1 if Wayland or NVIDIA renders a blank window.",
       "faq.q2": "How do System-1 and LLM providers share work?",
       "faq.a2": "System-1 handles deterministic routing and slash commands such as /status, /ps, /mode, and /diagnose with zero output tokens. Your configured LLM provider runs only when a prompt needs reasoning, root-cause analysis, or multi-step planning.",
       "faq.q3": "Can ColimaUI act as a child subgraph for another agent?",
@@ -63,7 +78,7 @@
       "faq.q4": "Does Container Modes sync with VM resources?",
       "faq.a4": "Yes. Each mode stores your last-used container set alongside CPU and RAM targets generated from host hardware. Switching modes updates containers fast and optionally resizes the Colima VM profile.",
       "faq.q5": "Which platforms and licenses does ColimaUI use?",
-      "faq.a5": "ColimaUI runs natively on macOS Apple Silicon, macOS Intel, and Linux x86_64. All core desktop, TUI, CLI, MCP, and A2A features are MIT licensed, local-first, and require no account.",
+      "faq.a5": "ColimaUI runs natively on macOS Apple Silicon, macOS Intel, Linux x86_64, and NixOS. All core desktop, TUI, CLI, MCP, and A2A features are MIT licensed, local-first, and require no account.",
       "cta.pre": "Start profile",
       "cta.mid": "locally",
       "cta.btn": "Copy command",
@@ -79,7 +94,13 @@
       "hero.title": "Điều khiển Colima gốc.",
       "hero.lead": "Quản lý Docker, Kubernetes, máy ảo Linux và AI agent qua một cổng GraphProtocol v2.2.0 ngay trên máy bạn.",
       "hero.cta_primary": "Tải v0.4.0",
-      "hero.cta_secondary": "Thử bảng điều khiển",
+      "hero.cta_secondary": "Xem demo tính năng",
+      "film.play": "Phát",
+      "film.pause": "Tạm dừng",
+      "film.unmute": "Bật tiếng",
+      "film.mute": "Tắt tiếng",
+      "film.replay": "Xem lại",
+      "film.fullscreen": "Toàn màn hình",
       "cockpit.tab_modes": "Chế độ container",
       "cockpit.tab_router": "Bộ định tuyến System-1",
       "cockpit.apply": "Áp dụng chế độ",
@@ -87,8 +108,9 @@
       "metrics.ops": "Phép toán GraphQL",
       "metrics.s1": "Đường nhanh System-1",
       "metrics.cli": "Lệnh CLI cui nội bộ",
-      "showcase.heading": "Xem giao diện thực tế.",
-      "showcase.intro": "Chọn từng màn hình để xem ảnh chụp thật từ ứng dụng desktop ColimaUI.",
+      "showcase.heading": "Xem video demo tính năng.",
+      "showcase.intro": "Xem bản quay thực tế song song bảng điều khiển tương tác Container Modes và System-1 router.",
+      "showcase.surfaces_heading": "Ảnh chụp thực tế từ desktop.",
       "showcase.s_containers": "Chế độ container",
       "showcase.s_dashboard": "Tổng quan",
       "showcase.s_instances": "Đồng bộ instance",
@@ -115,13 +137,21 @@
       "stats.label": "Số slash command xử lý bởi System-1 mỗi ngày",
       "stats.unit": "token tiết kiệm / ngày",
       "install.heading": "Cài đặt ColimaUI v0.4.0.",
-      "install.intro": "Tải bản phát hành trực tiếp kèm chứng thực nguồn gốc, hoặc dùng Homebrew cask do cộng đồng ký cho Apple Silicon.",
-      "install.brew_label": "Homebrew Apple Silicon (đã ký)",
+      "install.intro": "Cài đặt gốc trên macOS, Linux hoặc NixOS kèm chứng thực nguồn gốc, hoặc kết nối AI agent qua MCP và GAP.",
+      "install.brew_label": "Homebrew Apple Silicon (đã ký) & attestation",
+      "install.gatekeeper_label": "Gỡ cách ly cho bản DMG trực tiếp chưa ký",
+      "install.deb_label": "Debian / Ubuntu (gói .deb)",
+      "install.appimage_label": "AppImage đa bản phân phối",
+      "install.nix_run_label": "Chạy ngay AppImage trên NixOS (appimage-run)",
+      "install.nix_cfg_label": "Cấu hình khai báo /etc/nixos/configuration.nix",
+      "install.nix_flake_label": "Môi trường flake devShell & mẹo Wayland",
       "install.mcp_label": "Cấu hình máy chủ MCP stdio",
       "install.gap_label": "Kết nối supergraph tổng (gap.toml)",
       "faq.heading": "Câu hỏi thường gặp.",
       "faq.q1": "Cảnh báo macOS khi mở DMG?",
       "faq.a1": "Bản DMG tải trực tiếp trên GitHub hiện chưa ký Developer ID. Hãy mở System Settings → Privacy & Security → Open Anyway hoặc chạy xattr -cr /Applications/ColimaUI.app. Mọi tệp đều có SHA256SUMS.txt và attestation của GitHub.",
+      "faq.q_nixos": "Chạy ColimaUI trên NixOS thế nào?",
+      "faq.a_nixos": "Chạy trực tiếp tệp AppImage qua appimage-run hoặc bật programs.appimage và programs.nix-ld trong configuration.nix. Dùng nix develop github:vnknowledge2014/colima-ui để build từ mã nguồn, và đặt WEBKIT_DISABLE_DMABUF_RENDERER=1 nếu Wayland/NVIDIA hiển thị màn hình trắng.",
       "faq.q2": "System-1 và LLM phối hợp công việc ra sao?",
       "faq.a2": "System-1 xử lý định tuyến và các lệnh /status, /ps, /mode, /diagnose với 0 token đầu ra. LLM chỉ được gọi khi câu hỏi cần suy luận sâu, tìm nguyên nhân lỗi hoặc lập kế hoạch nhiều bước.",
       "faq.q3": "ColimaUI có làm subgraph con cho agent khác không?",
@@ -129,7 +159,7 @@
       "faq.q4": "Chế độ container có đồng bộ với tài nguyên VM không?",
       "faq.a4": "Có. Mỗi chế độ lưu tập container dùng lần cuối cùng mục tiêu CPU và RAM theo phần cứng máy. Khi đổi chế độ, container và cấu hình Colima được đồng bộ nhanh.",
       "faq.q5": "ColimaUI hỗ trợ nền tảng nào và dùng giấy phép gì?",
-      "faq.a5": "ColimaUI chạy gốc trên macOS Apple Silicon, macOS Intel và Linux x86_64. Mọi tính năng desktop, TUI, CLI, MCP và A2A đều theo giấy phép MIT, chạy ưu tiên nội bộ và không cần tài khoản.",
+      "faq.a5": "ColimaUI chạy gốc trên macOS Apple Silicon, macOS Intel, Linux x86_64 và NixOS. Mọi tính năng desktop, TUI, CLI, MCP và A2A đều theo giấy phép MIT, chạy ưu tiên nội bộ và không cần tài khoản.",
       "cta.pre": "Mở profile",
       "cta.mid": "nội bộ",
       "cta.btn": "Sao chép lệnh",
@@ -142,6 +172,54 @@
     if (savedLang === "vi" || savedLang === "en") currentLang = savedLang;
   } catch (_) {}
 
+  const promoVideo = document.getElementById("promo-video");
+  const filmPlayBtn = document.getElementById("film-play-btn");
+  const filmSoundBtn = document.getElementById("film-sound-btn");
+  const filmReplayBtn = document.getElementById("film-replay-btn");
+  const filmFullBtn = document.getElementById("film-full-btn");
+  const filmProgress = document.getElementById("film-progress-fill");
+  const filmTime = document.getElementById("film-time");
+  const chapterBtns = Array.from(document.querySelectorAll(".chapter-btn"));
+
+  const video = document.getElementById("walkthrough-video");
+  const videoToggle = document.getElementById("video-toggle");
+  const surfaceCaption = document.getElementById("surface-caption");
+  const slider = document.getElementById("cmd-slider");
+
+  function formatSec(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+  }
+
+  function syncFilmUI() {
+    if (!promoVideo) return;
+    const dict = I18N[currentLang];
+    if (filmPlayBtn) {
+      filmPlayBtn.textContent = promoVideo.paused ? dict["film.play"] : dict["film.pause"];
+      filmPlayBtn.setAttribute("aria-pressed", String(promoVideo.paused));
+    }
+    if (filmSoundBtn) {
+      filmSoundBtn.textContent = promoVideo.muted ? dict["film.unmute"] : dict["film.mute"];
+      filmSoundBtn.setAttribute("aria-pressed", String(promoVideo.muted));
+    }
+    const dur = Number.isFinite(promoVideo.duration) && promoVideo.duration > 0 ? promoVideo.duration : 28.5;
+    const cur = promoVideo.currentTime || 0;
+    if (filmProgress) {
+      filmProgress.style.transform = `scaleX(${Math.min(1, cur / dur)})`;
+    }
+    if (filmTime) {
+      filmTime.textContent = `${formatSec(cur)} / ${formatSec(dur)}`;
+    }
+    let activeChapter = chapterBtns[0];
+    for (const btn of chapterBtns) {
+      const target = Number(btn.getAttribute("data-seek") || 0);
+      if (cur >= target - 0.15) activeChapter = btn;
+    }
+    chapterBtns.forEach((btn) => btn.classList.toggle("is-active", btn === activeChapter));
+  }
+
   function applyLang(lang) {
     currentLang = lang;
     document.documentElement.lang = lang;
@@ -152,6 +230,7 @@
       if (key && dict[key]) el.textContent = dict[key];
     });
     updateSliderText(Number(slider?.value || 120));
+    syncFilmUI();
     if (video && videoToggle) {
       videoToggle.textContent = video.paused ? dict["showcase.play"] : dict["showcase.pause"];
     }
@@ -160,6 +239,58 @@
       const k = `showcase.c_${activeSurfaceBtn.getAttribute("data-surface")}`;
       if (dict[k]) surfaceCaption.textContent = dict[k];
     }
+  }
+
+  /* 0. Apple-style launch film controls */
+  if (promoVideo) {
+    promoVideo.addEventListener("timeupdate", syncFilmUI);
+    promoVideo.addEventListener("loadedmetadata", syncFilmUI);
+    promoVideo.addEventListener("play", syncFilmUI);
+    promoVideo.addEventListener("pause", syncFilmUI);
+    promoVideo.addEventListener("volumechange", syncFilmUI);
+
+    if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      promoVideo.play().catch(() => syncFilmUI());
+    } else {
+      syncFilmUI();
+    }
+
+    filmPlayBtn?.addEventListener("click", () => {
+      if (promoVideo.paused) {
+        promoVideo.play().catch(() => {});
+      } else {
+        promoVideo.pause();
+      }
+      syncFilmUI();
+    });
+
+    filmSoundBtn?.addEventListener("click", () => {
+      promoVideo.muted = !promoVideo.muted;
+      if (!promoVideo.muted && promoVideo.paused) {
+        promoVideo.play().catch(() => {});
+      }
+      syncFilmUI();
+    });
+
+    filmReplayBtn?.addEventListener("click", () => {
+      promoVideo.currentTime = 0;
+      promoVideo.play().catch(() => {});
+      syncFilmUI();
+    });
+
+    filmFullBtn?.addEventListener("click", () => {
+      const target = promoVideo.requestFullscreen ? promoVideo : document.querySelector(".film-theater");
+      target?.requestFullscreen?.().catch(() => {});
+    });
+
+    chapterBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const seek = Number(btn.getAttribute("data-seek") || 0);
+        promoVideo.currentTime = seek;
+        promoVideo.play().catch(() => {});
+        syncFilmUI();
+      });
+    });
   }
 
   /* 1. Responsive navbar measurement (modern-web-guidance) */
@@ -412,7 +543,7 @@
     });
   });
 
-  /* 5. Showcase live sheet switcher + video toggle */
+  /* 5. Showcase live sheet switcher + feature walkthrough video toggle */
   const SURFACES = {
     containers: { src: "./assets/containers-modes.webp", alt: "ColimaUI Containers page showing Minimum, Normal, and Maximum mode bar" },
     dashboard: { src: "./assets/dashboard.webp", alt: "ColimaUI Dashboard showing VMs, CPU, RAM, and Docker resource counts" },
@@ -422,7 +553,6 @@
   };
 
   const mainImg = document.getElementById("showcase-main-img");
-  const surfaceCaption = document.getElementById("surface-caption");
   const surfaceTriggers = Array.from(document.querySelectorAll("[data-surface]"));
 
   function selectSurface(key) {
@@ -450,8 +580,6 @@
     el.addEventListener("click", () => selectSurface(el.getAttribute("data-surface") || "containers"));
   });
 
-  const video = document.getElementById("walkthrough-video");
-  const videoToggle = document.getElementById("video-toggle");
   function loadWalkthroughVideo() {
     if (!video) return;
     const src = video.getAttribute("data-src");
@@ -459,33 +587,37 @@
       video.setAttribute("src", src);
       video.load();
     }
-    video.play().catch(() => {});
+    video.play().then(() => {
+      if (videoToggle) {
+        videoToggle.setAttribute("aria-pressed", "false");
+        videoToggle.textContent = I18N[currentLang]["showcase.pause"];
+      }
+    }).catch(() => {});
   }
-  if (video && matchMedia("(prefers-reduced-motion: no-preference)").matches) {
-    if (document.readyState === "complete") {
-      setTimeout(loadWalkthroughVideo, 200);
-    } else {
-      window.addEventListener("load", () => setTimeout(loadWalkthroughVideo, 200), { once: true });
-    }
-  }
-  videoToggle?.addEventListener("click", () => {
+
+  function toggleWalkthroughVideo() {
     if (!video) return;
     if (!video.getAttribute("src")) {
       loadWalkthroughVideo();
-      videoToggle.setAttribute("aria-pressed", "false");
-      videoToggle.textContent = I18N[currentLang]["showcase.pause"];
       return;
     }
     if (video.paused) {
       video.play().catch(() => {});
-      videoToggle.setAttribute("aria-pressed", "false");
-      videoToggle.textContent = I18N[currentLang]["showcase.pause"];
+      if (videoToggle) {
+        videoToggle.setAttribute("aria-pressed", "false");
+        videoToggle.textContent = I18N[currentLang]["showcase.pause"];
+      }
     } else {
       video.pause();
-      videoToggle.setAttribute("aria-pressed", "true");
-      videoToggle.textContent = I18N[currentLang]["showcase.play"];
+      if (videoToggle) {
+        videoToggle.setAttribute("aria-pressed", "true");
+        videoToggle.textContent = I18N[currentLang]["showcase.play"];
+      }
     }
-  });
+  }
+
+  video?.addEventListener("click", toggleWalkthroughVideo);
+  videoToggle?.addEventListener("click", toggleWalkthroughVideo);
 
   /* 6. Interactive SVG Architecture Inspector + Pinned Story highlights */
   const NODE_INFO = {
@@ -560,7 +692,6 @@
   }
 
   /* 7. System-1 Token Savings Slider */
-  const slider = document.getElementById("cmd-slider");
   const sliderOut = document.getElementById("cmd-slider-out");
   const tokensSaved = document.getElementById("tokens-saved");
   const statsFormula = document.getElementById("stats-formula");
@@ -579,7 +710,35 @@
 
   slider?.addEventListener("input", () => updateSliderText(Number(slider.value)));
 
-  /* 8. Copy snippet buttons */
+  /* 8. Install OS Tabs (macOS | Linux | NixOS | AI Agents) */
+  const osTabs = Array.from(document.querySelectorAll(".os-tab"));
+  function activateOsTab(tab) {
+    osTabs.forEach((t) => {
+      const active = t === tab;
+      t.classList.toggle("is-active", active);
+      t.setAttribute("aria-selected", String(active));
+      const panel = document.getElementById(t.getAttribute("aria-controls") || "");
+      if (panel) panel.hidden = !active;
+    });
+  }
+  osTabs.forEach((tab, idx) => {
+    tab.addEventListener("click", () => activateOsTab(tab));
+    tab.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        const next = osTabs[(idx + 1) % osTabs.length];
+        activateOsTab(next);
+        next.focus();
+      } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        const prev = osTabs[(idx - 1 + osTabs.length) % osTabs.length];
+        activateOsTab(prev);
+        prev.focus();
+      }
+    });
+  });
+
+  /* 9. Copy snippet buttons */
   document.querySelectorAll(".copy-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const targetId = btn.getAttribute("data-copy-target");
@@ -594,7 +753,7 @@
     });
   });
 
-  /* 9. Inline blank profile launch command form */
+  /* 10. Inline blank profile launch command form */
   const profileForm = document.getElementById("profile-cmd-form");
   const profileInput = document.getElementById("profile-input");
   const profileHint = document.getElementById("profile-cmd-hint");
@@ -632,7 +791,7 @@
     }
   });
 
-  /* 10. Scroll-entry fallback for browsers without CSS view() timeline */
+  /* 11. Scroll-entry fallback for browsers without CSS view() timeline */
   if (
     typeof CSS !== "undefined" &&
     !CSS.supports("(animation-timeline: view()) and (animation-range: entry)") &&
@@ -656,6 +815,12 @@
       el.style.transform = "translateY(14px)";
       io.observe(el);
     });
+  }
+
+  /* 12. Start Taste Skill GSAP scroll stage & weighted wheel smoothing */
+  if (window.Stage) {
+    window.Stage.smooth();
+    window.Stage.init();
   }
 
   if (currentLang === "vi") applyLang("vi");

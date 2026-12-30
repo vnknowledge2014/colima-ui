@@ -31,8 +31,33 @@ Visit the [**ColimaUI Product Website**](https://vnknowledge2014.github.io/colim
 | **macOS** (Intel) | `ColimaUI_*_x64.dmg` | x86_64 |
 | **Linux** (Debian/Ubuntu) | `ColimaUI_*_amd64.deb` | x86_64 |
 | **Linux** (Universal) | `ColimaUI_*_amd64.AppImage` | x86_64 |
+| **NixOS** (Flake / AppImage) | `appimage-run` or `flake.nix` | x86_64 / aarch64 |
 | **Standalone Unified CLI, A2A & MCP (`cui`)** | `cui-{aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu}.tar.gz` | macOS ARM64 / Intel, Linux x86_64 |
 | **Backward-Compatible CLI Alias (`colimaui`)** | `colimaui-{aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu}.tar.gz` | macOS ARM64 / Intel, Linux x86_64 |
+
+### ❄️ NixOS (AppImage, Declarative Config & Flake)
+
+Run the official AppImage immediately with `appimage-run`:
+
+```bash
+nix-shell -p appimage-run --run "appimage-run ./ColimaUI_0.4.0_amd64.AppImage"
+```
+
+Or configure NixOS declaratively in `/etc/nixos/configuration.nix` (enables AppImage `binfmt`, `nix-ld` for standalone `cui`/`colimaui` CLI binaries, and runtime tools):
+
+```nix
+programs.appimage = { enable = true; binfmt = true; };
+programs.nix-ld.enable = true;
+environment.systemPackages = with pkgs; [ colima docker lima kubectl trivy ];
+```
+
+For reproducible native builds or development, enter the repository [`flake.nix`](flake.nix) shell (includes `webkitgtk_4_1`, `gtk3`, `libsoup_3`, `nodejs_22`, `rustup`, and container tools):
+
+```bash
+nix develop github:vnknowledge2014/colima-ui
+# Wayland / NVIDIA WebKitGTK blank-window workaround:
+WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev
+```
 
 ### 🍺 macOS (Apple Silicon) — Community-Signed Homebrew Cask
 
