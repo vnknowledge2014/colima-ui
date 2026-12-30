@@ -24,6 +24,7 @@ export default tseslint.config(
       '**/src-tauri/**',
       '**/target/**',
       'public/**',
+      'site/**',
       'docs/**',
       'plans/**',
       'supabase/**',

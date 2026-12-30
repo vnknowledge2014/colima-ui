@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
+    } catch (_) {}
+  </script>
+  <title>ColimaUI — Native Control Plane for Colima, Docker, Kubernetes &amp; AI Agents</title>
+  <meta name="description" content="ColimaUI v0.4.0 is a native desktop GUI, TUI, and CLI control plane for Colima, Docker, Kubernetes, and Linux VMs powered by GraphProtocol v2.2.0 (8 branches, 321 ops), Neural System-1, OTP Supervisor, and PQC receipts." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://vnknowledge2014.github.io/colima-ui/" />
+  <meta property="og:title" content="ColimaUI v0.4.0 — Native Control Plane for Colima &amp; GraphProtocol v2.2.0" />
+  <meta property="og:description" content="Manage Docker, Kubernetes, Linux VMs, Container Modes, and zero-token System-1 routing through one local GraphProtocol v2.2.0 gateway." />
+  <meta property="og:image" content="https://vnknowledge2014.github.io/colima-ui/assets/og-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="ColimaUI v0.4.0" />
+  <meta name="twitter:description" content="Native macOS &amp; Linux GUI, TUI, and CLI for Colima, Docker, Kubernetes, and AI agents." />
+  <meta name="twitter:image" content="https://vnknowledge2014.github.io/colima-ui/assets/og-preview.png" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="alternate icon" type="image/png" href="./assets/favicon.png" />
+  <link rel="preload" as="image" href="./assets/containers-modes.webp" fetchpriority="high" />
+  <link rel="preconnect" href="https://api.fontshare.com" />
+  <link rel="preconnect" href="https://cdn.fontshare.com" crossorigin />
+  <link rel="preload" as="style" href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600&display=swap" />
+  <link href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600&display=swap" rel="stylesheet" /></noscript>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content" data-i18n="nav.skip">Skip to main content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a class="site-logo" href="#top">
+        <img src="./assets/colima-icon.webp" alt="" width="24" height="24" />
+        <span>ColimaUI</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <span class="menu-bars" aria-hidden="true"></span>
+          <span data-i18n="nav.menu">Menu</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#showcase" data-i18n="nav.showcase">Showcase</a></li>
+          <li><a href="#how-it-works" data-i18n="nav.architecture">Architecture</a></li>
+          <li><a href="#stats" data-i18n="nav.estimator">Estimator</a></li>
+          <li><a href="#install" data-i18n="nav.install">Install</a></li>
+          <li class="nav-util-item">
+            <button type="button" class="nav-util-btn" id="lang-toggle" title="Switch language EN / VI">
+              <span class="lang-label-en">VI</span>
+              <span class="lang-label-vi">EN</span>
+            </button>
+          </li>
+          <li class="nav-util-item">
+            <button type="button" class="nav-util-btn theme-toggle" id="theme-toggle" title="Toggle light or dark theme">
+              <span class="theme-opt theme-to-dark">Dark</span>
+              <span class="theme-opt theme-to-light">Light</span>
+            </button>
+          </li>
+          <li>
+            <a class="btn-primary nav-cta" href="https://github.com/vnknowledge2014/colima-ui/releases/latest" data-i18n="nav.download">Download v0.4.0</a>
+          </li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="hero" id="top" aria-labelledby="hero-heading">
+      <div class="hero-copy motion-item">
+        <h1 id="hero-heading" data-i18n="hero.title">Control Colima natively.</h1>
+        <p class="hero-lead" data-i18n="hero.lead">Manage Docker, Kubernetes, Linux VMs, and AI agents through one local GraphProtocol v2.2.0 gateway.</p>
+        <div class="hero-actions">
+          <a class="btn-primary" href="https://github.com/vnknowledge2014/colima-ui/releases/latest" data-i18n="hero.cta_primary">Download v0.4.0</a>
+          <a class="btn-link" href="#cockpit" data-i18n="hero.cta_secondary">Try live cockpit</a>
+        </div>
+      </div>
+
+      <div class="hero-stage" id="cockpit">
+        <div class="cockpit-shell motion-item" data-ui aria-label="Interactive ColimaUI Control Plane Cockpit">
+          <div class="cockpit-topbar">
+            <div class="cockpit-brand">
+              <img src="./assets/colima-icon.webp" alt="" width="18" height="18" />
+              <span class="cockpit-title">default · arm64 · Colima 0.10</span>
+            </div>
+            <div class="cockpit-tabs" role="tablist" aria-label="Cockpit views">
+              <button
+                type="button"
+                role="tab"
+                id="tab-modes"
+                aria-selected="true"
+                aria-controls="panel-modes"
+                class="cockpit-tab is-active"
+                data-i18n="cockpit.tab_modes"
+              >Container modes</button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-router"
+                aria-selected="false"
+                aria-controls="panel-router"
+                class="cockpit-tab"
+                data-i18n="cockpit.tab_router"
+              >System-1 router</button>
+            </div>
+          </div>
+
+          <div id="panel-modes" role="tabpanel" aria-labelledby="tab-modes" class="cockpit-panel">
+            <div class="mode-switcher" role="group" aria-label="Select runtime mode">
+              <button type="button" class="mode-btn is-selected" data-mode="minimum" aria-pressed="true">
+                <span class="mode-name">Minimum</span>
+                <span class="mode-spec">2C / 4G · 1 container</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="normal" aria-pressed="false">
+                <span class="mode-name">Normal</span>
+                <span class="mode-spec">4C / 12G · 3 containers</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="maximum" aria-pressed="false">
+                <span class="mode-name">Maximum</span>
+                <span class="mode-spec">8C / 32G · 6 containers</span>
+              </button>
+            </div>
+
+            <div class="meter-grid">
+              <div class="meter-row">
+                <div class="meter-label">
+                  <span>CPU allocation</span>
+                  <strong id="meter-cpu-val">2 / 8 cores</strong>
+                </div>
+                <div class="meter-track"><div class="meter-fill" id="meter-cpu-bar" style="transform: scaleX(0.25);"></div></div>
+              </div>
+              <div class="meter-row">
+                <div class="meter-label">
+                  <span>Memory allocation</span>
+                  <strong id="meter-ram-val">4 / 32 GiB</strong>
+                </div>
+                <div class="meter-track"><div class="meter-fill" id="meter-ram-bar" style="transform: scaleX(0.125);"></div></div>
+              </div>
+            </div>
+
+            <div class="diff-box" aria-live="polite">
+              <div class="diff-head">
+                <span id="diff-title">Plan for Minimum mode</span>
+                <span class="diff-badge" id="diff-badge">Ready to apply</span>
+              </div>
+              <ul class="diff-list" id="diff-list">
+                <li class="diff-keep">= Keep searxng (light search)</li>
+                <li class="diff-stop">- Stop surrealdb, surrealist</li>
+                <li class="diff-stop">- Stop postgres, redis, worker</li>
+              </ul>
+            </div>
+
+            <div class="cockpit-foot">
+              <code id="mode-receipt">vc: ed25519 + ml-dsa-65 · ready</code>
+              <button type="button" class="cockpit-apply-btn" id="apply-mode-btn" data-i18n="cockpit.apply">Apply mode</button>
+            </div>
+          </div>
+
+          <div id="panel-router" role="tabpanel" aria-labelledby="tab-router" class="cockpit-panel" hidden>
+            <div class="router-chips" role="group" aria-label="Sample commands">
+              <button type="button" class="router-chip is-selected" data-cmd="status">/status</button>
+              <button type="button" class="router-chip" data-cmd="ps">/ps</button>
+              <button type="button" class="router-chip" data-cmd="mode">/mode minimum</button>
+              <button type="button" class="router-chip" data-cmd="diagnose">/diagnose</button>
+              <button type="button" class="router-chip" data-cmd="explain">Why did surrealdb exit?</button>
+            </div>
+
+            <div class="router-output" aria-live="polite">
+              <div class="router-meta">
+                <span class="route-pill" id="route-engine">System-1 local</span>
+                <span class="route-stat" id="route-tokens">0 tokens</span>
+                <span class="route-stat" id="route-latency">68 ms</span>
+                <span class="route-stat" id="route-policy">Cedar ALLOW</span>
+              </div>
+              <pre class="router-code"><code id="route-payload">{
+  "op": "gapStatus",
+  "protocol": "2.2.0",
+  "branches": 8,
+  "operations": 321,
+  "supervisor": "9/9 workers healthy",
+  "eventRing": "capacity 256 (0 drops)"
+}</code></pre>
+              <p class="router-note" id="route-note">Handled directly on your Mac with zero LLM calls and zero output tokens.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-metrics motion-item" aria-label="Verified v0.4.0 metrics">
+        <div class="metric-item"><strong>8</strong><span data-i18n="metrics.branches">NGC branches</span></div>
+        <div class="metric-item"><strong>321</strong><span data-i18n="metrics.ops">Typed GraphQL ops</span></div>
+        <div class="metric-item"><strong>0 tok</strong><span data-i18n="metrics.s1">System-1 fast path</span></div>
+        <div class="metric-item"><strong>&lt; 5 ms</strong><span data-i18n="metrics.cli">cui CLI local call</span></div>
+      </div>
+    </section>
+
+    <section class="showcase" id="showcase" aria-labelledby="showcase-heading">
+      <div class="showcase-grid">
+        <div class="showcase-index motion-item">
+          <h2 id="showcase-heading" data-i18n="showcase.heading">Inspect real surfaces.</h2>
+          <p class="section-intro" data-i18n="showcase.intro">Pick a surface to preview its captured desktop screen and key controls.</p>
+          <div class="surface-list" role="tablist" aria-label="ColimaUI screens">
+            <button type="button" role="tab" aria-selected="true" class="surface-btn is-active" data-surface="containers" data-i18n="showcase.s_containers">Container modes</button>
+            <button type="button" role="tab" aria-selected="false" class="surface-btn" data-surface="dashboard" data-i18n="showcase.s_dashboard">Dashboard</button>
+            <button type="button" role="tab" aria-selected="false" class="surface-btn" data-surface="instances" data-i18n="showcase.s_instances">Instance sync</button>
+            <button type="button" role="tab" aria-selected="false" class="surface-btn" data-surface="assistant" data-i18n="showcase.s_assistant">AI assistant</button>
+            <button type="button" role="tab" aria-selected="false" class="surface-btn" data-surface="gap" data-i18n="showcase.s_gap">GAP protocol</button>
+          </div>
+          <p class="surface-caption" id="surface-caption" aria-live="polite" data-i18n="showcase.c_containers">Container Modes switch your running set between Minimum, Normal, and Maximum in one action.</p>
+        </div>
+
+        <div class="showcase-stage motion-item">
+          <figure class="sheet-frame">
+            <img
+              id="showcase-main-img"
+              src="./assets/containers-modes.webp"
+              alt="ColimaUI Containers page showing Minimum, Normal, and Maximum mode bar with running Docker containers"
+              width="1200"
+              height="750"
+              fetchpriority="high"
+            />
+          </figure>
+        </div>
+      </div>
+
+      <div class="media-strip">
+        <figure class="video-tile motion-item">
+          <video
+            id="walkthrough-video"
+            data-src="./assets/walkthrough.webm"
+            poster="./assets/containers-modes.webp"
+            width="1200"
+            height="750"
+            preload="none"
+            muted
+            loop
+            playsinline
+          ></video>
+          <figcaption class="video-caption">
+            <span data-i18n="showcase.video_label">Silent walkthrough of modes, instances, slash commands, and GAP settings.</span>
+            <button type="button" class="video-toggle" id="video-toggle" aria-pressed="false" data-i18n="showcase.pause">Pause video</button>
+          </figcaption>
+        </figure>
+
+        <div class="thumb-grid" aria-label="All product screenshots">
+          <button type="button" class="thumb-card motion-item is-active" data-surface="containers">
+            <img src="./assets/thumb-containers-modes.webp" alt="Container modes screenshot" width="480" height="300" loading="lazy" />
+            <span>Container modes</span>
+          </button>
+          <button type="button" class="thumb-card motion-item" data-surface="dashboard">
+            <img src="./assets/thumb-dashboard.webp" alt="Dashboard overview screenshot" width="480" height="300" loading="lazy" />
+            <span>Dashboard</span>
+          </button>
+          <button type="button" class="thumb-card motion-item" data-surface="instances">
+            <img src="./assets/thumb-instances-sync.webp" alt="Instances sync screenshot" width="480" height="300" loading="lazy" />
+            <span>Instance sync</span>
+          </button>
+          <button type="button" class="thumb-card motion-item" data-surface="assistant">
+            <img src="./assets/thumb-ai-assistant.webp" alt="AI Assistant slash palette screenshot" width="480" height="300" loading="lazy" />
+            <span>AI assistant</span>
+          </button>
+          <button type="button" class="thumb-card motion-item" data-surface="gap">
+            <img src="./assets/thumb-gap-protocol.webp" alt="GraphProtocol v2.2.0 settings screenshot" width="480" height="300" loading="lazy" />
+            <span>GAP protocol</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="how-section" id="how-it-works" aria-labelledby="how-heading">
+      <div class="how-grid">
+        <div class="how-diagram-col">
+          <div class="diagram-sticky">
+            <div class="svg-scroll">
+              <svg
+                id="arch-svg"
+                viewBox="0 0 880 340"
+                role="img"
+                aria-labelledby="arch-title arch-desc"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <title id="arch-title">ColimaUI GraphProtocol v2.2.0 Architecture</title>
+                <desc id="arch-desc">Orthogonal flow from local clients into the embedded 8-branch GAP v2.2.0 supergraph, routing to Neural System-1 or LLM, OTP Supervisor and LMAX event ring, and Cedar policy before reaching local runtimes and PQC receipts.</desc>
+                <defs>
+                  <marker id="arrow-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 1 1 L 9 5 L 1 9 z" class="svg-arrow-head" />
+                  </marker>
+                </defs>
+
+                <!-- background -->
+                <rect x="0" y="0" width="880" height="340" rx="4" class="svg-bg" />
+
+                <!-- zones -->
+                <rect x="16" y="20" width="176" height="300" rx="4" class="svg-zone" />
+                <text x="28" y="40" class="svg-zone-label">CLIENTS</text>
+                <rect x="232" y="20" width="416" height="300" rx="4" class="svg-zone" />
+                <text x="244" y="40" class="svg-zone-label">EMBEDDED CONTROL PLANE</text>
+                <rect x="688" y="20" width="176" height="300" rx="4" class="svg-zone" />
+                <text x="700" y="40" class="svg-zone-label">RUNTIMES &amp; PROOF</text>
+
+                <!-- orthogonal arrows (paint order before label masks and nodes) -->
+                <path id="edge-c-g" class="svg-arrow" d="M 176 170 H 256" marker-end="url(#arrow-head)" />
+                <path id="edge-g-s1" class="svg-arrow" d="M 420 148 H 436 Q 444 148 444 140 V 86 Q 444 78 452 78 H 468" marker-end="url(#arrow-head)" />
+                <path id="edge-g-otp" class="svg-arrow" d="M 420 170 H 468" marker-end="url(#arrow-head)" />
+                <path id="edge-g-cedar" class="svg-arrow" d="M 420 192 H 436 Q 444 192 444 200 V 254 Q 444 262 452 262 H 468" marker-end="url(#arrow-head)" />
+                <path id="edge-s1-rt" class="svg-arrow" d="M 632 78 H 704" marker-end="url(#arrow-head)" />
+                <path id="edge-otp-rt" class="svg-arrow" d="M 632 152 H 652 Q 660 152 660 144 V 104 Q 660 96 668 96 H 704" marker-end="url(#arrow-head)" />
+                <path id="edge-otp-pf" class="svg-arrow" d="M 632 188 H 652 Q 660 188 660 196 V 236 Q 660 244 668 244 H 704" marker-end="url(#arrow-head)" />
+                <path id="edge-cd-pf" class="svg-arrow" d="M 632 262 H 704" marker-end="url(#arrow-head)" />
+
+                <!-- opaque label masks (gap >= 6px above stroke, no intersection with nodes) -->
+                <rect x="184" y="144" width="64" height="18" rx="2" class="svg-mask" />
+                <text x="216" y="157" text-anchor="middle" class="svg-edge-label">LOCAL IPC</text>
+
+                <!-- nodes (7 total, <= 2 accent focal nodes) -->
+                <g class="svg-node" data-node="clients" tabindex="0" role="button">
+                  <rect x="32" y="128" width="144" height="84" rx="4" class="svg-box" />
+                  <text x="104" y="164" text-anchor="middle" class="svg-node-title">Clients</text>
+                  <text x="104" y="186" text-anchor="middle" class="svg-node-sub">UI · cui · MCP · A2A</text>
+                </g>
+
+                <g class="svg-node is-active" data-node="gap" tabindex="0" role="button">
+                  <rect x="256" y="128" width="164" height="84" rx="4" class="svg-box svg-box-accent" />
+                  <text x="338" y="164" text-anchor="middle" class="svg-node-title svg-title-accent">GAP v2.2.0</text>
+                  <text x="338" y="186" text-anchor="middle" class="svg-node-sub svg-sub-accent">8 branches · 321 ops</text>
+                </g>
+
+                <g class="svg-node" data-node="s1" tabindex="0" role="button">
+                  <rect x="468" y="44" width="164" height="68" rx="4" class="svg-box svg-box-accent-soft" />
+                  <text x="550" y="74" text-anchor="middle" class="svg-node-title">System-1 / LLM</text>
+                  <text x="550" y="94" text-anchor="middle" class="svg-node-sub">0 tok · 6 providers</text>
+                </g>
+
+                <g class="svg-node" data-node="otp" tabindex="0" role="button">
+                  <rect x="468" y="136" width="164" height="68" rx="4" class="svg-box" />
+                  <text x="550" y="166" text-anchor="middle" class="svg-node-title">OTP + LMAX Ring</text>
+                  <text x="550" y="186" text-anchor="middle" class="svg-node-sub">9 workers · cap 256</text>
+                </g>
+
+                <g class="svg-node" data-node="cedar" tabindex="0" role="button">
+                  <rect x="468" y="228" width="164" height="68" rx="4" class="svg-box" />
+                  <text x="550" y="258" text-anchor="middle" class="svg-node-title">Cedar Policy</text>
+                  <text x="550" y="278" text-anchor="middle" class="svg-node-sub">Approval · tier T2</text>
+                </g>
+
+                <g class="svg-node" data-node="runtime" tabindex="0" role="button">
+                  <rect x="704" y="44" width="144" height="68" rx="4" class="svg-box" />
+                  <text x="776" y="74" text-anchor="middle" class="svg-node-title">Local Runtimes</text>
+                  <text x="776" y="94" text-anchor="middle" class="svg-node-sub">Colima · Docker · K8s</text>
+                </g>
+
+                <g class="svg-node" data-node="proof" tabindex="0" role="button">
+                  <rect x="704" y="228" width="144" height="68" rx="4" class="svg-box" />
+                  <text x="776" y="258" text-anchor="middle" class="svg-node-title">PQC Receipts</text>
+                  <text x="776" y="278" text-anchor="middle" class="svg-node-sub">Ed25519 · ML-DSA-65</text>
+                </g>
+              </svg>
+            </div>
+            <p class="diagram-caption" id="diagram-caption" aria-live="polite">
+              GAP v2.2.0 composes 8 in-process NGC branches and 321 typed operations behind one local gateway.
+            </p>
+          </div>
+        </div>
+
+        <div class="how-prose-col">
+          <h2 id="how-heading" data-i18n="how.heading">One local gateway runs everything.</h2>
+
+          <p class="runin-stage motion-item" data-stage="gap">
+            <strong data-i18n="how.p1_lead">At launch,</strong>
+            <span data-i18n="how.p1_body">ColimaUI boots an embedded GraphProtocol v2.2.0 supergraph on your machine. Eight in-process branches expose 321 typed operations for Colima, Docker, Kubernetes, security, network, knowledge bank, system, and sandboxes.</span>
+          </p>
+
+          <p class="runin-stage motion-item" data-stage="s1">
+            <strong data-i18n="how.p2_lead">On fast paths,</strong>
+            <span data-i18n="how.p2_body">the Neural System-1 router handles slash commands locally with zero output tokens. Complex prompts escalate to your chosen LLM provider through the same audited approval gate.</span>
+          </p>
+
+          <p class="runin-stage motion-item" data-stage="otp">
+            <strong data-i18n="how.p3_lead">Under load,</strong>
+            <span data-i18n="how.p3_body">an OTP supervisor monitors background workers and restarts stalled tasks automatically. An LMAX-style event ring publishes telemetry snapshots while circuit breakers isolate slow daemons.</span>
+          </p>
+
+          <p class="runin-stage motion-item" data-stage="proof">
+            <strong data-i18n="how.p4_lead">On every write,</strong>
+            <span data-i18n="how.p4_body">Cedar policy validates permissions and approval requirements before mutating containers or VMs. Each mutation records a hybrid Ed25519 and ML-DSA-65 receipt inside local SQLite.</span>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats-section" id="stats" aria-labelledby="stats-heading">
+      <div class="stats-top motion-item">
+        <h2 id="stats-heading" data-i18n="stats.heading">Daily commands saved?</h2>
+        <div class="slider-box" data-ui>
+          <div class="slider-row">
+            <label for="cmd-slider" data-i18n="stats.label">Slash commands routed to System-1 per day</label>
+            <output id="cmd-slider-out" for="cmd-slider">120</output>
+          </div>
+          <input id="cmd-slider" type="range" min="10" max="500" step="10" value="120" />
+        </div>
+      </div>
+
+      <div class="stats-bottom motion-item">
+        <div class="big-figure">
+          <span id="tokens-saved">50,400</span>
+          <span class="big-unit" data-i18n="stats.unit">tokens saved / day</span>
+        </div>
+        <p class="stats-formula" id="stats-formula" data-i18n="stats.formula">120 routed slash commands times 420 output tokens avoided per LLM round-trip. Direct local calls also run in under 5 ms.</p>
+      </div>
+    </section>
+
+    <section class="install-section" id="install" aria-labelledby="install-heading">
+      <div class="install-head motion-item">
+        <h2 id="install-heading" data-i18n="install.heading">Install ColimaUI v0.4.0.</h2>
+        <p class="section-intro" data-i18n="install.intro">Download unsigned direct artifacts with provenance attestations, or use the community-signed Apple Silicon Homebrew cask.</p>
+      </div>
+
+      <div class="install-table-wrap motion-item">
+        <table class="install-table">
+          <thead>
+            <tr>
+              <th>Platform</th>
+              <th>Artifact</th>
+              <th>Architecture</th>
+              <th>Link</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-label="Platform">macOS Apple Silicon</td>
+              <td data-label="Artifact"><code>ColimaUI_*_aarch64.dmg</code></td>
+              <td data-label="Architecture">M1 / M2 / M3 / M4</td>
+              <td data-label="Link"><a href="https://github.com/vnknowledge2014/colima-ui/releases/latest">Release asset</a></td>
+            </tr>
+            <tr>
+              <td data-label="Platform">macOS Intel</td>
+              <td data-label="Artifact"><code>ColimaUI_*_x64.dmg</code></td>
+              <td data-label="Architecture">x86_64</td>
+              <td data-label="Link"><a href="https://github.com/vnknowledge2014/colima-ui/releases/latest">Release asset</a></td>
+            </tr>
+            <tr>
+              <td data-label="Platform">Linux Debian / Ubuntu</td>
+              <td data-label="Artifact"><code>ColimaUI_*_amd64.deb</code></td>
+              <td data-label="Architecture">x86_64</td>
+              <td data-label="Link"><a href="https://github.com/vnknowledge2014/colima-ui/releases/latest">Release asset</a></td>
+            </tr>
+            <tr>
+              <td data-label="Platform">Linux Universal</td>
+              <td data-label="Artifact"><code>ColimaUI_*_amd64.AppImage</code></td>
+              <td data-label="Architecture">x86_64</td>
+              <td data-label="Link"><a href="https://github.com/vnknowledge2014/colima-ui/releases/latest">Release asset</a></td>
+            </tr>
+            <tr>
+              <td data-label="Platform">Standalone CLI &amp; MCP</td>
+              <td data-label="Artifact"><code>cui-*.tar.gz</code></td>
+              <td data-label="Architecture">macOS ARM64 / Intel, Linux</td>
+              <td data-label="Link"><a href="https://github.com/vnknowledge2014/colima-ui/releases/latest">Release asset</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="snippet-grid">
+        <div class="snippet-card motion-item" data-ui>
+          <div class="snippet-head">
+            <span data-i18n="install.brew_label">Apple Silicon Homebrew (signed)</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-brew">Copy</button>
+          </div>
+          <pre><code id="cmd-brew">brew install --cask georgeharker/colima-ui/colima-ui
+gh attestation verify ColimaUI_0.4.0_aarch64.dmg -R vnknowledge2014/colima-ui</code></pre>
+        </div>
+
+        <div class="snippet-card motion-item" data-ui>
+          <div class="snippet-head">
+            <span data-i18n="install.mcp_label">MCP stdio server config</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-mcp">Copy</button>
+          </div>
+          <pre><code id="cmd-mcp">{
+  "mcpServers": {
+    "colima-ui": { "command": "cui", "args": ["mcp"] }
+  }
+}</code></pre>
+        </div>
+
+        <div class="snippet-card motion-item" data-ui>
+          <div class="snippet-head">
+            <span data-i18n="install.gap_label">Master supergraph peer (gap.toml)</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-gap">Copy</button>
+          </div>
+          <pre><code id="cmd-gap">[[branches]]
+id = "colima_ui"
+protocol = "peer"
+trust = "T2"
+[branches.peer]
+transport = "unix"
+endpoint = "unix:///Users/you/.gap/run/colima-ui.sock"</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="faq-section" id="faq" aria-labelledby="faq-heading">
+      <div class="faq-grid">
+        <div class="faq-head motion-item">
+          <h2 id="faq-heading" class="faq-sticky-title" data-i18n="faq.heading">Common questions.</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-tile motion-item" name="faq" open>
+            <summary data-i18n="faq.q1">Unsigned macOS DMG warning?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a1">Direct GitHub DMGs are unsigned today. Open System Settings, choose Privacy and Security, and click Open Anyway, or run xattr -cr /Applications/ColimaUI.app. Every artifact ships SHA256SUMS.txt and GitHub build-provenance attestations.</p>
+            </div>
+          </details>
+
+          <details class="faq-tile motion-item" name="faq">
+            <summary data-i18n="faq.q2">How do System-1 and LLM providers share work?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a2">System-1 handles deterministic routing and slash commands such as /status, /ps, /mode, and /diagnose with zero output tokens. Your configured LLM provider runs only when a prompt needs reasoning, root-cause analysis, or multi-step planning.</p>
+            </div>
+          </details>
+
+          <details class="faq-tile motion-item" name="faq">
+            <summary data-i18n="faq.q3">Can ColimaUI act as a child subgraph for another agent?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a3">Yes. ColimaUI binds a local Unix domain socket (Model C) and supports serverless stdio peer transport (Model B) for master supergraph federation. New peers default to read-only tier T2 until you promote them explicitly.</p>
+            </div>
+          </details>
+
+          <details class="faq-tile motion-item" name="faq">
+            <summary data-i18n="faq.q4">Does Container Modes sync with VM resources?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a4">Yes. Each mode stores your last-used container set alongside CPU and RAM targets generated from host hardware. Switching modes updates containers fast and optionally resizes the Colima VM profile.</p>
+            </div>
+          </details>
+
+          <details class="faq-tile motion-item" name="faq">
+            <summary data-i18n="faq.q5">Which platforms and licenses does ColimaUI use?</summary>
+            <div class="faq-body">
+              <p data-i18n="faq.a5">ColimaUI runs natively on macOS Apple Silicon, macOS Intel, and Linux x86_64. All core desktop, TUI, CLI, MCP, and A2A features are MIT licensed, local-first, and require no account.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="blank-cta" aria-label="Generate Colima launch command">
+      <form class="blank-form motion-item" id="profile-cmd-form">
+        <span data-i18n="cta.pre">Start profile</span>
+        <input
+          class="blank-input"
+          id="profile-input"
+          type="text"
+          value="default"
+          aria-label="Colima profile name"
+          maxlength="32"
+          pattern="[A-Za-z0-9._-]+"
+        />
+        <span data-i18n="cta.mid">locally</span>
+        <button type="submit" class="blank-submit" data-i18n="cta.btn">Copy command</button>
+      </form>
+      <p class="blank-hint" id="profile-cmd-hint" aria-live="polite">Copies <code>colima start --profile default &amp;&amp; open -a ColimaUI</code> to your clipboard.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-left">ColimaUI v0.4.0 · MIT License</div>
+    <nav class="footer-links" aria-label="Footer">
+      <a href="https://github.com/vnknowledge2014/colima-ui">GitHub</a>
+      <a href="https://github.com/vnknowledge2014/colima-ui/releases/latest">Releases</a>
+      <a href="https://github.com/vnknowledge2014/colima-ui/issues">Issues</a>
+      <a href="./llms.txt">llms.txt</a>
+      <a href="./DESIGN.md">DESIGN.md</a>
+    </nav>
+    <div class="footer-right">2026 · Built for <a href="https://github.com/abiosoft/colima">Colima</a></div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

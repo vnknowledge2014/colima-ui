@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://vnknowledge2014.github.io/colima-ui/"><img src="https://img.shields.io/badge/website-GitHub%20Pages-0b6671?style=flat-square" alt="Website" /></a>
   <a href="https://github.com/vnknowledge2014/colima-ui/releases/latest"><img src="https://img.shields.io/github/v/release/vnknowledge2014/colima-ui?style=flat-square&color=blue" alt="Latest Release" /></a>
   <a href="https://github.com/vnknowledge2014/colima-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vnknowledge2014/colima-ui/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Tauri-v2-orange?style=flat-square" alt="Tauri v2" />
@@ -22,7 +23,7 @@
 
 ## 📥 Download
 
-Grab the latest release from [**GitHub Releases**](https://github.com/vnknowledge2014/colima-ui/releases/latest):
+Visit the [**ColimaUI Product Website**](https://vnknowledge2014.github.io/colima-ui/) for the interactive Container Modes and System-1 router preview, or grab the latest release from [**GitHub Releases**](https://github.com/vnknowledge2014/colima-ui/releases/latest):
 
 | Platform | File | Architecture |
 |----------|------|--------------|
@@ -67,8 +68,8 @@ brew install --cask georgeharker/colima-ui/colima-ui
 
 | Pillar | Capabilities |
 |--------|--------------|
-| **Command Center AI (Inside App)** | Multi-provider agent (**6 built-in provider modes**: `anthropic`, `openai`, `gemini`, `ollama-local`, `ollama-cloud`, and `openai-compatible` covering OpenRouter, Groq, DeepSeek, Mistral, Together AI, LiteLLM, 9router, vLLM, or LM Studio) with **130** symmetric bracket-tag App Event Bus actions (`62 SAFE` + `68` mutating, shared 1-for-1 between `src/lib/aiEventBus.ts` and `src-tauri/src/commands/agent_loop.rs`) across **17** navigable UI pages + `ai-chat` drawer, Internal Skills (`system_prompt.md`, `router.md`, `src-tauri/resources/skills/*`), Knowledge Bank RAG + FTS5 Memories, Live UI Bridge (`ui-navigate` & `agent-external-chat-turn`), `<think>` reasoning blocks, **3-tier guided UX**, safe Terminal handoff, and multi-conversation SQLite history |
-| **CLI-First `cui` (`v0.3.3`), A2A & 22-Tool MCP (Outside App)** | Unified `cui` control plane (with `colimaui` preserved as a backward-compatible alias): **22 subcommands** (`< 5ms` over `:11420..11429` when Desktop is open, automatic standalone Rust fallback when Desktop is closed, global `--json` returning `{"ok": true, "data": ...}`), **130-event** symmetric A2A/chat execution (`colima-a2a-default-session` + opt-in `--mirror-ui`), Native HTTP A2A (`/.well-known/agent.json`, `/a2a`), and a **22-tool JSON-RPC 2.0 MCP stdio server** (`cui mcp` / `colimaui mcp`) |
+| **GraphProtocol v2.2.0 Supergraph & AI** | Embedded 8-branch supergraph (**321 typed ops**: `system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox` + opt-in CUA) with **Neural System-1 ⇄ LLM offload** (zero-token slash commands `/status`, `/ps`, `/mode`, `/diagnose`), **OTP Supervisor + LMAX event ring**, **Container Modes (`Minimum / Normal / Maximum`)**, **6 LLM providers**, **hybrid Ed25519 + ML-DSA-65 W3C VC receipts**, and **Master/Child Unix socket (`unix://`) / stdio (`stdio://`) federation** |
+| **CLI-First `cui` (`v0.4.0`), TUI, A2A & MCP** | Unified `cui` control plane (with `colimaui` preserved as a backward-compatible alias): **22 subcommands** (`< 5ms` over `:11420..11429` when Desktop is open, automatic standalone Rust fallback when Desktop is closed, global `--json`), **interactive Ratatui TUI (`cui tui`)**, **A2A v1.0 (`ColimaFleetRuntimeProvider`, `ADR-060`)**, unified Rust **AG-UI v1.0**, and **MCP 2026-07-28** (`cui mcp` + `POST /mcp`) |
 | **Security & Runtime Auditing** | Local Trivy vulnerability scanning with provenance-backed scores, CycloneDX/SPDX SBOM export, configuration rule pack (`L1`–`L3`), local base-image alternatives catalog, Falco runtime event stream, and isolated container Detonation sandbox |
 | **Topology, Live Activity & Self-Healing** | Interactive Docker & Kubernetes topology graphs, low-overhead Bollard live metrics, alert rules with historical backtesting, self-healing rules with kill switch, Compose Diagnose & AI Autofix (preview/apply/undo), and background TAR/file transfers |
 | **100% Free & Open Source (MIT)** | All features unlocked out of the box with zero account or sign-in required and strict BYOK local-first privacy |
@@ -190,15 +191,16 @@ See [`docs/setup.md`](docs/setup.md) for Linux system packages, standalone CLI b
 
 | Layer | Technology | Version |
 |-------|-----------|---------|
-| **Frontend** | Svelte 5 (Runes) | 5.57 |
+| **Frontend** | Svelte 5 (Runes) | 5.63 |
 | **Language** | TypeScript | 6.0 |
 | **Bundler** | Vite | 8.x |
 | **Desktop** | Tauri | 2.x |
 | **Backend** | Rust (Edition 2021) | — |
+| **Control Plane** | GraphProtocol (GAP) | 2.2.0 |
 | **HTTP Server** | Axum | 0.8 |
 | **Docker Client** | Bollard | 0.21 |
 | **Terminal** | xterm.js + portable-pty | 6.0 / 0.9 |
-| **Database** | SQLite (rusqlite + FTS5) | 0.40 |
+| **Database** | SQLite (rusqlite + FTS5) | 0.43 |
 | **Styling** | Vanilla CSS (token design system) | — |
 
 ---
@@ -253,7 +255,8 @@ colima-ui/
 ## 🔄 CI/CD & Releases
 
 - **CI** (`.github/workflows/ci.yml`) — ESLint, TypeScript, `svelte-check`, CSS token & i18n gates, Vitest unit suite, `cargo check` + `cargo clippy` (macOS ARM64/x86, Linux), `cargo test --lib`, and frontend build verification
-- **Release** (`.github/workflows/release.yml`) — Triggered by SemVer tags (`v*`, `v*-rc.*`, `v*-beta.*`) or manual `workflow_dispatch`; waits for `CI` on `main`, runs a zero-secrets `build` job across macOS ARM64/Intel and Linux, packages/signs macOS DMGs in an isolated `package-macos` job (no checkout; ad-hoc today, auto-enables Developer ID + notarization once `APPLE_*` secrets are configured), emits free GitHub build-provenance attestations via `actions/attest-build-provenance@v4`, verifies all 10 release artifacts, and publishes the GitHub Release
+- **Release** (`.github/workflows/release.yml`) — Triggered by SemVer tags (`v*`, `v*-rc.*`, `v*-beta.*`) or manual `workflow_dispatch`; waits for `CI` on `main`, runs a zero-secrets `build` job across macOS ARM64/Intel and Linux, packages/signs macOS DMGs in an isolated `package-macos` job (no checkout; ad-hoc today, auto-enables Developer ID + notarization once `APPLE_*` secrets are configured), generates `SHA256SUMS.txt`, emits free GitHub build-provenance attestations via `actions/attest-build-provenance@v4`, verifies all 11 release artifacts, and publishes the GitHub Release
+- **GitHub Pages** (`.github/workflows/pages.yml`) — Deploys the static product site (`site/`) to [`vnknowledge2014.github.io/colima-ui`](https://vnknowledge2014.github.io/colima-ui/) on pushes to `main` touching `site/**`
 
 ```bash
 # Optional: prepare a minor/major bump on a feature branch before opening a PR

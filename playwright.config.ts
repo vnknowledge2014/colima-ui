@@ -9,6 +9,9 @@ delete process.env.https_proxy;
 process.env.NO_PROXY = "127.0.0.1,localhost";
 process.env.no_proxy = "127.0.0.1,localhost";
 
+const E2E_PORT = Number(process.env.E2E_PORT || 4173);
+const E2E_ORIGIN = `http://127.0.0.1:${E2E_PORT}`;
+
 const hasSystemChrome =
   !process.env.CI &&
   process.platform === "darwin" &&
@@ -22,7 +25,7 @@ export default defineConfig({
   timeout: 30_000,
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL: E2E_ORIGIN,
     headless: true,
     viewport: { width: 1280, height: 800 },
     launchOptions: {
@@ -31,8 +34,8 @@ export default defineConfig({
     ...(hasSystemChrome ? { channel: "chrome" } : {}),
   },
   webServer: {
-    command: "npm run preview -- --host 127.0.0.1 --port 4173 --strictPort",
-    url: "http://127.0.0.1:4173",
+    command: `npm run preview -- --host 127.0.0.1 --port ${E2E_PORT} --strictPort`,
+    url: E2E_ORIGIN,
     reuseExistingServer: false,
     timeout: 60_000,
   },

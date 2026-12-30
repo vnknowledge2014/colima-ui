@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { uiState } from "../store.svelte";
 import { setAppSetting } from "./settingsStore.svelte";
 
@@ -230,19 +231,21 @@ export function resetLayoutState(): void {
 /** Svelte attachment attached to `.app-layout` to track shell and main-pane inline widths via ResizeObserver. */
 export function observeShellLayout(shellEl: HTMLElement): () => void {
   const measure = () => {
-    const shellRect = shellEl.getBoundingClientRect();
-    const mainEl = shellEl.querySelector<HTMLElement>(".main-content");
-    const mainRect = mainEl ? mainEl.getBoundingClientRect() : null;
-    const nextWindowWidth = Math.round(shellRect.width || shellEl.clientWidth || 0);
-    const nextMainWidth = Math.round(mainRect?.width || 0);
-    if (
-      nextWindowWidth !== layoutState.windowWidth ||
-      nextMainWidth !== layoutState.mainPaneWidth
-    ) {
-      layoutState.windowWidth = nextWindowWidth;
-      layoutState.mainPaneWidth = nextMainWidth;
-      recomputeShellLayout(uiState.aiPanelOpen);
-    }
+    untrack(() => {
+      const shellRect = shellEl.getBoundingClientRect();
+      const mainEl = shellEl.querySelector<HTMLElement>(".main-content");
+      const mainRect = mainEl ? mainEl.getBoundingClientRect() : null;
+      const nextWindowWidth = Math.round(shellRect.width || shellEl.clientWidth || 0);
+      const nextMainWidth = Math.round(mainRect?.width || 0);
+      if (
+        nextWindowWidth !== layoutState.windowWidth ||
+        nextMainWidth !== layoutState.mainPaneWidth
+      ) {
+        layoutState.windowWidth = nextWindowWidth;
+        layoutState.mainPaneWidth = nextMainWidth;
+        recomputeShellLayout(uiState.aiPanelOpen);
+      }
+    });
   };
 
   measure();

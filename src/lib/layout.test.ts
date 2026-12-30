@@ -6,6 +6,7 @@ import {
   recomputeShellLayout,
   openSidebarDrawer,
   closeSidebarDrawer,
+  observeShellLayout,
 } from "./layout.svelte";
 import { uiState } from "../store.svelte";
 
@@ -132,5 +133,23 @@ describe("computeShellLayout adaptive rules", () => {
     recomputeShellLayout(false);
     expect(layoutState.sidebarMode).toBe("rail");
     expect(layoutState.sidebarDrawerOpen).toBe(false);
+  });
+
+  it("observeShellLayout measures container width safely without leaking reactive tracking", () => {
+    const shell = document.createElement("div");
+    const main = document.createElement("div");
+    main.className = "main-content";
+    shell.appendChild(main);
+    shell.getBoundingClientRect = () =>
+      ({ width: 1024, height: 768, top: 0, left: 0, right: 1024, bottom: 768, x: 0, y: 0, toJSON: () => ({}) });
+    main.getBoundingClientRect = () =>
+      ({ width: 960, height: 768, top: 0, left: 64, right: 1024, bottom: 768, x: 64, y: 0, toJSON: () => ({}) });
+
+    const cleanup = observeShellLayout(shell);
+    expect(layoutState.windowWidth).toBe(1024);
+    expect(layoutState.mainPaneWidth).toBe(960);
+    expect(layoutState.sidebarMode).toBe("rail");
+    expect(uiState.sidebarCollapsed).toBe(true);
+    cleanup();
   });
 });

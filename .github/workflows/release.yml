@@ -278,7 +278,7 @@ jobs:
             const lines = [
               `## ColimaUI v${version}`,
               "",
-              `**Channel:** ${channelLabel}`,
+              `**Channel:** ${channelLabel} · **Website:** https://vnknowledge2014.github.io/colima-ui/`,
               "",
               "### 📦 Desktop Installers",
               "",
@@ -299,14 +299,15 @@ jobs:
               "",
               "### 🍎 macOS Gatekeeper",
               "- **Apple Silicon (community-signed & Apple-notarized Homebrew cask):** `brew install --cask georgeharker/colima-ui/colima-ui` — builds unmodified SHA-pinned upstream release tags via a split no-secrets build/sign workflow; verify provenance with `gh attestation verify ColimaUI_" + version + "_aarch64.dmg -R georgeharker/homebrew-colima-ui`.",
-              "- **Verify direct upstream artifacts (all platforms):** every DMG, DEB, AppImage, and CLI tarball carries a GitHub build-provenance attestation verifiable via `gh attestation verify <file> -R " + repo + "`.",
+              "- **Verify direct upstream artifacts (all platforms):** every DMG, DEB, AppImage, CLI tarball, and `SHA256SUMS.txt` carries a GitHub build-provenance attestation verifiable via `gh attestation verify <file> -R " + repo + "`.",
               "- **Direct unsigned DMGs:** if macOS reports *\"ColimaUI.app is damaged and can\x27t be opened\"*, open **System Settings → Privacy & Security** and click **Open Anyway**, or run `xattr -cr /Applications/ColimaUI.app` after dragging the app to Applications.",
               "",
-              "### 🔌 Native GraphProtocol v1.5.1 Supergraph Gateway, MCP & Dual-Mode A2A",
-              "- **8 Core In-Process NGC Branches (311 operations) + Hot-Mounted CUA**: `system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, and `sandbox` served via `EmbeddedGatewayBuilder` + opt-in hot-mounted `browser` / `computer` CUA branches with `gap-approval-v2` verification (`CUA-006`).",
-              "- **System-1 Decision Engine (`gap-s1` Router v2) & Receipts**: `Query.__metaGraph`, `Query.__search`, `Query.gap.explain`, hot-swappable `Query.gap.decide` (`local` / `laya_candle` / OpenJev, 0 output tokens, `SEC-041` secret redaction), and Ed25519 + ML-DSA-65 W3C VC v2.0 execution receipts.",
+              "### 🔌 Native GraphProtocol v2.2.0 Supergraph Gateway, Neural System-1 & Dual-Mode A2A",
+              "- **8 Core In-Process NGC Branches (321 operations) + Hot-Mounted CUA**: `system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, and `sandbox` served via `EmbeddedGatewayBuilder` + opt-in hot-mounted `browser` / `computer` CUA branches with `gap-approval-v2` verification (`CUA-006`).",
+              "- **Neural System-1 ⇄ LLM Offload (`gap-s1` Router v2) & Receipts**: Local/Ollama/Auto zero-token slash routing (`/ps`, `/mode`, `/status`, `/diagnose`, `/instances`, `/logs`) with seamless escalation to 6 LLM providers, `Query.gap.decide` (`SEC-041` redaction), and hybrid Ed25519 + ML-DSA-65 W3C VC v2.0 execution receipts.",
+              "- **OTP Supervisor, LMAX Event Ring & Container Modes**: Supervised background workers, lock-free ring buffer telemetry, circuit breakers, and instant Container Modes (`Minimum / Normal / Maximum`) with hardware-aware AI Suggest & Colima VM resource sync.",
+              "- **Master/Child Subgraph Federation, MCP & A2A v1.0**: Local Unix Domain Socket (`Model C`, `unix://`) and Serverless Stdio (`Model B`, `stdio://`) federation, `ColimaFleetRuntimeProvider` (`ADR-060`), unified Rust `AG-UI v1.0`, and `MCP 2026-07-28` (`cui mcp` + `POST /mcp`, 5 static meta-tools `<= 1,200` tokens).",
               "- **Interactive Ratatui TUI, Declarative Extensions & Offline Labs**: Launch `cui tui` for a live 6-tab terminal cockpit, manage YAML/JSON declarative packs via `cui ext` & Settings, and run deterministic step verifications via `cui labs` & Help → Interactive Labs.",
-              "- **MCP Server (`stdio` + Streamable HTTP `MCP 2026-07-28`)**: Exposes 5 static meta-tools (`<= 1,200` tokens) via `cui mcp` or `POST /mcp` for Claude Desktop, Cursor, Antigravity, Zed, Windsurf, and Claude Code.",
               "- **Protocol Endpoints (`127.0.0.1:11420..11429`)**: `POST /graphql`, `GET /graphql/stream` (SSE subscriptions), `POST /mcp`, `POST /a2a` (Dual-Mode A2A v1.0), `GET /.well-known/agent-card.json`, `POST /ag-ui`, `GET /ag-ui/capabilities`, and `GET /.well-known/gap-jwks.json` — protected by Bearer credentials in `~/.colima-ui/api_token` (`0600`).",
               "- **CLI-First (`< 5ms`)**: Run `cui <subcommand> --json` or `cui gap query \x27...\x27 --receipt --json` with automatic standalone Rust fallback when ColimaUI Desktop is closed.",
             ];
@@ -779,6 +780,12 @@ jobs:
           path: out
           merge-multiple: true
 
+      - name: Generate SHA-256 checksums
+        run: |
+          set -euo pipefail
+          (cd out && rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt)
+          cat out/SHA256SUMS.txt
+
       - name: List finalized release artifacts
         run: ls -la out
 
@@ -804,6 +811,7 @@ jobs:
               *.tar.gz|*.tgz) CONTENT_TYPE="application/gzip" ;;
               *.dmg) CONTENT_TYPE="application/x-apple-diskimage" ;;
               *.deb) CONTENT_TYPE="application/vnd.debian.binary-package" ;;
+              *.txt) CONTENT_TYPE="text/plain; charset=utf-8" ;;
               *) CONTENT_TYPE="application/octet-stream" ;;
             esac
             EXISTING_ASSET_ID=$(jq -r --arg name "$ASSET_NAME" \
@@ -843,7 +851,8 @@ jobs:
             "cui-x86_64-unknown-linux-gnu.tar.gz" \
             "colimaui-aarch64-apple-darwin.tar.gz" \
             "colimaui-x86_64-apple-darwin.tar.gz" \
-            "colimaui-x86_64-unknown-linux-gnu.tar.gz"; do
+            "colimaui-x86_64-unknown-linux-gnu.tar.gz" \
+            "SHA256SUMS.txt"; do
             if ! grep -Fq "$required_suffix" <<< "$ASSETS"; then
               echo "❌ Missing expected release artifact matching *${required_suffix}"
               exit 1
