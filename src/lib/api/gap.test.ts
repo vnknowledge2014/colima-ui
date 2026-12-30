@@ -20,7 +20,7 @@ describe("gapApi", () => {
 
   it("calls system.gapStatus via gapOp and normalizes endpoints", async () => {
     const status = {
-      protocolVersion: "2.0.1",
+      protocolVersion: "2.2.0",
       issuer: "did:web:localhost:colima-ui",
       snapshotGeneration: 2,
       branchSetHash: "hash-branches-2",
@@ -71,7 +71,7 @@ describe("gapApi", () => {
     const res = await gapApi.getStatus();
 
     expect(gapClient.gapOp).toHaveBeenCalledWith("query", "gapStatus");
-    expect(res.protocolVersion).toBe("2.0.1");
+    expect(res.protocolVersion).toBe("2.2.0");
     expect(res.adaptiveEngine?.simdTier).toBe("avx2");
     expect(res.adaptiveEngine?.cedarBitsetEval).toBe(true);
     expect(res.snapshotCacheHit).toBe(true);
@@ -309,7 +309,7 @@ describe("gapApi", () => {
     expect(builtinExplain.operations).toEqual(["__metaGraph"]);
   });
 
-  it("supports v2.0.1 transport mode toggles, caching settings, and LAN QR pairing ops", async () => {
+  it("supports v2.2.0 transport mode toggles, caching settings, and LAN QR pairing ops", async () => {
     vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
       local_ipc: { mode: "local_ipc", enabled: true, bound_endpoint: "unix:///tmp/hub.sock", auxiliary_endpoint: null, active_connections: 0 },
       offline_lan: { mode: "offline_lan", enabled: false, bound_endpoint: null, auxiliary_endpoint: null, active_connections: 0 },
@@ -377,7 +377,7 @@ describe("gapApi", () => {
     });
   });
 
-  it("supports v2.0.1 CUA and System-1 Router v2 ops", async () => {
+  it("supports v2.2.0 CUA and System-1 Router v2 ops", async () => {
     vi.mocked(gapClient.gapOp).mockResolvedValueOnce({
       browser: { enabled: false, trustTier: "T2", killSwitchTripped: false },
       computer: { enabled: false, trustTier: "T2", killSwitchTripped: false },

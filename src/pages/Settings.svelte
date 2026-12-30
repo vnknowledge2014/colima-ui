@@ -90,7 +90,7 @@
     {
       id: "protocol" as const,
       label: t("settings.cat_protocol", { default: "Protocol & Extensions" }),
-      desc: t("settings.cat_protocol_desc", { default: "GraphProtocol GAP v2.0.1 & extensions" }),
+      desc: t("settings.cat_protocol_desc", { default: "GraphProtocol GAP v2.2.0 & extensions" }),
     },
   ]);
 
@@ -277,7 +277,7 @@
     },
     {
       id: "graphprotocol",
-      title: t("gap.section_title", { default: "GraphProtocol (GAP v2.0.1)" }),
+      title: t("gap.section_title", { default: "GraphProtocol (GAP v2.2.0)" }),
       categoryLabel: categoryLabelMap.protocol,
       keywords: ["graphprotocol", "gap", "mcp", "a2a", "ag-ui", "pqc", "ml-dsa-65", "uds", "hub.sock", "lan", "qr", "responsecache", "snapshotcache", "operationcache", "gapb", "lmax", "cua", "browser", "computer", "webmcp", "axtree", "kill switch", "router", "system-1", "m21", "adaptive", "simd", "bloom", "swar"],
     },
@@ -424,7 +424,7 @@
                 <span class="badge" style="background: color-mix(in srgb, var(--accent-purple) 12%, transparent); color: var(--accent-purple);">Tauri v2</span>
                 <span class="badge" style="background: color-mix(in srgb, #ff3e00 12%, transparent); color: #ff3e00;">Svelte 5</span>
                 <span class="badge" style="background: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--accent-green);">Rust</span>
-                <span class="badge" style="background: color-mix(in srgb, var(--accent-purple) 12%, transparent); color: var(--accent-purple);">GAP v2.0.1</span>
+                <span class="badge" style="background: color-mix(in srgb, var(--accent-purple) 12%, transparent); color: var(--accent-purple);">GAP v2.2.0</span>
               </div>
             </SettingsSection>
           </div>

@@ -273,7 +273,7 @@ pub enum Commands {
 
     /// Start the native Model Context Protocol (MCP) server over stdio
     Mcp {
-        /// Serve the progressive-discovery GraphProtocol (`GAP v2.0.1`) 5-meta-tool MCP gateway
+        /// Serve the progressive-discovery GraphProtocol (`GAP v2.2.0`) 5-meta-tool MCP gateway
         #[arg(long)]
         gap: bool,
     },
@@ -282,7 +282,7 @@ pub enum Commands {
     #[command(name = "ngc-stdio")]
     NgcStdio,
 
-    /// Native GraphProtocol (`GAP v2.0.1`) supergraph, CUA, Router v2, PQC receipts & four-eyes approval CLI
+    /// Native GraphProtocol (`GAP v2.2.0`) supergraph, CUA, Router v2, PQC receipts & four-eyes approval CLI
     Gap {
         #[command(subcommand)]
         action: GapCommand,
@@ -1519,7 +1519,7 @@ pub enum SystemCommand {
 }
 
 // ============================================================================
-// GraphProtocol (`GAP v2.0.1`)
+// GraphProtocol (`GAP v2.2.0`)
 // ============================================================================
 
 #[derive(Debug, Subcommand)]
@@ -1570,7 +1570,7 @@ pub enum GapCommand {
         limit: usize,
     },
 
-    /// Inspect or hot-toggle GAP v2.0.1 transport modes (local_ipc UDS, NGC peer UDS, HTTP loopback, offline_lan PQC)
+    /// Inspect or hot-toggle GAP v2.2.0 transport modes (local_ipc UDS, NGC peer UDS, HTTP loopback, offline_lan PQC)
     Modes {
         /// Toggle local Unix socket IPC hub.sock (`on` or `off`)
         #[arg(long)]

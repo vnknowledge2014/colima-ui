@@ -617,7 +617,7 @@ fn format_health_markdown(gap_status: Option<&Value>, sup_health: Option<&Value>
         let ver = gs
             .get("protocolVersion")
             .and_then(Value::as_str)
-            .unwrap_or("2.0.1");
+            .unwrap_or("2.2.0");
         let ops = gs
             .get("operationCount")
             .and_then(Value::as_u64)
@@ -1856,7 +1856,7 @@ mod tests {
                     data: Some(json!({
                         "gapStatus": {
                             "ok": true,
-                            "data": { "protocolVersion": "2.0.1", "branchCount": 8, "operationCount": 321, "receiptCount": 5 }
+                            "data": { "protocolVersion": "2.2.0", "branchCount": 8, "operationCount": 321, "receiptCount": 5 }
                         }
                     })),
                     errors: Vec::new(),

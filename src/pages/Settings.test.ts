@@ -133,7 +133,7 @@ describe("Settings.svelte", () => {
       }
       if (op === "gapStatus") {
         return {
-          protocolVersion: "2.0.1",
+          protocolVersion: "2.2.0",
           issuer: "did:web:localhost:colima-ui",
           snapshotGeneration: 1,
           branchSetHash: "abc",

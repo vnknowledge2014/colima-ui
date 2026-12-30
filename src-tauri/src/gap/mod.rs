@@ -1,4 +1,4 @@
-//! ColimaUI Native GraphProtocol (`GAP v2.0.1` / `M21`) Supergraph Gateway.
+//! ColimaUI Native GraphProtocol (`GAP v2.2.0` / `M23`) Supergraph Gateway.
 //!
 //! Powered directly by `gap_server::EmbeddedGatewayBuilder` with 8 core in-process NGC branches
 //! (`system`, `colima`, `docker`, `k8s`, `security`, `net`, `kb`, `sandbox`), opt-in hot-mounted
@@ -61,7 +61,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 
-use self::a2a_agent::ColimaAiA2aTextHandler;
+use self::a2a_agent::{ColimaAiA2aTextHandler, ColimaFleetRuntimeProvider};
 use self::branches::colima::ColimaConnector;
 use self::branches::docker::DockerConnector;
 use self::branches::k8s::K8sConnector;
@@ -81,7 +81,7 @@ const GATEWAY_DEADLINE_SECS: u64 = 300;
 const GATEWAY_BUDGET_UNITS: u32 = 50_000;
 const DESKTOP_HUMAN_ID: &str = "colima-desktop-human";
 
-/// Canonical v2.0.1 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
+/// Canonical v2.2.0 HTTP/SSE/protocol endpoints advertised by [`GapStatusSummary`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GapEndpointsSummary {
@@ -397,6 +397,10 @@ pub struct GapStatusSummary {
     pub subgraph: GapSubgraphSummary,
     pub cua: GapCuaStatusSummary,
     pub router: GapRouterStatusSummary,
+    #[serde(default)]
+    pub a2a_profile: String,
+    #[serde(default)]
+    pub a2a_fleet_introspection: bool,
     pub warnings: Vec<String>,
     pub endpoints: GapEndpointsSummary,
 }
@@ -447,13 +451,14 @@ pub struct GapExecuteResponse {
     pub extensions: Option<Value>,
 }
 
-/// ColimaUI's embedded `GraphProtocol v2.0.1` supergraph runtime.
+/// ColimaUI's embedded `GraphProtocol v2.2.0` supergraph runtime.
 pub struct ColimaGapGateway {
     gateway: EmbeddedGateway,
     pub receipts: Arc<GapReceiptStore>,
     base_dir: PathBuf,
     peer_inbound: bool,
     response_cache_enabled: bool,
+    a2a_enterprise_fleet: bool,
     tenant: TenantId,
     policy_version_hex: String,
     cua_state: Arc<RwLock<CuaRuntimeState>>,
@@ -843,7 +848,24 @@ fn build_gap_toml(
     api_tokens: &[(&str, &str)],
     response_cache_enabled: bool,
     router: &GapRouterSettings,
+    a2a_enterprise_fleet: bool,
 ) -> String {
+    let a2a_block = if a2a_enterprise_fleet {
+        r#"
+[a2a]
+runtime_profile = "enterprise"
+
+[a2a.fleet_introspection]
+enabled = true
+require_mtls_or_ipc = true
+max_trust_tier = "T1"
+"#
+    } else {
+        r#"
+[a2a]
+runtime_profile = "lite"
+"#
+    };
     let cache_block = if response_cache_enabled {
         r#"
 [gateway.response_cache]
@@ -931,7 +953,7 @@ wait_strategy = "adaptive"
 topology = "work_stealing"
 wait_strategy = "adaptive"
 tcp_nodelay = true
-{router_block}
+{a2a_block}{router_block}
 [security]
 policy_dir = "policies"
 four_eyes_approval = true
@@ -1002,7 +1024,7 @@ impl ColimaGapGateway {
         .await
     }
 
-    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` and LMAX fast-path configuration (`GAP v2.0.1`).
+    /// Builds a full native `EmbeddedGateway` with explicit `ResponseCache` and LMAX fast-path configuration (`GAP v2.2.0`).
     pub async fn build_with_options_and_cache(
         base_dir: &Path,
         api_tokens: &[(&str, &str)],
@@ -1021,7 +1043,7 @@ impl ColimaGapGateway {
         .await
     }
 
-    /// Builds a full native `EmbeddedGateway` with `ResponseCache`, `[exec.micro_batch]`, and System-1 Router v2 (`GAP v2.0.1`).
+    /// Builds a full native `EmbeddedGateway` with `ResponseCache`, `[exec.micro_batch]`, and System-1 Router v2 (`GAP v2.2.0`).
     pub async fn build_with_full_options(
         base_dir: &Path,
         api_tokens: &[(&str, &str)],
@@ -1030,13 +1052,40 @@ impl ColimaGapGateway {
         a2a_base_url: Option<&str>,
         router_config: GapRouterSettings,
     ) -> Result<Self, String> {
+        Self::build_with_all_options(
+            base_dir,
+            api_tokens,
+            peer_inbound,
+            response_cache_enabled,
+            a2a_base_url,
+            router_config,
+            false,
+        )
+        .await
+    }
+
+    /// Builds a full native `EmbeddedGateway` with optional `enterprise` A2A fleet introspection (`ADR-060`).
+    pub async fn build_with_all_options(
+        base_dir: &Path,
+        api_tokens: &[(&str, &str)],
+        peer_inbound: bool,
+        response_cache_enabled: bool,
+        a2a_base_url: Option<&str>,
+        router_config: GapRouterSettings,
+        a2a_enterprise_fleet: bool,
+    ) -> Result<Self, String> {
         let validated_router = validate_router_settings(&router_config)?;
         fs::create_dir_all(base_dir)
             .map_err(|e| format!("failed to prepare GAP base dir {}: {e}", base_dir.display()))?;
         write_policy_files(base_dir)?;
 
         let receipts = Arc::new(GapReceiptStore::new_in_dir(base_dir)?);
-        let toml = build_gap_toml(api_tokens, response_cache_enabled, &validated_router);
+        let toml = build_gap_toml(
+            api_tokens,
+            response_cache_enabled,
+            &validated_router,
+            a2a_enterprise_fleet,
+        );
         let cfg = GapConfig::from_toml_str(&toml)
             .map_err(|e| format!("invalid GAP configuration: {e}"))?;
 
@@ -1074,6 +1123,9 @@ impl ColimaGapGateway {
             .with_branch("sandbox", TrustTier::T0, SandboxConnector::new())
             .map_err(|e| format!("failed to attach `sandbox` branch: {e}"))?
             .with_a2a_text_agent(Arc::new(ColimaAiA2aTextHandler::with_gateway_ref(
+                self_ref.clone(),
+            )))
+            .with_a2a_fleet_provider(Arc::new(ColimaFleetRuntimeProvider::with_gateway_ref(
                 self_ref.clone(),
             )))
             .with_a2a_base_url(base_url)
@@ -1118,6 +1170,7 @@ impl ColimaGapGateway {
             base_dir: base_dir.to_path_buf(),
             peer_inbound,
             response_cache_enabled,
+            a2a_enterprise_fleet,
             tenant: TenantId::default_tenant(),
             policy_version_hex,
             cua_state: Arc::new(RwLock::new(CuaRuntimeState::default())),
@@ -1152,6 +1205,11 @@ impl ColimaGapGateway {
 
     pub fn base_dir(&self) -> &Path {
         &self.base_dir
+    }
+
+    /// Returns a [`ColimaFleetRuntimeProvider`] bound to this gateway instance (`ADR-060`).
+    pub fn fleet_runtime_provider(&self) -> ColimaFleetRuntimeProvider {
+        ColimaFleetRuntimeProvider::with_gateway_ref(self.self_ref.clone())
     }
 
     pub fn gateway(&self) -> &EmbeddedGateway {
@@ -1216,7 +1274,7 @@ impl ColimaGapGateway {
         };
 
         GapStatusSummary {
-            protocol_version: "2.0.1".to_owned(),
+            protocol_version: "2.2.0".to_owned(),
             issuer: self.receipts.issuer().to_owned(),
             snapshot_generation: snap.generation,
             branch_set_hash: hex_encode(&snap.branch_set_hash),
@@ -1242,6 +1300,12 @@ impl ColimaGapGateway {
             subgraph: self.subgraph_summary(),
             cua: self.cua_status(),
             router: self.router_status(),
+            a2a_profile: if self.a2a_enterprise_fleet {
+                "enterprise".to_owned()
+            } else {
+                "lite".to_owned()
+            },
+            a2a_fleet_introspection: self.a2a_enterprise_fleet,
             warnings,
             endpoints: GapEndpointsSummary::default(),
         }
@@ -2024,7 +2088,7 @@ impl ColimaGapGateway {
         self.base_dir.join("hub.sock")
     }
 
-    /// Returns live status across all 3 `GraphProtocol v2.0.1` transport modes (`OPS-050`).
+    /// Returns live status across all 3 `GraphProtocol v2.2.0` transport modes (`OPS-050`).
     pub fn transport_modes_status(&self) -> TransportModesStatusSnapshot {
         self.gateway.transport_controller().status()
     }
@@ -2628,14 +2692,21 @@ pub async fn global_gateway() -> Result<Arc<ColimaGapGateway>, String> {
                     .flatten()
                     .is_none_or(|v| !v.trim().eq_ignore_ascii_case("false"));
             let http_server_enabled = crate::api_server::is_http_server_enabled().await;
+            let a2a_enterprise_fleet =
+                crate::commands::knowledge_bank::get_setting("gap_a2a_fleet_introspection".to_owned())
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
             let gw = Arc::new(
-                ColimaGapGateway::build_with_full_options(
+                ColimaGapGateway::build_with_all_options(
                     &base_dir,
                     &[("colima-api-client", token.as_str())],
                     peer_inbound,
                     response_cache_enabled,
                     None,
                     router_config,
+                    a2a_enterprise_fleet,
                 )
                 .await?,
             );
@@ -2738,6 +2809,28 @@ pub async fn build_gateway_for_test_with_cache(
             peer_inbound,
             response_cache_enabled,
             Some("http://127.0.0.1:11420"),
+        )
+        .await?,
+    );
+    gw.bind_self();
+    Ok(gw)
+}
+
+/// Builds an isolated [`ColimaGapGateway`] rooted at `dir` with `enterprise` A2A fleet introspection enabled.
+pub async fn build_gateway_for_test_with_enterprise_fleet(
+    dir: &Path,
+    api_tokens: &[(&str, &str)],
+) -> Result<Arc<ColimaGapGateway>, String> {
+    crate::commands::knowledge_bank::init_knowledge_bank();
+    let gw = Arc::new(
+        ColimaGapGateway::build_with_all_options(
+            dir,
+            api_tokens,
+            false,
+            false,
+            Some("http://127.0.0.1:11420"),
+            GapRouterSettings::default(),
+            true,
         )
         .await?,
     );

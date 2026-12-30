@@ -9,13 +9,17 @@
 //! no LLM provider key is configured.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use gap_core::context::RequestContext;
 use gap_core::error::GapResult;
+use gap_core::snapshot::TrustTier;
 use gap_core::traits::BoxFuture;
+use gap_sec::vault::Redactor;
 use gap_server::{
     A2aArtifact, A2aMessage, A2aPart, A2aRole, A2aTask, A2aTaskState, A2aTaskStatus,
-    A2aTextAgentHandler, InboundSendRequest,
+    A2aTextAgentHandler, FleetHardwareLoad, FleetRuntimeDescriptor, FleetRuntimeProvider,
+    InboundSendRequest,
 };
 
 use crate::commands::agent_loop::{HeadlessChatRequest, run_headless_agent_detailed};
@@ -188,5 +192,106 @@ impl A2aTextAgentHandler for ColimaAiA2aTextHandler {
 
             Ok(Some(task))
         })
+    }
+}
+
+/// ColimaUI [`FleetRuntimeProvider`] exposing sanitized `T0` runtime & coarse host capacity
+/// telemetry for opt-in `enterprise` A2A fleet introspection (`ADR-060`, `PROF-005`..`PROF-007`).
+#[derive(Debug, Clone)]
+pub struct ColimaFleetRuntimeProvider {
+    gateway: crate::gap::GatewayRef,
+    redactor: Arc<Redactor>,
+}
+
+impl ColimaFleetRuntimeProvider {
+    pub(crate) fn with_gateway_ref(gateway: crate::gap::GatewayRef) -> Self {
+        Self {
+            gateway,
+            redactor: Arc::new(Redactor::new()),
+        }
+    }
+}
+
+impl FleetRuntimeProvider for ColimaFleetRuntimeProvider {
+    fn collect_fleet_runtimes<'a>(
+        &'a self,
+        ctx: &'a RequestContext,
+    ) -> BoxFuture<'a, GapResult<Vec<FleetRuntimeDescriptor>>> {
+        let sup = crate::supervisor::health_snapshot();
+        let active_slots = u32::try_from(sup.running).unwrap_or(u32::MAX);
+        let specs = crate::commands::system::detect_host_specs();
+        let vram_free_mb = u64::from(specs.memory_gib).saturating_mul(1024);
+
+        let (provider, warm_models, model_family, parameter_class, context_window, description) =
+            if let Some(gw) = self.gateway.try_resolve() {
+                let st = gw.status_summary();
+                let router = st.router;
+                let mut warm: Vec<String> = router
+                    .ollama_decision_models
+                    .iter()
+                    .map(|m| m.name.clone())
+                    .collect();
+                if let Some(cfg_model) = router.model.as_deref().map(str::trim) {
+                    if !cfg_model.is_empty() && !warm.iter().any(|m| m == cfg_model) {
+                        warm.push(cfg_model.to_owned());
+                    }
+                }
+                let has_neural = router.using_native_s1 || !warm.is_empty();
+                let family = router
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| warm.first().cloned())
+                    .unwrap_or_else(|| "deterministic".to_owned());
+                let param_class = if has_neural { "small" } else { "none" }.to_owned();
+                let ctx_win = if has_neural { 8192 } else { 0 };
+                let desc = format!(
+                    "ColimaUI GAP v2.2.0 node ({} branches, {} ops, {}/{} supervisor workers running)",
+                    st.branch_count, st.operation_count, sup.running, sup.total_workers
+                );
+                (
+                    router.provider,
+                    warm,
+                    family,
+                    param_class,
+                    ctx_win,
+                    desc,
+                )
+            } else {
+                (
+                    "local".to_owned(),
+                    Vec::new(),
+                    "deterministic".to_owned(),
+                    "none".to_owned(),
+                    0,
+                    format!(
+                        "ColimaUI GAP v2.2.0 node ({}/{} supervisor workers running)",
+                        sup.running, sup.total_workers
+                    ),
+                )
+            };
+
+        let desc = FleetRuntimeDescriptor {
+            node_id: "colima-ui".to_owned(),
+            tenant_id: ctx.tenant_scope().tenant().clone(),
+            trust_tier: TrustTier::T0,
+            provider,
+            model_family,
+            parameter_class,
+            quantization: None,
+            context_window,
+            sampling_bounds: None,
+            hardware_load: FleetHardwareLoad {
+                vram_free_mb,
+                active_slots,
+                warm_models,
+            },
+            description: Some(description),
+        }
+        .sanitized_with_redactor(&self.redactor);
+
+        Box::pin(async move { Ok(vec![desc]) })
     }
 }

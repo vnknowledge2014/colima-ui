@@ -173,7 +173,7 @@ function buildHttpExtensions(req: {
 
 /**
  * Execute any GraphQL/GAP-QL query or mutation through the native
- * `GraphProtocol v2.0.1` supergraph gateway.
+ * `GraphProtocol v2.2.0` supergraph gateway.
  *
  * - **Desktop (Tauri):** zero-overhead in-process IPC (`invoke("gap_execute", { request })`).
  * - **Browser / External HTTP:** authenticated `POST /graphql`.

@@ -1,4 +1,4 @@
-//! Integration tests for native `GraphProtocol v2.0.1` (`gap_server::EmbeddedGateway` v2)
+//! Integration tests for native `GraphProtocol v2.2.0` (`gap_server::EmbeddedGateway` v2)
 //! wired into `ColimaGapGateway` and `api_server::build_router_with_gateway`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -119,7 +119,7 @@ async fn supergraph_composes_all_8_branches_with_zero_warnings() {
     );
 
     let summary = gw.status_summary();
-    assert_eq!(summary.protocol_version, "2.0.1");
+    assert_eq!(summary.protocol_version, "2.2.0");
     assert!(summary.operation_cache_enabled);
     assert!(summary.micro_batch_enabled);
     assert_eq!(summary.ipc_framing, "gapb-v1+ndjson");
@@ -203,7 +203,7 @@ async fn http_auth_matrix_and_legacy_cutover_404() {
     assert_eq!(health_status, StatusCode::OK);
     let health_json: Value = serde_json::from_slice(&health_raw).expect("health json");
     assert_eq!(health_json["ok"], true);
-    assert_eq!(health_json["protocol"], "gap-v2.0.1");
+    assert_eq!(health_json["protocol"], "gap-v2.2.0");
 
     let (jwks_status, _, jwks_raw) =
         send_http(&app, Method::GET, "/.well-known/gap-jwks.json", None, &[], None).await;
@@ -1096,11 +1096,11 @@ async fn local_ipc_uds_roundtrip_and_teardown() {
     let data = resp.data.expect("UDS data payload");
     assert_eq!(data["gapStatus"]["ok"], true);
     assert_eq!(
-        data["gapStatus"]["data"]["protocolVersion"], "2.0.1",
+        data["gapStatus"]["data"]["protocolVersion"], "2.2.0",
         "unexpected UDS gapStatus: {data}"
     );
 
-    // 2. Verify GAPB v1 binary Protobuf framing + pipelined requests (`GAP v2.0.1`)
+    // 2. Verify GAPB v1 binary Protobuf framing + pipelined requests (`GAP v2.2.0`)
     // on a dedicated persistent GAPB connection (protocol is auto-detected per connection
     // on the initial 4-byte `b"GAPB"` header).
     drop(client);
@@ -2045,7 +2045,7 @@ async fn declarative_extensions_and_interactive_labs_over_graphql() {
     assert_eq!(st_run, StatusCode::OK);
     let run_res = &body_run["data"]["extensionRunAction"]["data"];
     assert_eq!(run_res["ok"], true, "extensionRunAction failed: {body_run}");
-    assert_eq!(run_res["data"]["protocolVersion"], "2.0.1");
+    assert_eq!(run_res["data"]["protocolVersion"], "2.2.0");
     assert_eq!(
         run_res["data"]["operationCount"]
             .as_u64()
@@ -2554,7 +2554,7 @@ async fn v201_adaptive_engine_telemetry_and_m20_fragment_bomb_hardening() {
     let dir = TestDir::new("v201-adaptive-m20");
     let gw = init_test_gateway(&dir, &[("agent", "agent-tok")], false).await;
     let summary = gw.status_summary();
-    assert_eq!(summary.protocol_version, "2.0.1");
+    assert_eq!(summary.protocol_version, "2.2.0");
     let eng = &summary.adaptive_engine;
     assert!(eng.logical_cores >= 1);
     assert!(eng.cache_line_bytes == 64 || eng.cache_line_bytes == 128);
@@ -3118,5 +3118,164 @@ async fn http_ai_agui_slash_fast_path_streams_zero_token_events() {
     assert!(
         reply_text.contains("6 registered"),
         "expected /status to report all 6 circuit breakers, got: {reply_text}"
+    );
+}
+
+#[tokio::test]
+async fn v220_a2a_runtime_profile_lite_default_and_enterprise_fleet_provider() {
+    use gap_core::context::{Budget, Principal, PrincipalKind, RequestContext, TraceCtx};
+    use gap_core::ids::TenantId;
+    use gap_core::snapshot::TrustTier;
+    use gap_server::FleetRuntimeProvider;
+    use std::collections::BTreeSet;
+    use std::time::{Duration, Instant};
+
+    const RUNTIME_PROFILE_EXT: &str = "https://gap-protocol.org/ext/runtime-profile/v1";
+    const FLEET_EXT: &str = "https://gap-protocol.org/ext/fleet-introspection/v1";
+    const FLEET_PATH: &str = "/a2a/v1/fleet/runtime";
+
+    // 1. Default `lite` gateway (`PROF-001`, `PROF-003`, `PROF-005`).
+    let dir_lite = TestDir::new("v220-a2a-lite");
+    let gw_lite = init_test_gateway(&dir_lite, &[("agent", "agent-tok")], false).await;
+    let st_lite = gw_lite.status_summary();
+    assert_eq!(st_lite.protocol_version, "2.2.0");
+    assert_eq!(st_lite.a2a_profile, "lite");
+    assert!(!st_lite.a2a_fleet_introspection);
+
+    let app_lite = build_router_with_gateway(Arc::clone(&gw_lite)).await;
+    let (card_st, _ct, card_raw) = send_http(
+        &app_lite,
+        Method::GET,
+        "/.well-known/agent-card.json",
+        Some("agent-tok"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(card_st, StatusCode::OK);
+    let card_text = String::from_utf8(card_raw).expect("utf8 agent card");
+    let card_json: Value = serde_json::from_str(&card_text).expect("parse agent card JSON");
+    assert!(
+        card_text.contains(RUNTIME_PROFILE_EXT),
+        "lite AgentCard must advertise runtime-profile extension: {card_text}"
+    );
+    assert!(
+        !card_text.contains(FLEET_EXT),
+        "lite AgentCard must omit fleet-introspection extension: {card_text}"
+    );
+    let runtime_ext = card_json["capabilities"]["extensions"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|e| e["uri"] == RUNTIME_PROFILE_EXT))
+        .expect("runtime-profile extension entry");
+    assert_eq!(runtime_ext["params"]["profile"], "lite");
+    let params_str = runtime_ext["params"].to_string().to_ascii_lowercase();
+    for forbidden in ["hostname", "host_name", "gpu_model", "cpu_model", "secret"] {
+        assert!(
+            !params_str.contains(forbidden),
+            "AgentCard RuntimeProfile leaked forbidden key `{forbidden}`: {params_str}"
+        );
+    }
+
+    let (fleet_st, _ct, fleet_raw) = send_http(
+        &app_lite,
+        Method::GET,
+        FLEET_PATH,
+        Some("agent-tok"),
+        &[("a2a-version", "1.0")],
+        None,
+    )
+    .await;
+    assert_eq!(
+        fleet_st,
+        StatusCode::NOT_FOUND,
+        "lite gateway must keep /a2a/v1/fleet/runtime disabled: {}",
+        String::from_utf8_lossy(&fleet_raw)
+    );
+
+    // 2. Opt-in `enterprise` gateway (`PROF-005`..`PROF-007`) + ColimaFleetRuntimeProvider.
+    let dir_ent = TestDir::new("v220-a2a-ent");
+    let gw_ent = colima_ui_lib::gap::build_gateway_for_test_with_enterprise_fleet(
+        &dir_ent.0,
+        &[("agent", "agent-tok")],
+    )
+    .await
+    .expect("build enterprise A2A gateway");
+    let st_ent = gw_ent.status_summary();
+    assert_eq!(st_ent.protocol_version, "2.2.0");
+    assert_eq!(st_ent.a2a_profile, "enterprise");
+    assert!(st_ent.a2a_fleet_introspection);
+
+    let app_ent = build_router_with_gateway(Arc::clone(&gw_ent)).await;
+    let (ent_card_st, _ct, ent_card_raw) = send_http(
+        &app_ent,
+        Method::GET,
+        "/.well-known/agent-card.json",
+        Some("agent-tok"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(ent_card_st, StatusCode::OK);
+    let ent_card_text = String::from_utf8(ent_card_raw).expect("utf8 enterprise card");
+    assert!(
+        ent_card_text.contains(FLEET_EXT),
+        "enterprise AgentCard must advertise fleet-introspection extension: {ent_card_text}"
+    );
+
+    // Plain HTTP without mTLS/IPC must fail closed (`403 FORBIDDEN`, PROF-006).
+    let (ent_fleet_st, _ct, ent_fleet_raw) = send_http(
+        &app_ent,
+        Method::GET,
+        FLEET_PATH,
+        Some("agent-tok"),
+        &[("a2a-version", "1.0")],
+        None,
+    )
+    .await;
+    assert_eq!(
+        ent_fleet_st,
+        StatusCode::FORBIDDEN,
+        "enterprise fleet endpoint over plain HTTP must fail closed: {}",
+        String::from_utf8_lossy(&ent_fleet_raw)
+    );
+
+    // Direct provider verification returns 1 sanitized T0 descriptor with live coarse capacity.
+    let tenant = TenantId::default_tenant();
+    let mut principal = Principal::new("fleet-admin", PrincipalKind::Human, tenant.clone());
+    principal.scopes = BTreeSet::from(["read:all".to_owned(), "admin:schema".to_owned()]);
+    let snap = gw_ent.gateway().assembled().snapshot_handle.pin();
+    let ctx = RequestContext::try_new(
+        uuid::Uuid::now_v7(),
+        tenant.clone(),
+        principal,
+        Instant::now() + Duration::from_secs(30),
+        Budget::new(1000),
+        TraceCtx::generate_root(true),
+        0,
+        None,
+        snap,
+    )
+    .expect("build fleet RequestContext");
+
+    let entries = gw_ent
+        .fleet_runtime_provider()
+        .collect_fleet_runtimes(&ctx)
+        .await
+        .expect("collect fleet runtimes");
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.node_id, "colima-ui");
+    assert_eq!(entry.tenant_id, tenant);
+    assert_eq!(entry.trust_tier, TrustTier::T0);
+    assert!(
+        entry.hardware_load.vram_free_mb > 0,
+        "expected coarse positive host memory capacity, got {entry:?}"
+    );
+    assert!(
+        entry
+            .description
+            .as_deref()
+            .is_some_and(|d| d.contains("GAP v2.2.0")),
+        "expected GAP v2.2.0 summary in descriptor description: {entry:?}"
     );
 }

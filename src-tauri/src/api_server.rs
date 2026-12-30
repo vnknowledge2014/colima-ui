@@ -1,4 +1,4 @@
-//! Native GraphProtocol (`GAP v2.0.1`) HTTP/SSE Server + Thin Shell Streaming Endpoints (`ARC-002`).
+//! Native GraphProtocol (`GAP v2.2.0`) HTTP/SSE Server + Thin Shell Streaming Endpoints (`ARC-002`).
 //!
 //! Mounts `EmbeddedGateway::routes_explicit()` (`/graphql`, `/graphql/stream`, `/mcp`, `/a2a`,
 //! `/.well-known/agent-card.json`, `/ag-ui`, `/ag-ui/capabilities`, and opt-in `/gap/ngc/v1/*`)
@@ -52,7 +52,7 @@ async fn api_health() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "ok": true,
         "service": "colima-ui",
-        "protocol": "gap-v2.0.1",
+        "protocol": "gap-v2.2.0",
     }))
 }
 
