@@ -47,8 +47,8 @@ Canonical checklist for setting up a ColimaUI development environment, running C
 Clone the repository and install Node dependencies with `npm`:
 
 ```bash
-git clone https://github.com/vnknowledge2014/colima-ui.git
-cd colima-ui
+git clone https://github.com/vnknowledge2014/omni-colima-ui.git
+cd omni-colima-ui
 npm install
 ```
 
@@ -147,7 +147,7 @@ You can install or compile both Rust CLI targets locally from `src-tauri/src/bin
 1. **`cui` (`v0.3.3`)** — Unified CLI-First control plane (**22 subcommands**: 20 deterministic `< 5ms` direct subcommands + `chat` + `mcp`), 130-event symmetric A2A session client (`62 SAFE` + `68` mutating actions shared 1-for-1 between `src/lib/aiEventBus.ts` and `src-tauri/src/commands/agent_loop.rs`), and 22-tool MCP stdio server. Proxies over `127.0.0.1:11420..11429` (`~/.colima-ui/api_port` + `0600` `~/.colima-ui/api_token`) when ColimaUI Desktop is open, and automatically falls back to standalone native Rust execution when Desktop is closed. Passing `--json` in any position emits `{"ok": true, "data": ...}` or `{"ok": false, "error": "..."}`:
    ```bash
    # Install into ~/.cargo/bin/cui (or build in src-tauri/target/release/cui)
-   cargo install --path ~/Documents/colima-ui/src-tauri --bin cui
+   cargo install --path ./src-tauri --bin cui
    cargo build --manifest-path src-tauri/Cargo.toml --bin cui --release
 
    # Verify installation & environment health

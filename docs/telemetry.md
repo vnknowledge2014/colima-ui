@@ -70,7 +70,7 @@ they are building before it is public.
 
 ColimaUI reads a static JSON file of release notes, security advisories and
 maintenance notices from
-`https://raw.githubusercontent.com/vnknowledge2014/colima-ui/main/announcements.json`
+`https://raw.githubusercontent.com/vnknowledge2014/omni-colima-ui/main/announcements.json`
 — once at start-up, then every six hours.
 
 Nothing is uploaded. It is a bare `GET` with no query parameters, no cookies, no

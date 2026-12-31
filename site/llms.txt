@@ -2,12 +2,12 @@
 
 > Native desktop GUI, TUI, and CLI control plane for Colima, Docker, Kubernetes, and Linux VMs on macOS, Linux, and NixOS — powered by GraphProtocol v2.2.0, Neural System-1, OTP Supervisor, and PQC W3C VC receipts.
 
-- [ColimaUI v0.4.0 Launch Film](https://vnknowledge2014.github.io/colima-ui/#top): 28-second product launch film introducing Container Modes, Neural System-1, GAP v2.2.0, and NixOS support.
-- [Feature Demo & Live Cockpit](https://vnknowledge2014.github.io/colima-ui/#showcase): Silent walkthrough video beside interactive Container Modes, System-1 vs LLM routing, and 5 real desktop screenshots.
-- [Architecture & How It Works](https://vnknowledge2014.github.io/colima-ui/#how-it-works): 8 in-process NGC branches, 321 typed operations, OTP Supervisor, LMAX event ring, and Ed25519 + ML-DSA-65 receipts.
-- [System-1 Token Savings Estimator](https://vnknowledge2014.github.io/colima-ui/#stats): Interactive estimator showing output tokens saved by zero-token System-1 routing.
-- [Install on macOS, Linux, NixOS & AI Agents](https://vnknowledge2014.github.io/colima-ui/#install): Direct DMG/DEB/AppImage, signed Apple Silicon Homebrew cask, NixOS `appimage-run` / `configuration.nix` / `flake.nix`, `cui mcp` config, and `gap.toml` federation snippets.
-- [FAQ](https://vnknowledge2014.github.io/colima-ui/#faq): Gatekeeper, NixOS/Wayland setup, build-provenance attestations, System-1 vs LLM offload, Master/Child GAP federation, and MIT open-source licensing.
-- [GitHub Repository](https://github.com/vnknowledge2014/colima-ui): Source code, `flake.nix`, issue tracker, and MIT license.
-- [GitHub Releases](https://github.com/vnknowledge2014/colima-ui/releases/latest): Direct binaries, `SHA256SUMS.txt`, and `gh attestation verify` provenance.
-- [Design Specification](https://vnknowledge2014.github.io/colima-ui/DESIGN.md): Compact 9-section DESIGN.md token contract.
+- [ColimaUI v0.4.0 Launch Film](https://vnknowledge2014.github.io/omni-colima-ui/#top): 28-second product launch film introducing Container Modes, Neural System-1, GAP v2.2.0, and NixOS support.
+- [Feature Demo & Live Cockpit](https://vnknowledge2014.github.io/omni-colima-ui/#showcase): Silent walkthrough video beside interactive Container Modes, System-1 vs LLM routing, and 5 real desktop screenshots.
+- [Architecture & How It Works](https://vnknowledge2014.github.io/omni-colima-ui/#how-it-works): 8 in-process NGC branches, 321 typed operations, OTP Supervisor, LMAX event ring, and Ed25519 + ML-DSA-65 receipts.
+- [System-1 Token Savings Estimator](https://vnknowledge2014.github.io/omni-colima-ui/#stats): Interactive estimator showing output tokens saved by zero-token System-1 routing.
+- [Install on macOS, Linux, NixOS & AI Agents](https://vnknowledge2014.github.io/omni-colima-ui/#install): Direct DMG/DEB/AppImage, signed Apple Silicon Homebrew cask, NixOS `appimage-run` / `configuration.nix` / `flake.nix`, `cui mcp` config, and `gap.toml` federation snippets.
+- [FAQ](https://vnknowledge2014.github.io/omni-colima-ui/#faq): Gatekeeper, NixOS/Wayland setup, build-provenance attestations, System-1 vs LLM offload, Master/Child GAP federation, and MIT open-source licensing.
+- [GitHub Repository](https://github.com/vnknowledge2014/omni-colima-ui): Source code, `flake.nix`, issue tracker, and MIT license.
+- [GitHub Releases](https://github.com/vnknowledge2014/omni-colima-ui/releases/latest): Direct binaries, `SHA256SUMS.txt`, and `gh attestation verify` provenance.
+- [Design Specification](https://vnknowledge2014.github.io/omni-colima-ui/DESIGN.md): Compact 9-section DESIGN.md token contract.

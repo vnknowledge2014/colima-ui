@@ -4,7 +4,7 @@ version = "0.4.0"
 description = "A modern desktop & web GUI for Colima — manage Docker, Kubernetes, and Linux VMs"
 authors = ["vnknowledge2014"]
 license = "MIT"
-repository = "https://github.com/vnknowledge2014/colima-ui"
+repository = "https://github.com/vnknowledge2014/omni-colima-ui"
 edition = "2021"
 default-run = "colima-ui"
 

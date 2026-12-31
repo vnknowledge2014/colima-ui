@@ -1,7 +1,7 @@
 import { isRunningInTauri } from "./env";
 
 /** Repository the bug reporter files against. */
-export const REPO_URL = "https://github.com/vnknowledge2014/colima-ui";
+export const REPO_URL = "https://github.com/vnknowledge2014/omni-colima-ui";
 
 /**
  * A prefilled "new issue" URL.

@@ -9,21 +9,21 @@
 </p>
 
 <p align="center">
-  <a href="https://vnknowledge2014.github.io/colima-ui/"><img src="https://img.shields.io/badge/website-GitHub%20Pages-0b6671?style=flat-square" alt="Website" /></a>
-  <a href="https://github.com/vnknowledge2014/colima-ui/releases/latest"><img src="https://img.shields.io/github/v/release/vnknowledge2014/colima-ui?style=flat-square&color=blue" alt="Latest Release" /></a>
-  <a href="https://github.com/vnknowledge2014/colima-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vnknowledge2014/colima-ui/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
+  <a href="https://vnknowledge2014.github.io/omni-colima-ui/"><img src="https://img.shields.io/badge/website-GitHub%20Pages-0b6671?style=flat-square" alt="Website" /></a>
+  <a href="https://github.com/vnknowledge2014/omni-colima-ui/releases/latest"><img src="https://img.shields.io/github/v/release/vnknowledge2014/omni-colima-ui?style=flat-square&color=blue" alt="Latest Release" /></a>
+  <a href="https://github.com/vnknowledge2014/omni-colima-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vnknowledge2014/omni-colima-ui/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Tauri-v2-orange?style=flat-square" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Svelte-5-ff3e00?style=flat-square" alt="Svelte 5" />
   <img src="https://img.shields.io/badge/Rust-2021-dea584?style=flat-square" alt="Rust" />
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?style=flat-square" alt="macOS & Linux" />
-  <a href="https://github.com/vnknowledge2014/colima-ui/blob/main/LICENSE"><img src="https://img.shields.io/github/license/vnknowledge2014/colima-ui?style=flat-square" alt="License" /></a>
+  <a href="https://github.com/vnknowledge2014/omni-colima-ui/blob/main/LICENSE"><img src="https://img.shields.io/github/license/vnknowledge2014/omni-colima-ui?style=flat-square" alt="License" /></a>
 </p>
 
 ---
 
 ## 📥 Download
 
-Visit the [**ColimaUI Product Website**](https://vnknowledge2014.github.io/colima-ui/) for the interactive Container Modes and System-1 router preview, or grab the latest release from [**GitHub Releases**](https://github.com/vnknowledge2014/colima-ui/releases/latest):
+Visit the [**ColimaUI Product Website**](https://vnknowledge2014.github.io/omni-colima-ui/) for the interactive Container Modes and System-1 router preview, or grab the latest release from [**GitHub Releases**](https://github.com/vnknowledge2014/omni-colima-ui/releases/latest):
 
 | Platform | File | Architecture |
 |----------|------|--------------|
@@ -54,7 +54,7 @@ environment.systemPackages = with pkgs; [ colima docker lima kubectl trivy ];
 For reproducible native builds or development, enter the repository [`flake.nix`](flake.nix) shell (includes `webkitgtk_4_1`, `gtk3`, `libsoup_3`, `nodejs_22`, `rustup`, and container tools):
 
 ```bash
-nix develop github:vnknowledge2014/colima-ui
+nix develop github:vnknowledge2014/omni-colima-ui
 # Wayland / NVIDIA WebKitGTK blank-window workaround:
 WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri dev
 ```
@@ -73,7 +73,7 @@ brew install --cask georgeharker/colima-ui/colima-ui
 > **macOS Gatekeeper & Provenance:** Pre-built direct DMGs are currently unsigned.
 > Every direct release artifact (DMG, DEB, AppImage, and `cui`/`colimaui` archive)
 > carries a free GitHub build-provenance attestation verifiable via
-> `gh attestation verify <file> -R vnknowledge2014/colima-ui`. If macOS shows
+> `gh attestation verify <file> -R vnknowledge2014/omni-colima-ui`. If macOS shows
 > *"ColimaUI.app is damaged and can't be opened"*, open **System Settings →
 > Privacy & Security** and click **Open Anyway**, or run
 > `xattr -cr /Applications/ColimaUI.app` after dragging the app to Applications.
@@ -168,8 +168,8 @@ cui "Inspect K8s pod health" --provider openai-compatible --model deepseek-chat 
 ### Development
 
 ```bash
-git clone https://github.com/vnknowledge2014/colima-ui.git
-cd colima-ui
+git clone https://github.com/vnknowledge2014/omni-colima-ui.git
+cd omni-colima-ui
 npm install          # Installs dependencies and configures .githooks
 
 # Desktop app (Tauri native window + Vite dev server + Browser mode URL)
@@ -233,7 +233,7 @@ See [`docs/setup.md`](docs/setup.md) for Linux system packages, standalone CLI b
 ## 📁 Project Structure
 
 ```
-colima-ui/
+omni-colima-ui/
 ├── src/                          # Frontend (Svelte 5 + TypeScript)
 │   ├── App.svelte                # Main shell, sidebar, event listeners
 │   ├── main.ts                   # Entry point
@@ -281,7 +281,7 @@ colima-ui/
 
 - **CI** (`.github/workflows/ci.yml`) — ESLint, TypeScript, `svelte-check`, CSS token & i18n gates, Vitest unit suite, `cargo check` + `cargo clippy` (macOS ARM64/x86, Linux), `cargo test --lib`, and frontend build verification
 - **Release** (`.github/workflows/release.yml`) — Triggered by SemVer tags (`v*`, `v*-rc.*`, `v*-beta.*`) or manual `workflow_dispatch`; waits for `CI` on `main`, runs a zero-secrets `build` job across macOS ARM64/Intel and Linux, packages/signs macOS DMGs in an isolated `package-macos` job (no checkout; ad-hoc today, auto-enables Developer ID + notarization once `APPLE_*` secrets are configured), generates `SHA256SUMS.txt`, emits free GitHub build-provenance attestations via `actions/attest-build-provenance@v4`, verifies all 11 release artifacts, and publishes the GitHub Release
-- **GitHub Pages** (`.github/workflows/pages.yml`) — Deploys the static product site (`site/`) to [`vnknowledge2014.github.io/colima-ui`](https://vnknowledge2014.github.io/colima-ui/) on pushes to `main` touching `site/**`
+- **GitHub Pages** (`.github/workflows/pages.yml`) — Deploys the static product site (`site/`) to [`vnknowledge2014.github.io/omni-colima-ui`](https://vnknowledge2014.github.io/omni-colima-ui/) on pushes to `main` touching `site/**`
 
 ```bash
 # Optional: prepare a minor/major bump on a feature branch before opening a PR

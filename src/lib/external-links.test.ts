@@ -55,7 +55,7 @@ describe("newIssueUrl", () => {
  */
 describe("isSafeExternalUrl", () => {
   it("accepts https", () => {
-    expect(isSafeExternalUrl("https://github.com/vnknowledge2014/colima-ui")).toBe(true);
+    expect(isSafeExternalUrl("https://github.com/vnknowledge2014/omni-colima-ui")).toBe(true);
   });
 
   it("refuses schemes the OS would act on", () => {
@@ -79,7 +79,7 @@ describe("isSafeExternalUrl", () => {
 describe("isAllowedAnnouncementLink", () => {
   it("allows the vendor's own hosts", () => {
     expect(isAllowedAnnouncementLink("https://github.com/x/y/releases")).toBe(true);
-    expect(isAllowedAnnouncementLink("https://www.github.com/vnknowledge2014/colima-ui/releases")).toBe(true);
+    expect(isAllowedAnnouncementLink("https://www.github.com/vnknowledge2014/omni-colima-ui/releases")).toBe(true);
   });
 
   it("refuses a host that is merely similar", () => {

@@ -198,7 +198,7 @@ describe("NotificationPanel", () => {
     });
 
     it("offers a link on an allowed host", () => {
-      announce({ linkUrl: "https://github.com/vnknowledge2014/colima-ui/releases" });
+      announce({ linkUrl: "https://github.com/vnknowledge2014/omni-colima-ui/releases" });
       openNotificationPanel();
       render(NotificationPanel);
 
@@ -211,7 +211,7 @@ describe("NotificationPanel", () => {
       // while the Pro gate's button wore the arrow and only opened a dialog.
       // Asserted on the accessible name rather than the DOM, because the name
       // is what the promise is made in.
-      announce({ linkUrl: "https://github.com/vnknowledge2014/colima-ui/releases" });
+      announce({ linkUrl: "https://github.com/vnknowledge2014/omni-colima-ui/releases" });
       openNotificationPanel();
       render(NotificationPanel);
 

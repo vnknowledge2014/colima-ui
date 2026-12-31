@@ -35,7 +35,7 @@ use crate::error::ColimaError;
 /// Hard-coded and parameterless: there is no way for a caller to turn this command
 /// into a request for somewhere else.
 const FEED_URL: &str =
-    "https://raw.githubusercontent.com/vnknowledge2014/colima-ui/main/announcements.json";
+    "https://raw.githubusercontent.com/vnknowledge2014/omni-colima-ui/main/announcements.json";
 
 /// The newest feed shape this build understands.
 const SUPPORTED_VERSION: u32 = 1;
@@ -172,7 +172,7 @@ mod tests {
                 "publishedAt": "2026-08-12T00:00:00Z",
                 "severity": "info",
                 "title": { "en": "ColimaUI 0.2.0", "vi": "ColimaUI 0.2.0" },
-                "linkUrl": "https://github.com/vnknowledge2014/colima-ui/releases"
+                "linkUrl": "https://github.com/vnknowledge2014/omni-colima-ui/releases"
             }]
         }"#;
 

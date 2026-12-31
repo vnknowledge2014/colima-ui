@@ -28,7 +28,7 @@ vi.mock("../../lib/globalToast", () => ({
 }));
 
 vi.mock("../../lib/external-links", () => ({
-  REPO_URL: "https://github.com/vnknowledge2014/colima-ui",
+  REPO_URL: "https://github.com/vnknowledge2014/omni-colima-ui",
   openExternal: mockOpenExternal,
 }));
 
@@ -50,7 +50,7 @@ describe("UpdateSettings.svelte", () => {
       currentVersion: "0.4.0",
       latestVersion: "0.4.0",
       updateAvailable: false,
-      releaseUrl: "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.4.0",
+      releaseUrl: "https://github.com/vnknowledge2014/omni-colima-ui/releases/tag/v0.4.0",
       releaseName: "v0.4.0",
       releaseNotes: "",
       hasSignedManifest: false,
@@ -91,7 +91,7 @@ describe("UpdateSettings.svelte", () => {
       currentVersion: "0.4.0",
       latestVersion: "0.4.0",
       updateAvailable: false,
-      releaseUrl: "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.4.0",
+      releaseUrl: "https://github.com/vnknowledge2014/omni-colima-ui/releases/tag/v0.4.0",
       releaseName: "v0.4.0",
       releaseNotes: "",
       hasSignedManifest: false,
@@ -118,7 +118,7 @@ describe("UpdateSettings.svelte", () => {
       currentVersion: "0.4.0",
       latestVersion: "0.5.0",
       updateAvailable: true,
-      releaseUrl: "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.5.0",
+      releaseUrl: "https://github.com/vnknowledge2014/omni-colima-ui/releases/tag/v0.5.0",
       releaseName: "v0.5.0",
       releaseNotes: "System-1 Router v2 and adaptive UI",
       hasSignedManifest: false,
@@ -137,14 +137,14 @@ describe("UpdateSettings.svelte", () => {
       screen.getByRole("button", { name: /Download from GitHub Releases/i }),
     );
     expect(mockOpenExternal).toHaveBeenCalledWith(
-      "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.5.0",
+      "https://github.com/vnknowledge2014/omni-colima-ui/releases/tag/v0.5.0",
     );
   });
 
   it("distinguishes network/proxy errors without falling back blindly", async () => {
     mockUpdaterCheck.mockRejectedValueOnce(
       new Error(
-        "error sending request for url (https://github.com/vnknowledge2014/colima-ui/releases/latest/download/latest.json)",
+        "error sending request for url (https://github.com/vnknowledge2014/omni-colima-ui/releases/latest/download/latest.json)",
       ),
     );
     render(UpdateSettings);

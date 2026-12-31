@@ -32,7 +32,7 @@ Adjust the slider to estimate daily output tokens saved on your laptop.
 Download the macOS DMG, Linux package, NixOS AppImage, or standalone `cui` CLI from GitHub Releases.
 Run `brew install --cask georgeharker/colima-ui/colima-ui` for a notarized Apple Silicon build.
 Run `appimage-run` on NixOS, or enable `programs.appimage` and `programs.nix-ld` in `configuration.nix`.
-Use `nix develop github:vnknowledge2014/colima-ui` to build inside a reproducible dev shell.
+Use `nix develop github:vnknowledge2014/omni-colima-ui` to build inside a reproducible dev shell.
 Verify any direct artifact with `gh attestation verify` and `SHA256SUMS.txt`.
 Copy the MCP JSON block to connect Claude Desktop, Cursor, Zed, or Windsurf.
 Copy the `gap.toml` block to attach ColimaUI to a master supergraph over Unix socket or stdio.

@@ -212,7 +212,7 @@ const MATRIX_OP_DATA: Record<string, unknown> = {
     currentVersion: "0.4.0",
     latestVersion: "0.4.0",
     updateAvailable: false,
-    releaseUrl: "https://github.com/vnknowledge2014/colima-ui/releases/tag/v0.4.0",
+    releaseUrl: "https://github.com/vnknowledge2014/omni-colima-ui/releases/tag/v0.4.0",
     releaseName: "v0.4.0",
     releaseNotes: "",
     hasSignedManifest: false,

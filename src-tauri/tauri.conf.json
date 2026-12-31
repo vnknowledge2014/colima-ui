@@ -38,7 +38,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/vnknowledge2014/colima-ui/releases/latest/download/latest.json"
+        "https://github.com/vnknowledge2014/omni-colima-ui/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEwNUJDRDhDMkMxNzhENTgKUldSWWpSY3NqTTFiRU9HdHd5bVhrem1JQW93dHNNUDRWcW5IV0dIK1kxOW9yRzVXTkNtMStEVHUK"
     }

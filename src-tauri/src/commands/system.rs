@@ -850,9 +850,9 @@ pub struct ReleaseUpdateCheck {
     pub source: String,
 }
 
-const GITHUB_RELEASES_PAGE_URL: &str = "https://github.com/vnknowledge2014/colima-ui/releases";
+const GITHUB_RELEASES_PAGE_URL: &str = "https://github.com/vnknowledge2014/omni-colima-ui/releases";
 const GITHUB_RELEASES_LATEST_API_URL: &str =
-    "https://api.github.com/repos/vnknowledge2014/colima-ui/releases/latest";
+    "https://api.github.com/repos/vnknowledge2014/omni-colima-ui/releases/latest";
 
 fn parse_semver(raw: &str) -> (u64, u64, u64, Option<String>) {
     let trimmed = raw

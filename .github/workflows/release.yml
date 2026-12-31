@@ -278,7 +278,7 @@ jobs:
             const lines = [
               `## ColimaUI v${version}`,
               "",
-              `**Channel:** ${channelLabel} · **Website:** https://vnknowledge2014.github.io/colima-ui/`,
+              `**Channel:** ${channelLabel} · **Website:** https://vnknowledge2014.github.io/omni-colima-ui/`,
               "",
               "### 📦 Desktop Installers",
               "",
